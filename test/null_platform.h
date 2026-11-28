@@ -1,0 +1,5 @@
+/* the test platform's knobs and records (null_platform.c) */
+extern int np_w, np_h, np_redraws, np_open, np_feats, np_nsent;
+extern float np_scale;
+extern double np_now;
+extern char np_sent[64][96], np_said[256];

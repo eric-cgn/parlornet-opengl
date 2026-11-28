@@ -1,0 +1,65 @@
+# Every push to main: if VERSION names a version with no release yet, build ParlorNet Play for the web with
+# tools/build.sh (Emscripten in its official image, pinned by digest), run the tests, tag the commit v<version>
+# and publish a GitHub Release with play.wasm, play.js, index.html and play.css, and their SHA-256 sums
+# (SHA256SUMS, and in the release notes). A push that keeps the version does nothing.
+# Run it by hand on main to release a version whose push did not run it.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One at a time, so two quick landings can't both release the same version
+concurrency: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: version
+        name: A new version?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(cat VERSION)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "ParlorNet Play in OpenGL $v is already released"
+            echo "new=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        if: steps.version.outputs.new == 'yes'
+        run: tools/build.sh
+      - name: Test
+        if: steps.version.outputs.new == 'yes'
+        run: python3 -m unittest discover test -v
+      - name: Release files
+        if: steps.version.outputs.new == 'yes'
+        run: python3 tools/release.py
+      - name: Release
+        if: steps.version.outputs.new == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "ParlorNet Play in OpenGL $VERSION, for today's browsers."
+            echo
+            echo "A ParlorNet server serves these files at /play/ as they are: play.wasm is the program, play.js starts it in"
+            echo "the browser, and index.html and play.css are the page around its canvas. Each file was built from this"
+            echo "commit by tools/build.sh."
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```'
+            cat build/release/SHA256SUMS
+            echo '```'
+          } > "$notes"
+          gh release create "v$VERSION" build/release/* --target "$GITHUB_SHA" --title "ParlorNet Play in OpenGL $VERSION" --notes-file "$notes"

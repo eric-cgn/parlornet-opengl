@@ -1,0 +1,14 @@
+/* ParlorNet Play: the page around the one canvas. The canvas fills the window; the hidden text input, the
+ * screen reader's live region and the sign-in form are the only other elements. */
+html, body { margin: 0; height: 100%; background: #14171b; overflow: hidden; }
+#pn { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; }
+.pn-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pn-msg { color: #eef0f2; font: 1rem/1.5 "Avenir Next", "Segoe UI", Helvetica, Arial, sans-serif; padding: 24px; max-width: 34em; }
+/* the hidden text input: over the field the canvas draws, but not seen */
+.pn-text { position: fixed; opacity: 0; border: 0; padding: 0; margin: 0; font-size: 16px; pointer-events: none; z-index: 1; }
+/* the sign-in form: real inputs over the fields the canvas draws, with the canvas's look */
+.pn-cred input, .pn-cred button { position: fixed; box-sizing: border-box; z-index: 2; margin: 0; font: 16px "Avenir Next", "Segoe UI", Helvetica, Arial, sans-serif;
+  color: #eef0f2; background: transparent; border: 0; padding: 0 12px; outline: none; }
+.pn-cred button { opacity: 0; cursor: pointer; }
+.pn-cred .pn-cred-hidden { left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+.pn-cred input:focus-visible { outline: 3px solid #ffd27a; outline-offset: 0; border-radius: 9px; }
