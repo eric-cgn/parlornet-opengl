@@ -1,6 +1,6 @@
 # ParlorNet Play in OpenGL
 
-parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with the fixed-function calls of OpenGL 1.2.1, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly, and a layer of JavaScript fills in the platform with WebGL, a WebSocket and the browser's own fonts. A native Mac OS 9 program is planned on the same core, with Apple's OpenGL, Open Transport and the Toolbox.
+parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with OpenGL 1.1's core, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly, and a layer of JavaScript fills in the platform with WebGL, a WebSocket and the browser's own fonts. Native programs for Mac OS 9, with Apple's OpenGL, Open Transport and the Toolbox, and for Windows as far back as XP, with its OpenGL 1.1, WGL and Winsock, are planned on the same core.
 
 It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
@@ -8,9 +8,9 @@ The work is in progress on the dev branch. Today the program connects and draws 
 
 ## The layout
 
-- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.2.1 calls the core uses.
+- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
 - `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas.
-- `macos9/` holds the Mac OS 9 platform. It is a stub for now, which compiles and links with the core on every build. Its README lists what it must fill in.
+- `macos9/` and `windows/` hold the Mac OS 9 and Windows platforms. Each is a stub for now, which compiles and links with the core on every build, and its README lists what it must fill in.
 - `test/` holds the core's own tests, built natively, the boundary checks and the tests of the web build in headless Chrome.
 - `docs/platform.md` describes the platform interface and the drawing contract.
 

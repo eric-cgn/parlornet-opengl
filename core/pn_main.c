@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "text.h"
 #include "pn_proto.h"
+#include "testscene.h"
 
 #define T_REDRAW 1
 #define T_RETRY 2
@@ -27,6 +28,7 @@ void pn_frame(void) {
     gx_view v;
     gx_box card;
     const char *g = pn_proto_greeting();
+    if (pn_test) { test_scene_draw(pn_test); return; }
     gx_begin(0x14171b);
     w = gx_w(); h = gx_h();
     memset(it, 0, sizeof it);

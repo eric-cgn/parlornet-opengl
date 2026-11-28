@@ -1,5 +1,5 @@
 /* ParlorNet Play's core: drawing. A game's board in 3D (a scene of items in board units) and the interface's flat
- * boxes, text and icons over it, all through OpenGL 1.2.1's fixed function (pn_gl.h). */
+ * boxes, text and icons over it, all through OpenGL 1.1's core (pn_gl.h). */
 #ifndef PN_GFX_H
 #define PN_GFX_H
 

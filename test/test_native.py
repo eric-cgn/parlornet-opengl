@@ -1,6 +1,6 @@
 """The core's own tests, built natively with the system's C compiler as C99 with every warning an error: the
-protocol reader, the painter and the drawing (through a GL that checks the drawing contract). The Mac OS 9 stub is
-built with the core too, so the platform interface stays whole."""
+protocol reader, the painter, the drawing, the widgets (through a GL that checks the drawing contract). The Mac OS 9 and
+Windows stubs are built with the core too, so the platform interface stays whole."""
 import os
 import shutil
 import subprocess
@@ -39,10 +39,16 @@ class Native(unittest.TestCase):
         self.assertIn("ok", self.build_and_run("test_paint", ["test/test_paint.c", "core/paint.c"]))
 
     def test_gfx(self):
-        self.assertIn("ok", self.build_and_run("test_gfx", ["test/test_gfx.c", "core/gfx.c", "core/text.c", "core/paint.c"] + TESTGL))
+        self.assertIn("ok", self.build_and_run("test_gfx", ["test/test_gfx.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c"] + TESTGL))
+
+    def test_ui(self):
+        self.assertIn("ok", self.build_and_run("test_ui", ["test/test_ui.c", "core/ui.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c"] + TESTGL))
 
     def test_the_mac_stub_links_with_the_core(self):
         self.build_and_run("macos9", CORE + ["macos9/platform_stub.c", "test/null_gl.c"])
+
+    def test_the_windows_stub_links_with_the_core(self):
+        self.build_and_run("windows", CORE + ["windows/platform_stub.c", "test/null_gl.c"])
 
 
 if __name__ == "__main__":

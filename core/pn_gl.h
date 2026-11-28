@@ -1,18 +1,22 @@
-/* ParlorNet Play: the drawing interface, OpenGL 1.2.1's fixed function as Apple shipped it for Mac OS 9.
+/* ParlorNet Play: the drawing interface, OpenGL 1.1's core, which Windows XP's opengl32.dll exports and Apple's
+ * OpenGL 1.2.1 for Mac OS 9 includes.
  *
- * The core draws only with the calls and names below, which are GL's own. On Mac OS 9 the platform defines
- * PN_GL_NATIVE and they are Apple's OpenGL. Elsewhere a platform implements each of them (client/web does it
- * over WebGL, with one shader that emulates the fixed function). The rules every backend keeps:
- *  - triangles from client-side vertex arrays: position, normal, texture coordinates, and the current color
- *    (glColor4f), or a color array;
+ * The core draws only with the calls and names below, which are GL's own. A platform with a real OpenGL defines
+ * PN_GL_NATIVE and they are its own. Elsewhere a platform implements each of them (web/ does it over WebGL, with
+ * one shader that emulates the fixed function). The rules every backend keeps:
+ *  - triangles from client-side vertex arrays of floats: position, normal, texture coordinates, and the current
+ *    color (glColor4f);
  *  - the modelview, projection and texture matrices, with their stacks;
- *  - lighting per vertex: the light model's ambient, at most two directional lights (LIGHT0, LIGHT1) and the
- *    material's specular term, added after texturing (GL 1.2's separate specular color), with COLOR_MATERIAL
- *    on AMBIENT_AND_DIFFUSE;
- *  - one texture unit, in MODULATE or DECAL mode; RGBA textures of 8 bits a channel whose sides are powers of
- *    two no larger than 1024, with LINEAR filtering and CLAMP_TO_EDGE;
+ *  - lighting per vertex: the light model's ambient, at most two directional lights (LIGHT0, LIGHT1) with an
+ *    infinite viewer, and the material's specular term, all added before texturing, as OpenGL 1.1 does; the
+ *    current color is the ambient and diffuse material (COLOR_MATERIAL on AMBIENT_AND_DIFFUSE); normals with
+ *    NORMALIZE;
+ *  - one texture unit, in MODULATE or DECAL mode; RGBA textures of unsigned bytes whose sides are powers of two no
+ *    larger than 1024, with LINEAR filtering, CLAMP, and no mipmaps. The core leaves a one-pixel gutter round
+ *    every picture in a texture, a copy of its edge, and keeps its texture coordinates inside it, so CLAMP never
+ *    reaches the border color;
  *  - the usual alpha blend (SRC_ALPHA, ONE_MINUS_SRC_ALPHA), a depth test, back-face culling and a scissor box.
- * Nothing else: no shaders of the core's own, no framebuffer objects, no float textures, no extensions. */
+ * Nothing newer than 1.1 and no extensions. */
 #ifndef PN_GL_H
 #define PN_GL_H
 
@@ -63,8 +67,6 @@ typedef void GLvoid;
 #define GL_FRONT_AND_BACK 0x0408
 #define GL_BACK 0x0405
 #define GL_LIGHT_MODEL_AMBIENT 0x0B53
-#define GL_LIGHT_MODEL_COLOR_CONTROL 0x81F8
-#define GL_SEPARATE_SPECULAR_COLOR 0x81FA
 #define GL_TEXTURE_ENV 0x2300
 #define GL_TEXTURE_ENV_MODE 0x2200
 #define GL_MODULATE 0x2100
@@ -75,7 +77,7 @@ typedef void GLvoid;
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
 #define GL_LINEAR 0x2601
-#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_CLAMP 0x2900
 #define GL_SRC_ALPHA 0x0302
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_LESS 0x0201
@@ -109,7 +111,6 @@ void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a);
 void glNormal3f(GLfloat x, GLfloat y, GLfloat z);
 void glLightfv(GLenum light, GLenum pname, const GLfloat *v);
 void glLightModelfv(GLenum pname, const GLfloat *v);
-void glLightModeli(GLenum pname, GLint v);
 void glMaterialfv(GLenum face, GLenum pname, const GLfloat *v);
 void glMaterialf(GLenum face, GLenum pname, GLfloat v);
 void glColorMaterial(GLenum face, GLenum mode);

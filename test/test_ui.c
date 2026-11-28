@@ -1,0 +1,71 @@
+/* Tests of the widgets (ui.c): a click activates a button on the next frame, Tab moves the focus and Enter presses
+ * the focused button, a modal takes the input from what is under it and Escape closes it, a field takes the
+ * platform's text and says when Enter was pressed in it. */
+#include <stdio.h>
+#include <string.h>
+#include "../core/platform.h"
+#include "../core/gfx.h"
+#include "../core/ui.h"
+#include "null_gl.h"
+#include "null_platform.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static int a, b, entered, modal, closed;
+static ui_field_t f;
+
+static void frame(void) {
+    gx_begin(UI_BG);
+    ui_begin();
+    a = ui_button(1, 10, 10, 100, 40, "Roll", UI_PRIMARY, 1);
+    b = ui_button(2, 120, 10, 100, 40, "Double", UI_PLAIN, 1);
+    entered = ui_field(3, 10, 60, 200, 40, &f, "Name", "Name");
+    if (modal) {
+        ui_rect in = ui_modal_begin(4, 300, 200, "Sure?", &closed);
+        ui_button(5, in.x, in.y, 80, 40, "Yes", UI_PRIMARY, 1);
+        ui_modal_end();
+    }
+    ui_end();
+    gx_end();
+}
+
+int main(void) {
+    frame();
+    ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 50, 30, 1, 0, 0);
+    frame();
+    CHECK(a == 1 && b == 0);
+    frame();
+    CHECK(a == 0);
+    /* a press that ends elsewhere is no click */
+    ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 150, 30, 1, 0, 0);
+    frame();
+    CHECK(a == 0 && b == 0);
+    /* Tab, Tab: the second button; Enter presses it */
+    ui_key(PN_K_TAB, 0, 0); ui_key(PN_K_TAB, 0, 0);
+    CHECK(ui_focused() == 2 && strcmp(np_said, "Double") == 0);
+    ui_key(PN_K_ENTER, 0, 0);
+    frame();
+    CHECK(b == 1);
+    /* Tab to the field; the platform's text comes in; Enter in it */
+    ui_key(PN_K_TAB, 0, 0);
+    CHECK(ui_focused() == 3);
+    ui_text_input("ann", 3);
+    CHECK(strcmp(f.text, "ann") == 0 && f.caret == 3);
+    ui_key(PN_K_ENTER, 0, 1);
+    frame();
+    CHECK(entered == 1);
+    /* a modal: what is under it takes no clicks; Escape closes it */
+    modal = 1;
+    frame();
+    ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 50, 30, 1, 0, 0);
+    frame();
+    CHECK(a == 0);
+    CHECK(ui_key(PN_K_ESC, 0, 0) == 1);
+    frame();
+    CHECK(closed == 1);
+    CHECK(gl_errors == 0);
+    if (fails) { printf("%d failed\n", fails); return 1; }
+    printf("test_ui: ok\n");
+    return 0;
+}

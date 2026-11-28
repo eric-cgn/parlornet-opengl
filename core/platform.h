@@ -1,7 +1,7 @@
 /* ParlorNet Play: the platform interface. The core (client/core) reaches the machine it runs on only through what
  * this file and pn_gl.h declare, and the platform reaches the core only through the pn_* entry points at the end.
  * A platform is client/web (WebAssembly in a browser, with JavaScript glue) or client/macos9 (a native Mac OS 9
- * program). Drawing is OpenGL 1.2.1's fixed function, through the real gl* names (pn_gl.h). Everything else a
+ * program). Drawing is OpenGL 1.1's core, through the real gl* names (pn_gl.h). Everything else a
  * platform does is here.
  *
  * Some features exist on one platform only. pf_has() says whether this platform has one, and the core leaves out

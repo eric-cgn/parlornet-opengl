@@ -3,31 +3,67 @@
 #include <string.h>
 #include "platform.h"
 #include "text.h"
+#include "testfont.h"
 
-static const int SIZES[] = {9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96, 120};
+/* the sizes of atlas made; text larger than the largest is drawn from it, scaled */
+static const int SIZES[] = {9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64};
 #define NSIZES ((int)(sizeof SIZES / sizeof SIZES[0]))
 static const unsigned EXTRA[TX_EXTRA] = {0x2026, 0x2013, 0x2022, 0x00D7, 0x2212, 0x2713, 0x25B6, 0x2605};
 #define ATLASES 24
 static tx_atlas *atlases[ATLASES];
 static int natlases;
 
+static int test_font;
+
+void tx_test_font(int on) { if (on != test_font) { tx_reset(); test_font = on; } }
+
+/* the bitmap face's glyphs, laid out as pf_glyphs lays out the platform's */
+static int test_glyphs(int count, unsigned char *mask, int w, int max_h, int cell, int *x, int *y, int *cw, int *adv) {
+    int i, X = 0, Y = 0;
+    for (i = 0; i < count; i++) {
+        int c = 6 * ((cell - 2) / 9 > 0 ? (cell - 2) / 9 : 1) + 4;
+        if (X + c > w) { X = 0; Y += cell; }
+        if (Y + cell > max_h) return -1;
+        x[i] = X; y[i] = Y; cw[i] = c;
+        adv[i] = 64 * (i == 0 ? c - 4 : tf_glyph(i, mask, w, X, Y, c, cell));
+        X += c;
+    }
+    return Y + cell;
+}
+
 static int pot(int n) { int p = 1; while (p < n && p < 1024) p *= 2; return p; }
 
+/* The platform draws the glyphs; here each is copied into the atlas with a one-pixel gutter round its cell that
+ * copies the cell's edge, so neighbors never bleed into each other through the filter. */
 static tx_atlas *make(int px, int weight) {
     unsigned codes[95 + TX_EXTRA];
     int x[95 + TX_EXTRA], y[95 + TX_EXTRA], cw[95 + TX_EXTRA], adv[95 + TX_EXTRA], i, used, cell = px * 145 / 100 + 1;
-    unsigned char *mask;
+    int X = 0, Y = 0, rows;
+    unsigned char *raw, *mask;
     tx_atlas *a;
     for (i = 0; i < 95; i++) codes[i] = (unsigned)(32 + i);
     for (i = 0; i < TX_EXTRA; i++) codes[95 + i] = EXTRA[i];
+    raw = (unsigned char *)calloc(1024, 1024);
     mask = (unsigned char *)calloc(1024, 1024);
-    if (!mask) return 0;
-    used = pf_glyphs(px, weight, codes, 95 + TX_EXTRA, mask, 1024, 1024, cell, x, y, cw, adv);
-    if (used <= 0) { free(mask); return 0; }
     a = (tx_atlas *)calloc(1, sizeof *a);
-    if (!a) { free(mask); return 0; }
-    a->px = px; a->weight = weight; a->w = 1024; a->h = pot(used); a->cell_h = cell; a->mask = mask;
-    for (i = 0; i < 95 + TX_EXTRA; i++) { a->g[i].x = x[i]; a->g[i].y = y[i]; a->g[i].cw = cw[i]; a->g[i].adv = adv[i] / 64.0f; }
+    if (!raw || !mask || !a) { free(raw); free(mask); free(a); return 0; }
+    used = test_font ? test_glyphs(95 + TX_EXTRA, raw, 1024, 1024, cell, x, y, cw, adv)
+                     : pf_glyphs(px, weight, codes, 95 + TX_EXTRA, raw, 1024, 1024, cell, x, y, cw, adv);
+    if (used <= 0) { free(raw); free(mask); free(a); return 0; }
+    for (i = 0; i < 95 + TX_EXTRA; i++) {
+        int r, c;
+        if (X + cw[i] + 2 > 1024) { X = 0; Y += cell + 2; }
+        if (Y + cell + 2 > 1024) { free(raw); free(mask); free(a); return 0; }
+        for (r = -1; r <= cell; r++) for (c = -1; c <= cw[i]; c++) {
+            int sr = r < 0 ? 0 : r >= cell ? cell - 1 : r, sc = c < 0 ? 0 : c >= cw[i] ? cw[i] - 1 : c;
+            mask[(Y + 1 + r) * 1024 + X + 1 + c] = raw[(y[i] + sr) * 1024 + x[i] + sc];
+        }
+        a->g[i].x = X + 1; a->g[i].y = Y + 1; a->g[i].cw = cw[i]; a->g[i].adv = adv[i] / 64.0f;
+        X += cw[i] + 2;
+    }
+    free(raw);
+    rows = Y + cell + 2;
+    a->px = px; a->weight = weight; a->w = 1024; a->h = pot(rows); a->cell_h = cell; a->mask = mask;
     {
         /* the texture: white, with the coverage as its alpha */
         unsigned char *rgba = (unsigned char *)malloc((size_t)a->w * a->h * 4);
@@ -37,8 +73,8 @@ static tx_atlas *make(int px, int weight) {
         glGenTextures(1, &a->tex);
         glBindTexture(GL_TEXTURE_2D, a->tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, a->w, a->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         free(rgba);

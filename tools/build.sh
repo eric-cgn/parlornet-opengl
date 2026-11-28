@@ -16,7 +16,7 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src
     core/*.c web/main.c \
     --js-library web/pn_gl.js --js-library web/pn_web.js \
     -sAUTO_JS_LIBRARIES=0 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 -sSTACK_SIZE=1048576 \
-    -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_pn_start,_pn_frame,_pn_timer,_pn_conn_up,_pn_conn_bytes,_pn_conn_down,_pn_pointer,_pn_wheel,_pn_key,_pn_text,_pn_resize,_pn_visible,_pn_route,_pn_cred_submit,_pn_cred_cancel,_pn_push_state,_pn_push_error \
+    -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_pn_start,_pn_frame,_pn_timer,_pn_conn_up,_pn_conn_bytes,_pn_conn_down,_pn_pointer,_pn_wheel,_pn_key,_pn_text,_pn_resize,_pn_visible,_pn_route,_pn_cred_submit,_pn_cred_cancel,_pn_push_state,_pn_push_error,_pn_test_scene \
     -o "$OUT/play.js"
 cp web/index.html web/play.css "$OUT/"
 ls -l "$OUT"

@@ -36,5 +36,7 @@ void tx_paint(pn_image *im, const char *s, float x, float y, float size, int wei
 void tx_paint_right(pn_image *im, const char *s, float x, float y, float size, int weight, unsigned rgb, float alpha);
 /* every atlas forgotten (their textures too) */
 void tx_reset(void);
+/* on: the atlases come from the bitmap face in testfont.c, the same on every platform (for the pixel references) */
+void tx_test_font(int on);
 
 #endif
