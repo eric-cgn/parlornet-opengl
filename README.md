@@ -1,7 +1,37 @@
 # ParlorNet Play in OpenGL
 
-parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with the fixed-function calls of OpenGL 1.2.1, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly over WebGL. A native Mac OS 9 build is planned on the same core.
+parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with the fixed-function calls of OpenGL 1.2.1, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly, and a layer of JavaScript fills in the platform with WebGL, a WebSocket and the browser's own fonts. A native Mac OS 9 program is planned on the same core, with Apple's OpenGL, Open Transport and the Toolbox.
 
-It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there.
+It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
-This repository is new, and the work is in progress on the dev branch.
+The work is in progress on the dev branch. Today the program connects and draws its title. The screens and the games come next.
+
+## The layout
+
+- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.2.1 calls the core uses.
+- `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas.
+- `macos9/` holds the Mac OS 9 platform. It is a stub for now, which compiles and links with the core on every build. Its README lists what it must fill in.
+- `test/` holds the core's own tests, built natively, the boundary checks and the tests of the web build in headless Chrome.
+- `docs/platform.md` describes the platform interface and the drawing contract.
+
+## Building
+
+You need Docker and Python 3. Run:
+
+```
+tools/build.sh
+```
+
+It compiles the core and the web platform with Emscripten, from its official image pinned by digest, into `build/web`: `play.wasm`, `play.js`, `index.html` and `play.css`. `EMSDK_IMAGE` names another image to use instead. Nothing built is kept in the repository.
+
+The tests are run with `python3 -m unittest discover test`. They build the core natively with the system's C compiler, so they need one. The tests of the web build need the build and Chrome or Chromium; `CHROME` names the browser's program if it isn't found.
+
+## Versions and releases
+
+The version is in `VERSION`. Changes go into `dev` by pull request, squashed, and `main` takes only merges from `dev`, which is how a release is made. Every pull request and every push to `main` builds and runs the tests (`.github/workflows/ci.yml`). A pull request into `main` fails unless it comes from `dev`. Every push to `dev` publishes a `dev` pre-release that replaces the last one (`.github/workflows/dev.yml`).
+
+A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with `play.wasm`, `play.js`, `index.html` and `play.css`, and their SHA-256 sums in `SHA256SUMS`. `tools/release.py` gathers those files from `build/web` into `build/release`.
+
+## License
+
+MIT. See LICENSE.

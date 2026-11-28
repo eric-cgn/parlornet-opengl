@@ -1,0 +1,161 @@
+/* ParlorNet Play: the platform interface. The core (client/core) reaches the machine it runs on only through what
+ * this file and pn_gl.h declare, and the platform reaches the core only through the pn_* entry points at the end.
+ * A platform is client/web (WebAssembly in a browser, with JavaScript glue) or client/macos9 (a native Mac OS 9
+ * program). Drawing is OpenGL 1.2.1's fixed function, through the real gl* names (pn_gl.h). Everything else a
+ * platform does is here.
+ *
+ * Some features exist on one platform only. pf_has() says whether this platform has one, and the core leaves out
+ * what it lacks. */
+#ifndef PN_PLATFORM_H
+#define PN_PLATFORM_H
+
+/* ---- what this platform has ---------------------------------------------------------------------------------- */
+#define PF_CREDENTIALS   0x01   /* a sign-in form of the platform's own, for password managers (the web) */
+#define PF_PUSH          0x02   /* notifications while the program is closed (the web) */
+#define PF_ROUTE         0x04   /* an address for each screen, such as #/table/12 (the web) */
+#define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SES (the web) */
+#define PF_FULLSCREEN    0x10   /* a full-screen mode to turn on and off */
+#define PF_LINKS         0x20   /* opening an address in another program (a browser) */
+int pf_has(int feature);
+
+/* ---- the drawing surface ------------------------------------------------------------------------------------------ */
+/* Its size in points (CSS pixels on the web), and device pixels to one point. GL's viewport is in device
+ * pixels. */
+void pf_size(int *w, int *h, float *scale);
+/* Asks for pn_frame() to be called soon, once. */
+void pf_redraw(void);
+
+/* ---- the clock ---------------------------------------------------------------------------------------------------- */
+double pf_now_ms(void);         /* milliseconds, from any start */
+/* pn_timer(id) is called after ms milliseconds, once; another pf_timer with the same id replaces it. */
+void pf_timer(int id, int ms);
+
+/* ---- the connection: one byte stream to the parlor -----------------------------------------------------------------
+ * pf_conn_open starts connecting; the platform then calls pn_conn_up(), gives every byte it receives to
+ * pn_conn_bytes(), and calls pn_conn_down() when it closes. pf_conn_send sends one request line; the platform adds
+ * the line ending its connection needs (none on a WebSocket, where each line is a message). */
+void pf_conn_open(void);
+void pf_conn_send(const char *line);
+void pf_conn_close(void);
+int pf_conn_open_now(void);
+
+/* ---- storage: small values kept between runs ---------------------------------------------------------------------- */
+/* Copies the value of key into out (at most size bytes with its NUL); returns its length, or -1 if it is not set. */
+int pf_store_get(const char *key, char *out, int size);
+void pf_store_set(const char *key, const char *value);   /* value 0 removes it */
+
+/* ---- sound ---------------------------------------------------------------------------------------------------------- */
+#define PF_SND_PLACE 1
+#define PF_SND_FLIP 2
+#define PF_SND_TILE 3
+#define PF_SND_DICE 4
+#define PF_SND_TURN 5
+#define PF_SND_END 6
+#define PF_SND_BAD 7
+#define PF_SND_CHAT 8
+void pf_sound(int which);
+
+/* ---- full screen ------------------------------------------------------------------------------------------------------- */
+void pf_fullscreen(int on);
+int pf_is_fullscreen(void);
+
+/* ---- typing: a text field drawn by the core takes its keys and composition from the platform's input ----------------
+ * pf_text_begin opens it with the field's text and its place on the surface (so a phone's keyboard and an input
+ * method's window open in the right place); the platform then calls pn_text(value, caret) as the text changes.
+ * kind: 0 text, 1 an email address. */
+void pf_text_begin(const char *value, int kind, int max, const char *label, int x, int y, int w, int h);
+void pf_text_place(int x, int y, int w, int h);
+void pf_text_end(void);
+
+/* ---- what a screen reader says ---------------------------------------------------------------------------------------- */
+void pf_say(const char *text);          /* spoken politely, after what is being said */
+void pf_label(const char *text);        /* what the surface shows, for a reader that asks */
+
+/* ---- text: the glyphs of one size and weight, rasterized once by the platform -----------------------------------------
+ * The platform draws the count characters codes[] (Unicode) at px device pixels high and weight (400, 600 or 700)
+ * into mask, an 8-bit coverage image w pixels wide, laid out in rows of cells cell_h high from the top. For each it
+ * gives the cell's place (x, y) and width cw in pixels, and its advance in pixels * 64. Returns how many rows of
+ * pixels it used, or -1 if they don't fit in max_h. */
+int pf_glyphs(int px, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h,
+              int *x, int *y, int *cw, int *adv64);
+
+/* ---- links (PF_LINKS) ------------------------------------------------------------------------------------------------ */
+void pf_open_url(const char *url);
+
+/* ---- the sign-in form (PF_CREDENTIALS) ---------------------------------------------------------------------------------
+ * A form of the platform's own over the surface, at the places the core draws its fields, so a password manager
+ * can fill it and offer to save what was typed. kind: PF_CRED_SIGNIN (name and current password), PF_CRED_NEW
+ * (a new password, with the name for the manager), PF_CRED_SECRET (a code or a password the server asks for).
+ * The platform calls pn_cred_submit(name, secret) when it is sent, and pn_cred_cancel() on Escape. */
+#define PF_CRED_SIGNIN 1
+#define PF_CRED_NEW 2
+#define PF_CRED_SECRET 3
+void pf_cred_open(int kind, const char *name, const char *label, const char *button);
+void pf_cred_place(int field, int x, int y, int w, int h);      /* field 0 the name, 1 the secret, 2 the button */
+void pf_cred_close(void);
+
+/* ---- the address of each screen (PF_ROUTE) ------------------------------------------------------------------------------ */
+void pf_route_get(char *out, int size);
+void pf_route_set(const char *route, int replace);
+
+/* ---- the session (PF_SESSION): the platform keeps the server's session handle between runs ----------------------------- */
+void pf_session_keep(const char *handle);
+void pf_session_forget(void);
+
+/* ---- notifications (PF_PUSH) ---------------------------------------------------------------------------------------------
+ * pf_push_state answers through pn_push_state(state, kinds): 0 not offered here, 1 off, 2 on, 3 blocked,
+ * 4 needs Play on the Home Screen. pf_push_on and pf_push_off answer the same way, or with pn_push_error(text). */
+void pf_push_state(void);
+void pf_push_on(const char *kinds);
+void pf_push_off(void);
+void pf_push_kinds(const char *kinds);
+
+/* ---- what this client says it is (CLI PROG and CLI MACH) ---------------------------------------------------------------- */
+void pf_client(char *prog, int psize, char *mach, int msize);
+
+/* ---- the core's entry points, called by the platform -------------------------------------------------------------------- */
+void pn_start(void);                    /* once, after the platform is ready */
+void pn_frame(void);                    /* draw the surface */
+void pn_timer(int id);
+void pn_conn_up(void);
+void pn_conn_bytes(const char *bytes, int n);
+void pn_conn_down(void);
+/* Pointer events, in points: kind PN_DOWN, PN_MOVE, PN_UP, PN_CANCEL, PN_LEAVE; id tells fingers apart; touch is
+ * 1 for a finger or a pen. */
+#define PN_DOWN 1
+#define PN_MOVE 2
+#define PN_UP 3
+#define PN_CANCEL 4
+#define PN_LEAVE 5
+void pn_pointer(int kind, float x, float y, int id, int touch, int mods);
+void pn_wheel(float x, float y, float dx, float dy, int mods);
+/* A key: key is a printable character's code, or one of the PN_K codes; mods PN_SHIFT and the others. Returns 1 if
+ * the core used it. intext is 1 while the platform's text input has it. */
+#define PN_K_ENTER 0x100
+#define PN_K_ESC 0x101
+#define PN_K_TAB 0x102
+#define PN_K_BACK 0x103
+#define PN_K_LEFT 0x104
+#define PN_K_RIGHT 0x105
+#define PN_K_UP 0x106
+#define PN_K_DOWN 0x107
+#define PN_K_PGUP 0x108
+#define PN_K_PGDN 0x109
+#define PN_K_HOME 0x10A
+#define PN_K_END 0x10B
+#define PN_K_DEL 0x10C
+#define PN_SHIFT 1
+#define PN_CTRL 2
+#define PN_ALT 4
+#define PN_CMD 8
+int pn_key(int key, int mods, int intext);
+void pn_text(const char *value, int caret);
+void pn_resize(void);
+void pn_visible(int shown);
+void pn_route(void);
+void pn_cred_submit(const char *name, const char *secret);
+void pn_cred_cancel(void);
+void pn_push_state(int state, const char *kinds);
+void pn_push_error(const char *text);
+
+#endif
