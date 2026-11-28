@@ -16,6 +16,30 @@ int pn_image_new(pn_image *im, int w, int h) {
 
 void pn_image_free(pn_image *im) { free(im->px); im->px = 0; }
 
+static void px_copy(pn_image *im, int dx, int dy, int sx, int sy) {
+    if (dx < 0 || dy < 0 || dx >= im->w || dy >= im->h) return;
+    memcpy(im->px + ((size_t)dy * im->w + dx) * 4, im->px + ((size_t)sy * im->w + sx) * 4, 4);
+}
+
+void pn_image_gutter(pn_image *im, int x, int y, int w, int h) {
+    int i;
+    for (i = 0; i < w; i++) { px_copy(im, x + i, y - 1, x + i, y); px_copy(im, x + i, y + h, x + i, y + h - 1); }
+    for (i = -1; i <= h; i++) {
+        int sy = i < 0 ? y : i >= h ? y + h - 1 : y + i;
+        px_copy(im, x - 1, y + i, x, sy); px_copy(im, x + w, y + i, x + w - 1, sy);
+    }
+}
+
+void pn_image_place(pn_image *dst, const pn_image *src, int x, int y) {
+    int j;
+    for (j = 0; j < src->h; j++) {
+        if (y + j < 0 || y + j >= dst->h) continue;
+        memcpy(dst->px + ((size_t)(y + j) * dst->w + x) * 4, src->px + (size_t)j * src->w * 4,
+               (size_t)(src->w < dst->w - x ? src->w : dst->w - x) * 4);
+    }
+    pn_image_gutter(dst, x, y, src->w, src->h);
+}
+
 static unsigned char byte(float v) { return (unsigned char)(v <= 0 ? 0 : v >= 1 ? 255 : (int)(v * 255 + 0.5f)); }
 
 void pn_image_clear(pn_image *im, float r, float g, float b, float a) {

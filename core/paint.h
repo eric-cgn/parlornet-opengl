@@ -37,6 +37,12 @@ int pn_image_new(pn_image *im, int w, int h);
 void pn_image_free(pn_image *im);
 void pn_image_clear(pn_image *im, float r, float g, float b, float a);
 
+/* Copies src into dst at (x, y), and copies its edge one pixel out all round: the gutter that keeps a texture's
+ * filter from reaching past the picture. */
+void pn_image_place(pn_image *dst, const pn_image *src, int x, int y);
+/* the gutter round the w by h picture at (x, y) in im: its edge copied one pixel out */
+void pn_image_gutter(pn_image *im, int x, int y, int w, int h);
+
 /* paints */
 pn_paint pn_solid(unsigned rgb, float alpha);
 pn_paint pn_linear(float x0, float y0, float x1, float y1, unsigned rgb0, float a0, unsigned rgb1, float a1);

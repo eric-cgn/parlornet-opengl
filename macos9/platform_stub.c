@@ -1,6 +1,6 @@
 /* ParlorNet Play for Mac OS 9: the platform layer, not written yet. Every function the core needs is here, empty,
  * so this folder compiles and links with the core and the interface stays honest. README.md says what each must
- * do. Drawing is Apple's OpenGL 1.2.1 itself (PN_GL_NATIVE), so it has no functions here. */
+ * do. Drawing is Apple's OpenGL itself (PN_GL_NATIVE), which has all of OpenGL 1.1, so it has no functions here. */
 #include "../core/platform.h"
 
 int pf_has(int feature) { (void)feature; return 0; }

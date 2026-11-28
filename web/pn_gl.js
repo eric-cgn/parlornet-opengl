@@ -1,7 +1,9 @@
-// ParlorNet Play, the web platform: OpenGL 1.2.1's fixed function (client/core/pn_gl.h) over WebGL, as an
-// Emscripten JS library. WebGL has no fixed function, so one shader emulates it: the matrix stacks are kept here,
-// lighting is worked out per vertex in the shader as GL does it, and the client-side vertex arrays in the
-// WebAssembly memory are copied into a buffer for each draw. This is the only code in Play that calls WebGL.
+// ParlorNet Play, the web platform: OpenGL 1.1's core (core/pn_gl.h) over WebGL, as an Emscripten JS library.
+// WebGL has no fixed function, so one shader emulates 1.1's: the matrix stacks are kept here, lighting is worked
+// out per vertex in the shader as 1.1 does it, with the specular term added before texturing so a texture darkens
+// all of the lit color, and the client-side vertex arrays in the WebAssembly memory are copied into a buffer for
+// each draw. GL_CLAMP becomes WebGL's CLAMP_TO_EDGE, which gives the same pixels because the core never samples
+// past the gutter it leaves round each picture. This is the only code in Play that calls WebGL.
 
 var PnGL = {
   $PNGL: {
@@ -14,21 +16,21 @@ var PnGL = {
       "uniform mat4 uMV; uniform mat4 uP; uniform mat3 uNM; uniform mat4 uTM; uniform float uLit;",
       "uniform vec3 uAmb; uniform vec3 uL0; uniform vec3 uD0; uniform vec3 uS0; uniform vec3 uL1; uniform vec3 uD1; uniform vec3 uS1;",
       "uniform vec3 uMS; uniform float uShine;",
-      "varying vec4 vC; varying vec3 vS; varying vec2 vUV;",
+      "varying vec4 vC; varying vec2 vUV;",
       "vec3 spec(vec3 n, vec3 l, vec3 s) { if (dot(n, l) <= 0.0) return vec3(0.0);",
       "  return s * uMS * pow(max(dot(n, normalize(l + vec3(0.0, 0.0, 1.0))), 0.0), uShine); }",
       "void main() {",
-      "  gl_Position = uP * (uMV * vec4(aPos, 1.0)); vUV = (uTM * vec4(aUV, 0.0, 1.0)).xy; vC = aCol; vS = vec3(0.0);",
+      "  gl_Position = uP * (uMV * vec4(aPos, 1.0)); vUV = (uTM * vec4(aUV, 0.0, 1.0)).xy; vC = aCol;",
       "  if (uLit > 0.5) { vec3 n = normalize(uNM * aNorm);",
-      "    vC = vec4(aCol.rgb * (uAmb + uD0 * max(dot(n, uL0), 0.0) + uD1 * max(dot(n, uL1), 0.0)), aCol.a);",
-      "    vS = spec(n, uL0, uS0) + spec(n, uL1, uS1); } }"].join("\n"),
+      "    vec3 c = aCol.rgb * (uAmb + uD0 * max(dot(n, uL0), 0.0) + uD1 * max(dot(n, uL1), 0.0)) + spec(n, uL0, uS0) + spec(n, uL1, uS1);",
+      "    vC = vec4(clamp(c, 0.0, 1.0), aCol.a); } }"].join("\n"),
     FS: [
       "precision mediump float;",
       "uniform sampler2D uTex; uniform float uTexOn; uniform float uDecal;",
-      "varying vec4 vC; varying vec3 vS; varying vec2 vUV;",
+      "varying vec4 vC; varying vec2 vUV;",
       "void main() { vec4 c = vC;",
       "  if (uTexOn > 0.5) { vec4 t = texture2D(uTex, vUV); c = uDecal > 0.5 ? vec4(mix(c.rgb, t.rgb, t.a), c.a) : c * t; }",
-      "  gl_FragColor = vec4(c.rgb + vS, c.a); }"].join("\n"),
+      "  gl_FragColor = c; }"].join("\n"),
     ident: function () { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; },
     mul: function (a, b) {
       var o = new Array(16);
@@ -211,8 +213,6 @@ var PnGL = {
   },
   glLightModelfv__deps: ['$PNGL'],
   glLightModelfv: function (pname, p) { if (pname === 0x0B53) { var v = HEAPF32.subarray(p >> 2, (p >> 2) + 3); PNGL.modelAmb = [v[0], v[1], v[2]]; } },
-  // the specular color is always separate here, as LIGHT_MODEL_COLOR_CONTROL SEPARATE_SPECULAR_COLOR sets it
-  glLightModeli: function (pname, v) {},
   glMaterialfv__deps: ['$PNGL'],
   glMaterialfv: function (face, pname, p) {
     var v = HEAPF32.subarray(p >> 2, (p >> 2) + 4);
@@ -260,7 +260,7 @@ var PnGL = {
     var gl = PNGL.gl, P = {0x2800: gl.TEXTURE_MAG_FILTER, 0x2801: gl.TEXTURE_MIN_FILTER, 0x2802: gl.TEXTURE_WRAP_S, 0x2803: gl.TEXTURE_WRAP_T}[pname];
     if (!P || !PNGL.textures[PNGL.bound]) return;
     gl.bindTexture(gl.TEXTURE_2D, PNGL.textures[PNGL.bound].t);
-    gl.texParameteri(gl.TEXTURE_2D, P, v === 0x2601 ? gl.LINEAR : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, P, v === 0x2601 ? gl.LINEAR : gl.CLAMP_TO_EDGE);      // GL_CLAMP, as above
   },
   glTexEnvi__deps: ['$PNGL'],
   glTexEnvi: function (target, pname, v) { if (pname === 0x2200) PNGL.envMode = v; },

@@ -1,9 +1,12 @@
-/* ParlorNet Play's core: drawing, through OpenGL 1.2.1's fixed function. See gfx.h.
+/* ParlorNet Play's core: drawing, through OpenGL 1.1's core (pn_gl.h). See gfx.h.
  *
- * Every texture is painted here with the painter (paint.c), RGBA with power-of-two sides up to 1024. Text is quads
+ * Every texture is painted here with the painter (paint.c), RGBA with power-of-two sides up to 1024, its picture
+ * inside a one-pixel gutter that copies its edge, so CLAMP and the linear filter never reach past it. Text is quads
  * from a glyph atlas, which the platform rasterizes once for each size and weight. A board's painted top bigger
- * than 1024 pixels is cut into textures of 1024 and drawn as several quads. Lighting is two directional lights per
- * vertex: a key light from the upper left and a weak one from straight above, over an ambient term. */
+ * than 1022 pixels is cut into several textures, each drawn as its own quad. Lighting is two directional lights
+ * per vertex: a key light from the upper left and a weak one from straight above, over an ambient term. As in 1.1
+ * the specular term is added before texturing, so only what has no texture over it shines: checkers, tiles and
+ * dice around their marks. A painted board is matte. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,7 +170,8 @@ static void finish(builder *b, mesh *m) {
     m->v = b->v; m->nv = b->nv; m->n0 = n0; m->n1 = k - n0;
     free(b->i);
 }
-/* a rounded box of half sizes hx, hy, hz and corner r; atlas: a die's faces in a 4 by 2 atlas of cells */
+/* a rounded box of half sizes hx, hy, hz and corner r; atlas: a die's faces in an image of 1024 by 512, in cells of
+ * 256 whose pictures are 254 inside a gutter */
 static void rounded_box(mesh *m, float hx, float hy, float hz, float r, int n, int atlas) {
     static const float F[6][10] = {  /* normal, u axis, v axis, die face */
         {0, 0, 1, 1, 0, 0, 0, -1, 0, 1}, {0, 0, -1, 1, 0, 0, 0, 1, 0, 6}, {1, 0, 0, 0, 1, 0, 0, 0, -1, 2},
@@ -187,7 +191,7 @@ static void rounded_box(mesh *m, float hx, float hy, float hz, float r, int n, i
             for (k = 0; k < 3; k++) nn[k] = p[k] - q[k];
             if (fabs(nn[0]) + fabs(nn[1]) + fabs(nn[2]) == 0) { nn[0] = F[f][0]; nn[1] = F[f][1]; nn[2] = F[f][2]; }
             norm3(nn);
-            if (atlas) { int d = face - 1; uu = ((d % 3) + uu) / 4; vv = ((d / 3) + vv) / 2; }
+            if (atlas) { int d = face - 1; uu = ((d % 3) * 256 + 1 + uu * 254) / 1024; vv = ((d / 3) * 256 + 1 + vv * 254) / 512; }
             bv(&b, q[0] + nn[0] * r, q[1] + nn[1] * r, q[2] + nn[2] * r, nn[0], nn[1], nn[2], uu, vv, face == 1 ? 1.0f : 0.0f);
         }
         for (j = 0; j < n; j++) for (i = 0; i < n; i++) {
@@ -293,15 +297,15 @@ static mesh *box_mesh(float hx, float hy, float hz, float r) {
 
 /* ---- textures: painted once, kept while used ---------------------------------------------------------------------- */
 #define TEXES 512
-typedef struct { char key[80]; GLuint id; int used; float su, sv; } tex;
+typedef struct { char key[80]; GLuint id; int used; float su, sv, ou, ov; } tex;  /* the picture's place in it */
 static tex texes[TEXES];
 static GLuint upload(const pn_image *im) {
     GLuint id;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, im->w, im->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im->px);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     return id;
@@ -320,34 +324,30 @@ static tex *tex_slot(const char *key) {
     if (texes[old].id) glDeleteTextures(1, &texes[old].id);
     memset(&texes[old], 0, sizeof texes[old]);
     strncpy(texes[old].key, key, sizeof texes[old].key - 1);
-    texes[old].used = frame_no; texes[old].su = 1; texes[old].sv = 1;
+    texes[old].used = frame_no; texes[old].su = 1; texes[old].sv = 1; texes[old].ou = 0; texes[old].ov = 0;
     return &texes[old];
 }
-/* a texture of w by h (any size up to 1024; it is made a power of two, the picture scaled to fill it), painted by
- * paint(im, ctx) at w by h */
+/* A texture whose picture paint(im, ctx) paints at w by h (each at most 1022): the picture goes into a power-of-two
+ * image inside a one-pixel gutter that copies its edge, and the texture matrix maps 0-1 onto the picture.
+ * raw: the image is w by h already, powers of two, with gutters of its own (a die's faces). */
 typedef void (*painter)(pn_image *im, void *ctx);
-static tex *texture(const char *key, int w, int h, painter paint, void *ctx) {
+static tex *texture_of(const char *key, int w, int h, painter paint, void *ctx, int raw) {
     tex *t = tex_find(key);
     pn_image im, po;
     if (t) return t;
     if (pn_image_new(&im, w, h)) return 0;
     paint(&im, ctx);
-    if (pot(w) != w || pot(h) != h) {
-        /* scaled into a power-of-two image, nearest to the pixel center (the painter has no resampling of its own) */
-        int x, y;
-        if (pn_image_new(&po, pot(w), pot(h))) { pn_image_free(&im); return 0; }
-        for (y = 0; y < po.h; y++) for (x = 0; x < po.w; x++) {
-            int sx = (int)((x + 0.5f) * w / po.w), sy = (int)((y + 0.5f) * h / po.h);
-            memcpy(po.px + (y * po.w + x) * 4, im.px + (sy * w + sx) * 4, 4);
-        }
-        pn_image_free(&im);
-        im = po;
-    }
     t = tex_slot(key);
-    t->id = upload(&im);
+    if (raw) { t->id = upload(&im); pn_image_free(&im); return t; }
+    if (pn_image_new(&po, pot(w + 2), pot(h + 2))) { pn_image_free(&im); t->key[0] = 0; return 0; }
+    pn_image_place(&po, &im, 1, 1);
     pn_image_free(&im);
+    t->id = upload(&po);
+    t->su = (float)w / po.w; t->sv = (float)h / po.h; t->ou = 1.0f / po.w; t->ov = 1.0f / po.h;
+    pn_image_free(&po);
     return t;
 }
+static tex *texture(const char *key, int w, int h, painter paint, void *ctx) { return texture_of(key, w, h, paint, ctx, 0); }
 static void sweep(void) {
     int i;
     for (i = 0; i < TEXES; i++)
@@ -381,7 +381,6 @@ void gx_begin(unsigned bg) {
         glDepthFunc(GL_LEQUAL);
         glCullFace(GL_BACK);
         glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
-        glLightModeli(GL_LIGHT_MODEL_COLOR_CONTROL, GL_SEPARATE_SPECULAR_COLOR);
     }
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, W, H);
@@ -395,9 +394,11 @@ void gx_end(void) {
     glFlush();
 }
 
-static void use_tex(GLuint id, int decal, float su, float sv) {
+/* the texture (or none) and how it combines; t, when given, places the picture in it */
+static void use_tex(GLuint id, int decal, const tex *t) {
     glMatrixMode(GL_TEXTURE); glLoadIdentity();
-    if (su != 1 || sv != 1) glScalef(su, sv, 1);
+    if (t && (t->ou || t->ov)) glTranslatef(t->ou, t->ov, 0);
+    if (t && (t->su != 1 || t->sv != 1)) glScalef(t->su, t->sv, 1);
     glMatrixMode(GL_MODELVIEW);
     if (!id) { glDisable(GL_TEXTURE_2D); return; }
     glEnable(GL_TEXTURE_2D);
@@ -434,7 +435,7 @@ static int outline(float x, float y, float w, float h, float r) {
 static void fan(int n, unsigned c, float a) {
     glEnableClientState(GL_VERTEX_ARRAY);
     glVertexPointer(2, GL_FLOAT, 0, poly);
-    color(c, a); use_tex(0, 0, 1, 1);
+    color(c, a); use_tex(0, 0, 0);
     glDrawArrays(GL_TRIANGLE_FAN, 0, n);
 }
 void gx_rect(float x, float y, float w, float h, const gx_box *b) {
@@ -498,7 +499,7 @@ static void glyph_run(const tx_atlas *a, const char *s, int n, unsigned c, float
             glEnableClientState(GL_VERTEX_ARRAY); glVertexPointer(3, GL_FLOAT, 20, run);
             glEnableClientState(GL_TEXTURE_COORD_ARRAY); glTexCoordPointer(2, GL_FLOAT, 20, run + 3);
             glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_COLOR_ARRAY);
-            color(c, alpha); use_tex(a->tex, 0, 1, 1);
+            color(c, alpha); use_tex(a->tex, 0, 0);
             glDisable(GL_LIGHTING);
             glDrawArrays(GL_TRIANGLES, 0, k / 5);
         }
@@ -537,7 +538,7 @@ float gx_text(const char *s, float x, float y, float size, int weight, unsigned 
 typedef struct { int icon; } icon_ctx;
 static void paint_icon(pn_image *im, void *ctx) {
     int icon = ((icon_ctx *)ctx)->icon;
-    float s = im->w / 24.0f;
+    float s = im->w / 24.0f;     /* the picture is drawn on a grid of 24 */
     pn_paint white = pn_solid(0xffffff, 1);
     pn_path p;
     pn_path_begin(&p);
@@ -592,7 +593,7 @@ static void paint_icon(pn_image *im, void *ctx) {
 }
 void gx_icon(int icon, float x, float y, float size, unsigned c, float alpha) {
     char key[32];
-    int px = pot((int)(size * S + 0.5f));
+    int px = pot((int)(size * S + 0.5f) + 2) - 2;
     icon_ctx ic;
     tex *t;
     float v[4 * 5], X0 = (float)floor(x * S + 0.5f), Y0 = (float)floor(y * S + 0.5f), Sz = (float)floor(size * S + 0.5f);
@@ -613,7 +614,7 @@ void gx_icon(int icon, float x, float y, float size, unsigned c, float alpha) {
     v[15] = X0; v[16] = Y0 + Sz; v[17] = 0; v[18] = 0; v[19] = 1;
     glEnableClientState(GL_VERTEX_ARRAY); glVertexPointer(3, GL_FLOAT, 20, v);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY); glTexCoordPointer(2, GL_FLOAT, 20, v + 3);
-    color(c, alpha ? alpha : 1); use_tex(t->id, 0, 1, 1);
+    color(c, alpha ? alpha : 1); use_tex(t->id, 0, t);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 }
@@ -688,11 +689,11 @@ static void draw(const mesh *m, const float *model, unsigned a, unsigned b, int 
     glDisableClientState(GL_COLOR_ARRAY);
     if (tex_where == 2 || (!has_b && !t)) {
         color(a, alpha);
-        use_tex(tex_where == 2 && t ? t->id : 0, 0, t && tex_where == 2 ? t->su : 1, t && tex_where == 2 ? t->sv : 1);
+        use_tex(tex_where == 2 && t ? t->id : 0, 0, tex_where == 2 ? t : 0);
         glDrawElements(GL_TRIANGLES, m->n0 + m->n1, GL_UNSIGNED_SHORT, m->i);
     } else {
-        if (m->n0) { color(has_b ? b : a, alpha); use_tex(0, 0, 1, 1); glDrawElements(GL_TRIANGLES, m->n0, GL_UNSIGNED_SHORT, m->i); }
-        if (m->n1) { color(a, alpha); use_tex(t ? t->id : 0, 1, 1, 1); glDrawElements(GL_TRIANGLES, m->n1, GL_UNSIGNED_SHORT, m->i + m->n0); }
+        if (m->n0) { color(has_b ? b : a, alpha); use_tex(0, 0, 0); glDrawElements(GL_TRIANGLES, m->n0, GL_UNSIGNED_SHORT, m->i); }
+        if (m->n1) { color(a, alpha); use_tex(t ? t->id : 0, 1, t); glDrawElements(GL_TRIANGLES, m->n1, GL_UNSIGNED_SHORT, m->i + m->n0); }
     }
     glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glPopMatrix();
@@ -701,20 +702,25 @@ static void draw(const mesh *m, const float *model, unsigned a, unsigned b, int 
 /* standard textures */
 static void paint_white(pn_image *im, void *ctx) { (void)ctx; pn_image_clear(im, 1, 1, 1, 1); }
 static void paint_shadow(pn_image *im, void *ctx) {
-    pn_paint g = pn_radial(64, 64, 4, 64, 0x000000, 0.55f, 0x000000, 0);
+    float c = im->w / 2.0f;
+    pn_paint g = pn_radial(c, c, 4, c, 0x000000, 0.55f, 0x000000, 0);
     (void)ctx;
     pn_paint_stop(&g, 0.55f, 0x000000, 0.22f);
-    pn_fill_rect(im, 0, 0, 128, 128, &g);
+    pn_fill_rect(im, 0, 0, (float)im->w, (float)im->h, &g);
 }
 static void paint_shape(pn_image *im, void *ctx) {
     int shape = *(int *)ctx;
     pn_paint white = pn_solid(0xffffff, 1);
     pn_path p;
+    float k = im->w / 256.0f;    /* drawn on a grid of 256 */
     pn_path_begin(&p);
-    if (shape == GX_DOT) pn_path_ellipse(&p, 128, 128, 120, 120, 0);
-    else if (shape == GX_RING) pn_path_ring(&p, 128, 128, 112, 18);
-    else if (shape == GX_FRAME) { pn_path_rect(&p, 0, 0, 256, 256); pn_path_point(&p, 20, 20); pn_path_point(&p, 20, 236); pn_path_point(&p, 236, 236); pn_path_point(&p, 236, 20); pn_path_close(&p); }
-    else pn_path_round(&p, 4, 4, 248, 248, 40);
+    if (shape == GX_DOT) pn_path_ellipse(&p, 128 * k, 128 * k, 120 * k, 120 * k, 0);
+    else if (shape == GX_RING) pn_path_ring(&p, 128 * k, 128 * k, 112 * k, 18 * k);
+    else if (shape == GX_FRAME) {
+        pn_path_rect(&p, 0, 0, 256 * k, 256 * k);
+        pn_path_point(&p, 20 * k, 20 * k); pn_path_point(&p, 20 * k, 236 * k); pn_path_point(&p, 236 * k, 236 * k); pn_path_point(&p, 236 * k, 20 * k);
+        pn_path_close(&p);
+    } else pn_path_round(&p, 4 * k, 4 * k, 248 * k, 248 * k, 40 * k);
     pn_fill(im, &p, &white);
 }
 static const float PIPS[7][6][2] = {{{0}}, {{.5f, .5f}}, {{.27f, .27f}, {.73f, .73f}}, {{.25f, .25f}, {.5f, .5f}, {.75f, .75f}},
@@ -726,7 +732,8 @@ static void paint_die(pn_image *im, void *ctx) {
     static const int CUBE[6] = {64, 2, 4, 32, 16, 8};
     int f, k;
     for (f = 0; f < 6; f++) {
-        float x = (float)(f % 3) * 256, y = (float)(f / 3) * 256, s = 256;
+        /* the face is 254 square inside its cell's gutter */
+        float x = (float)(f % 3) * 256 + 1, y = (float)(f / 3) * 256 + 1, s = 254;
         pn_paint face = pn_solid(d->face, 1), ink = pn_solid(d->ink, 1);
         pn_fill_rect(im, x, y, s, s, &face);
         if (d->kind == 1) {
@@ -750,25 +757,24 @@ static void paint_die(pn_image *im, void *ctx) {
             }
         }
     }
+    for (f = 0; f < 6; f++) pn_image_gutter(im, (f % 3) * 256 + 1, (f / 3) * 256 + 1, 254, 254);
 }
 typedef struct { const gx_item *it; } item_ctx;
 static void paint_mark(pn_image *im, void *ctx) {
     const gx_item *it = ((item_ctx *)ctx)->it;
-    pn_paint face = pn_solid(it->a, 1);
-    pn_fill_rect(im, 0, 0, 256, 256, &face);       /* the disc's own color under the mark (DECAL shows it) */
+    /* only the marks: where the picture is clear, DECAL shows the disc's own lit color */
+    float k = im->w / 256.0f;
     if (it->kind == 1) {
         pn_paint ring = pn_solid(it->ink, 0.55f), inner = pn_solid(it->ink, 0.35f);
         pn_path p;
-        pn_path_begin(&p); pn_path_ring(&p, 128, 128, 78, 7); pn_fill(im, &p, &ring);
-        if (!it->text) { pn_path_begin(&p); pn_path_ring(&p, 128, 128, 44, 7); pn_fill(im, &p, &inner); }
+        pn_path_begin(&p); pn_path_ring(&p, 128 * k, 128 * k, 78 * k, 7 * k); pn_fill(im, &p, &ring);
+        if (!it->text) { pn_path_begin(&p); pn_path_ring(&p, 128 * k, 128 * k, 44 * k, 7 * k); pn_fill(im, &p, &inner); }
     }
-    if (it->text) tx_paint(im, it->text, 128, 136, strlen(it->text) > 1 ? 96 : 120, 700, it->ink2, 1);
+    if (it->text) tx_paint(im, it->text, 128 * k, 136 * k, (strlen(it->text) > 1 ? 96 : 120) * k, 700, it->ink2, 1);
 }
 static void paint_tile_text(pn_image *im, void *ctx) {
     const gx_item *it = ((item_ctx *)ctx)->it;
-    float w = (float)im->w, h = (float)im->h;
-    pn_paint face = pn_solid(it->a, 1);
-    pn_fill_rect(im, 0, 0, w, h, &face);
+    float w = (float)im->w, h = (float)im->h;      /* only the letters: DECAL shows the tile's own lit color round them */
     tx_paint(im, it->text, w * (it->sub ? 0.46f : 0.5f), h * 0.54f, w * 0.62f, 700, it->ink, 1);
     if (it->sub) tx_paint_right(im, it->sub, w * 0.9f, h * 0.8f, w * 0.62f * 0.36f, 600, it->ink2 ? it->ink2 : it->ink, 1);
 }
@@ -785,8 +791,9 @@ static void keyfmt(char *out, int size, const char *a, const char *b, int n) {
     out[k] = 0;
 }
 
-/* A board's painted top: painted once at the size it is shown, cut into textures of at most 1024 pixels a side,
- * each drawn over its part of the board. */
+/* A board's painted top: painted once at the size it is shown, cut into pieces of at most 1022 pixels a side, each a
+ * texture with its gutter and drawn over its part of the board. */
+#define STEP (MAXTEX - 2)
 static void board_top(const gx_item *it, float ppu) {
     int res = (int)(((it->w > it->h ? it->w : it->h) * ppu) + 0.5f), pw, ph, tx, ty;
     char key[80], k2[80];
@@ -800,8 +807,8 @@ static void board_top(const gx_item *it, float ppu) {
     keyfmt(key, sizeof key, "B", it->key, pw * 10000 + ph);
     ic.it = it;
     full.px = 0;
-    for (ty = 0; ty < ph; ty += MAXTEX) for (tx = 0; tx < pw; tx += MAXTEX) {
-        int w = pw - tx < MAXTEX ? pw - tx : MAXTEX, h = ph - ty < MAXTEX ? ph - ty : MAXTEX;
+    for (ty = 0; ty < ph; ty += STEP) for (tx = 0; tx < pw; tx += STEP) {
+        int w = pw - tx < STEP ? pw - tx : STEP, h = ph - ty < STEP ? ph - ty : STEP;
         float model[16], t1[16], t2[16];
         tex *t;
         keyfmt(k2, sizeof k2, key, "@", tx * 10000 + ty);
@@ -810,20 +817,24 @@ static void board_top(const gx_item *it, float ppu) {
             pn_image part;
             int y;
             if (!painted) { if (pn_image_new(&full, pw, ph)) return; paint_item(&full, &ic); painted = 1; }
-            if (pn_image_new(&part, pot(w), pot(h))) continue;
-            for (y = 0; y < part.h; y++) {
-                int sy = ty + (y < h ? y : h - 1), x;
-                memcpy(part.px + y * part.w * 4, full.px + ((size_t)sy * pw + tx) * 4, (size_t)w * 4);
-                for (x = w; x < part.w; x++) memcpy(part.px + (y * part.w + x) * 4, full.px + ((size_t)sy * pw + tx + w - 1) * 4, 4);
+            if (pn_image_new(&part, pot(w + 2), pot(h + 2))) continue;
+            /* the piece at (1, 1), with its gutter taken from the pixels round it on the board, or its own edge */
+            for (y = 0; y < h + 2; y++) {
+                int sy = ty - 1 + y < 0 ? 0 : ty - 1 + y >= ph ? ph - 1 : ty - 1 + y, x;
+                for (x = 0; x < w + 2; x++) {
+                    int sx = tx - 1 + x < 0 ? 0 : tx - 1 + x >= pw ? pw - 1 : tx - 1 + x;
+                    memcpy(part.px + (y * part.w + x) * 4, full.px + ((size_t)sy * pw + sx) * 4, 4);
+                }
             }
             t = tex_slot(k2);
-            t->id = upload(&part); t->su = (float)w / part.w; t->sv = (float)h / part.h;
+            t->id = upload(&part);
+            t->su = (float)w / part.w; t->sv = (float)h / part.h; t->ou = 1.0f / part.w; t->ov = 1.0f / part.h;
             pn_image_free(&part);
         }
         {
             float x0 = (float)tx / pw * it->w, x1 = (float)(tx + w) / pw * it->w, y0 = (float)ty / ph * it->h, y1 = (float)(ty + h) / ph * it->h;
             translate(t1, (x0 + x1) / 2, -(y0 + y1) / 2, 0.0005f); scalem(t2, x1 - x0, y1 - y0, 1); mul(t1, t2, model);
-            draw(&m_quad, model, 0xffffff, 0, 0, t, 2, it->spec ? it->spec : 0.06f, 18, 1, 0);
+            draw(&m_quad, model, 0xffffff, 0, 0, t, 2, 0, 1, 1, 0);
         }
     }
     if (painted) pn_image_free(&full);
@@ -844,7 +855,7 @@ static void scene_item(const gx_item *it, float ppu) {
         break;
     }
     case GX_BOX:
-        if (it->paint) { keyfmt(key, sizeof key, "X", it->key, 512); t = texture(key, 512, 512, paint_item, &ic); }
+        if (it->paint) { keyfmt(key, sizeof key, "X", it->key, 512); t = texture(key, 510, 510, paint_item, &ic); }
         translate(model, it->x, -it->y, it->z + it->d / 2);
         if (it->rot) { axis_angle(t1, 0, 0, 1, it->rot); mul(model, t1, model); }
         draw(box_mesh(it->w / 2, it->h / 2, it->d / 2, it->r), model, it->a, 0, 0, t, t ? 1 : 0, it->spec ? it->spec : 0.15f, 40, 1, 0);
@@ -870,7 +881,7 @@ static void scene_item(const gx_item *it, float ppu) {
             char col[32];
             keyfmt(col, sizeof col, "D", it->text, (int)((it->a ^ (it->ink << 3) ^ (it->ink2 << 7)) & 0x7fffffff));
             keyfmt(key, sizeof key, col, it->kind ? "r" : "", (int)it->a);
-            t = texture(key, 256, 256, paint_mark, &ic);
+            t = texture(key, 254, 254, paint_mark, &ic);
         }
         draw(&m_disc, model, it->a, it->b, it->b != it->a && it->b, t, t ? 1 : 0, it->spec ? it->spec : 0.45f, 60, 1, 0);
         break;
@@ -880,12 +891,12 @@ static void scene_item(const gx_item *it, float ppu) {
         int tpx = pot((int)(mx * ppu * 1.2f));
         if (tpx < 32) tpx = 32;
         if (tpx > 512) tpx = 512;
-        if (it->paint) { keyfmt(key, sizeof key, "P", it->key, tpx); t = texture(key, tpx, (int)(tpx * it->h / it->w + 0.5f), paint_item, &ic); }
+        if (it->paint) { keyfmt(key, sizeof key, "P", it->key, tpx); t = texture(key, tpx - 2, (int)((tpx - 2) * it->h / it->w + 0.5f), paint_item, &ic); }
         else if (it->text) {
             char k1[48];
             keyfmt(k1, sizeof k1, it->text, it->sub, (int)(it->ink & 0xffffff));
             keyfmt(key, sizeof key, k1, "t", tpx * 16 + (int)((it->a >> 20) & 15));
-            t = texture(key, tpx, tpx, paint_tile_text, &ic);
+            t = texture(key, tpx - 2, tpx - 2, paint_tile_text, &ic);
         }
         translate(model, it->x, -it->y, it->z + hz + it->lift);
         if (it->rot) { axis_angle(t1, 0, 0, 1, it->rot); mul(model, t1, model); }
@@ -897,7 +908,7 @@ static void scene_item(const gx_item *it, float ppu) {
         float s = it->w;
         dc.kind = it->kind; dc.ink = it->ink; dc.face = it->a;
         keyfmt(key, sizeof key, it->kind ? "C" : "E", "", (int)((it->ink * 31u + it->a) & 0x7fffffff));
-        t = texture(key, 1024, 512, paint_die, &dc);
+        t = texture_of(key, 1024, 512, paint_die, &dc, 1);
         translate(model, it->x, -it->y, it->z + s / 2); qmat(it->q, t1); mul(model, t1, model); scalem(t2, s, s, s); mul(model, t2, model);
         draw(&m_die, model, 0xffffff, 0, 0, t, 2, 0.35f, 50, 1, 0);
         break;
@@ -905,7 +916,7 @@ static void scene_item(const gx_item *it, float ppu) {
     case GX_QUAD: {
         int shape = it->shape;
         if (shape == GX_RECT) t = texture("#white", 2, 2, paint_white, 0);
-        else { keyfmt(key, sizeof key, "#shape", "", shape); t = texture(key, 256, 256, paint_shape, &shape); }
+        else { keyfmt(key, sizeof key, "#shape", "", shape); t = texture(key, 254, 254, paint_shape, &shape); }
         translate(model, it->x, -it->y, it->z + 0.004f); scalem(t1, it->w, it->h, 1); mul(model, t1, model);
         draw(&m_quad, model, it->a, 0, 0, t, 2, 0, 1, it->alpha ? it->alpha : 1, 1);
         break;
@@ -960,7 +971,7 @@ void gx_scene(float x, float y, float w, float h, const gx_view *v, const gx_ite
     for (i = 0; i < n; i++) if (items[i].t == GX_BOARD || items[i].t == GX_BOX || items[i].t == GX_TERRAIN) scene_item(&items[i], ppu);
     /* shadows on the board, then marks, then the pieces */
     glEnable(GL_BLEND); glDepthMask(GL_FALSE);
-    sh = texture("#shadow", 128, 128, paint_shadow, 0);
+    sh = texture("#shadow", 126, 126, paint_shadow, 0);
     for (i = 0; i < n; i++) if (items[i].t == GX_SHADOW) {
         float r = items[i].r * 2.2f, model[16], t1[16];
         translate(model, items[i].x + 0.08f * r, -(items[i].y + 0.06f * r), items[i].z + 0.003f); scalem(t1, r, r, 1); mul(model, t1, model);

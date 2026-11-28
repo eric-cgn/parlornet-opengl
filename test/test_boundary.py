@@ -64,12 +64,44 @@ class Boundary(unittest.TestCase):
         have = set(re.findall(r"^  (pf_\w+): function", js, re.M))
         self.assertEqual(fns - have, set())
 
-    def test_the_mac_stub_has_every_function(self):
+    def test_the_stubs_have_every_function(self):
         fns = declared("platform.h", "pf_")
-        stub = read("macos9", "platform_stub.c")
-        have = set(re.findall(r"^(?:void|int|double) (pf_\w+)\(", stub, re.M))
-        self.assertEqual(fns, have)
+        for d in ("macos9", "windows"):
+            stub = read(d, "platform_stub.c")
+            have = set(re.findall(r"^(?:void|int|double) (pf_\w+)\(", stub, re.M))
+            self.assertEqual(fns, have, d)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# What OpenGL 1.2 and later added, and the extensions' names: none of it may be in the interface or the core.
+NEWER = ["GL_CLAMP_TO_EDGE", "GL_CLAMP_TO_BORDER", "GL_BGR", "GL_BGRA", "GL_RESCALE_NORMAL", "GL_LIGHT_MODEL_COLOR_CONTROL",
+         "GL_SEPARATE_SPECULAR_COLOR", "GL_SINGLE_COLOR", "GL_TEXTURE_BASE_LEVEL", "GL_TEXTURE_MAX_LEVEL", "GL_TEXTURE_MIN_LOD",
+         "GL_TEXTURE_MAX_LOD", "GL_TEXTURE_3D", "GL_UNSIGNED_BYTE_3_3_2", "GL_UNSIGNED_SHORT_4_4_4_4", "GL_UNSIGNED_SHORT_5_6_5",
+         "GL_UNSIGNED_INT_8_8_8_8", "GL_MAX_ELEMENTS_VERTICES", "GL_TEXTURE0", "GL_ACTIVE_TEXTURE", "GL_GENERATE_MIPMAP",
+         "glDrawRangeElements", "glTexImage3D", "glTexSubImage3D", "glCopyTexSubImage3D", "glActiveTexture",
+         "glClientActiveTexture", "glMultiTexCoord", "glBlendColor", "glBlendEquation", "glColorTable", "glConvolutionFilter",
+         "glHistogram", "glMinmax", "glSeparableFilter", "glGenBuffers", "glBindBuffer", "glBufferData", "glCreateShader",
+         "glUseProgram", "glGenFramebuffers", "glGenerateMipmap", "_ARB", "_EXT", "_APPLE", "_NV", "_ATI", "_SGIS"]
+
+
+class OpenGL11(unittest.TestCase):
+    """The drawing contract is OpenGL 1.1's core, which Windows XP's opengl32.dll exports and Mac OS 9's 1.2.1
+    includes."""
+
+    def test_the_interface_is_1_1(self):
+        h = read("core", "pn_gl.h")
+        for name in NEWER:
+            self.assertNotIn(name, re.sub(r"/\*.*?\*/", "", h, flags=re.S), name)
+
+    def test_the_core_uses_only_the_interface(self):
+        h = re.sub(r"/\*.*?\*/", "", read("core", "pn_gl.h"), flags=re.S)
+        names = set(re.findall(r"\b(GL_\w+)\b", h)) | set(re.findall(r"\b(gl[A-Z]\w*)\s*\(", h))
+        for f in os.listdir(os.path.join(ROOT, "core")):
+            if not f.endswith(".c"):
+                continue
+            text = re.sub(r"/\*.*?\*/", "", read("core", f), flags=re.S)
+            used = set(re.findall(r"\b(GL_\w+)\b", text)) | set(re.findall(r"\b(gl[A-Z]\w*)\s*\(", text))
+            self.assertEqual(used - names, set(), f)

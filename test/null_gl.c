@@ -1,5 +1,6 @@
 /* A GL for the native tests: every operation of client/core/pn_gl.h, recording what it is given and checking the
- * drawing contract (textures RGBA with power-of-two sides up to 1024, matrix stacks that balance). */
+ * drawing contract, OpenGL 1.1 (textures RGBA with power-of-two sides up to 1024, the allowed modes, matrix stacks
+ * that balance). */
 #include <stdio.h>
 #include <string.h>
 #include "../core/pn_gl.h"
@@ -39,7 +40,6 @@ void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) { gl_calls++; (void)r
 void glNormal3f(GLfloat x, GLfloat y, GLfloat z) { gl_calls++; (void)x; (void)y; (void)z; }
 void glLightfv(GLenum l, GLenum p, const GLfloat *v) { gl_calls++; if (l != GL_LIGHT0 && l != GL_LIGHT1) err("only two lights"); (void)p; (void)v; }
 void glLightModelfv(GLenum p, const GLfloat *v) { gl_calls++; (void)p; (void)v; }
-void glLightModeli(GLenum p, GLint v) { gl_calls++; (void)p; (void)v; }
 void glMaterialfv(GLenum f, GLenum p, const GLfloat *v) { gl_calls++; (void)f; (void)p; (void)v; }
 void glMaterialf(GLenum f, GLenum p, GLfloat v) { gl_calls++; (void)f; (void)p; (void)v; }
 void glColorMaterial(GLenum f, GLenum m) { gl_calls++; (void)f; (void)m; }
@@ -52,7 +52,7 @@ void glTexImage2D(GLenum t, GLint l, GLint in, GLsizei w, GLsizei h, GLint b, GL
     if (l || b || in != GL_RGBA || f != GL_RGBA || ty != GL_UNSIGNED_BYTE) err("texture format");
 }
 void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p) { gl_calls++; (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)f; (void)ty; (void)p; }
-void glTexParameteri(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_LINEAR && v != GL_CLAMP_TO_EDGE) err("texture parameter"); }
+void glTexParameteri(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_LINEAR && v != GL_CLAMP) err("texture parameter"); }
 void glTexEnvi(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_MODULATE && v != GL_DECAL) err("texture mode"); }
 void glBlendFunc(GLenum s, GLenum d) { gl_calls++; if (s != GL_SRC_ALPHA || d != GL_ONE_MINUS_SRC_ALPHA) err("blend"); }
 void glDepthFunc(GLenum f) { gl_calls++; (void)f; }

@@ -2,7 +2,7 @@
 
 This folder will hold the platform layer for a native Mac OS 9 program, built with Retro68's GCC for PowerPC. It is a stub for now. `platform_stub.c` has every function the core needs, empty, and it compiles and links with the core on every build, so the interface stays whole.
 
-The platform draws with Apple's OpenGL 1.2.1 itself. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes Apple's `gl.h`, and the core's calls are Apple's. The drawing contract in `docs/platform.md` keeps the core within what that OpenGL does.
+The platform draws with Apple's OpenGL itself, version 1.2.1 on Mac OS 9, which includes all of OpenGL 1.1's core. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes Apple's `gl.h`, and the core's calls are Apple's. The drawing contract in `docs/platform.md` keeps the core within OpenGL 1.1's core.
 
 What it must fill in, from `core/platform.h`:
 
