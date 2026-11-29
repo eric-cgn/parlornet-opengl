@@ -939,7 +939,7 @@ static float fit(ui_rect r, float aw, float ah) {
     return a < b ? a : b;
 }
 static layout_t choose(float W, float H, float aw, float ah, int n) {
-    float s = ui_scale(), pad = 10 * s, rail = W * 0.2f, best = -1, chip = 220 * s;
+    float s = ui_scale(), pad = 10 * s, rail = W * 0.2f, best = -1, chip = 170 * s;
     if (rail < 160 * s) rail = 160 * s;
     if (rail > 300 * s) rail = 300 * s;
     layout_t L[3], out;
@@ -953,7 +953,7 @@ static layout_t choose(float W, float H, float aw, float ah, int n) {
         int cols = (int)(avail / chip);
         if (cols < 1) cols = 1;
         if (cols > n) cols = n;
-        if (k == 2 && cols > 2 && W < 600 * s) cols = 2;
+        if (cols > 2 && W < 600 * s) cols = 2;
         L[k].kind = k; L[k].rail = rail; L[k].cols = cols; L[k].rows = (n + cols - 1) / cols;
         top = pad + 44 * s + 8 * s + L[k].rows * 46 * s;
         L[k].top = top;

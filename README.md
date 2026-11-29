@@ -4,11 +4,13 @@ parlornet-opengl is ParlorNet Play written once in C. One core holds the protoco
 
 It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
-The work is in progress on the dev branch. Today the program signs in, with Stay signed in, and has the lobby, the activity, the leaderboard, profiles, the message of the day and Settings, with notifications on the web. The tables and the games come next.
+It signs in, with Stay signed in, and has the lobby, the activity, the leaderboard, profiles, the message of the day and Settings, with notifications on the web. At a table the board takes the screen, with the players, the game's actions and a chat window around it, and the layout follows the screen as it turns.
+
+Five games have boards here: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The parlor's other games are marked Coming soon. Their tables are listed, but they are played on the classic web pages, by telnet or with their own programs.
 
 ## The layout
 
-- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
+- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. `app.c` is the program around the games, `table.c` a table, and each `g_` file one game's board, behind the interface in `game.h`. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
 - `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas. `sw.js` is the service worker that shows notifications, and `manifest.webmanifest` and `icon.svg` are for the Home Screen.
 - `macos9/` and `windows/` hold the Mac OS 9 and Windows platforms. Each is a stub for now, which compiles and links with the core on every build, and its README lists what it must fill in.
 - `test/` holds the core's own tests, built natively, the boundary checks and the tests of the web build in headless Chrome.
