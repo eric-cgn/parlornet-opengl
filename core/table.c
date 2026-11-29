@@ -1042,6 +1042,8 @@ void table_draw(void) {
         if (T.g->status) T.g->status(st, sizeof st);
         s_fmt(lab, sizeof lab, "%s board. %s %s", app_game_name(T.key), T.c.status, st);
         ui_board_label(T.board_id, lab);
+        /* the board has the keys whenever nothing else does */
+        if (!ui_focused() && !ui_typing() && !app_modal_open() && !T.chat_up && !T.menu_up) ui_focus_quiet(T.board_id);
         pill(b.x + b.w / 2, b.y + 4 * s, b.w - 20 * s);
         if (T.g->overlay) T.g->overlay(sb.x, sb.y, sb.w, sb.h);
         if (T.g->animating && T.g->animating(pf_now_ms())) pf_redraw();

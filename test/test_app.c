@@ -7,6 +7,7 @@
 #include "../core/lists.h"
 #include "../core/pal.h"
 #include "../core/app.h"
+#include "../core/pn_proto.h"
 #include "null_gl.h"
 #include "null_platform.h"
 
@@ -114,11 +115,79 @@ static void connecting(void) {
     CHECK(gl_errors == 0);
 }
 
+/* A Backgammon table: Enter rolls at the start of a turn, never ends a turn while a step is left, and is Done once
+ * nothing is left to play. */
+static const char *VIEW_ROLL = "V 7 4\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\nOK\n";
+static const char *VIEW_MOVE = "V 7 5\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nD 5 2\nDR 5 2\nM 13-8\nM 13-11\nOK\n";
+static const char *VIEW_DONE = "V 7 7\nP 1 -2 0 0 0 1 5 0 3 0 0 0 0 -4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nDR 5 2\nOK\n";
+static void table(void) {
+    feed("OK\nOK\nOK\nOK\nOK\n");        /* the lobby's lists: tables, invitations, who is online, turns, scores */
+    CHECK(pn_proto_waiting() == 0);
+    /* the message of the day, which opened when it came, is closed first */
+    CHECK(app_modal_open());
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    CHECK(!app_modal_open());
+    np_now = 100000;
+    np_nsent = 0;
+    app_go("#/table/7");
+    CHECK(sent("LST"));
+    feed("TAB 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    CHECK(sent("VUE 7 GMTC") && !sent("SEE 7"));
+    feed(VIEW_ROLL);
+    CHECK(sent("SIN 7 0"));
+    feed("OK\n");
+    CHECK(sent("NOTE 7") && sent("TRN 7 0"));
+    feed("OK\nOK\n");                      /* no notes, no turns */
+    CHECK(pn_proto_waiting() == 0);
+    pn_frame();
+    np_nsent = 0;
+    pn_key(PN_K_ENTER, 0, 0);
+    CHECK(sent("MOV 7 roll"));
+    feed("EVT 7 5 ROLL 0 5 2\nOK\n");
+    feed(VIEW_MOVE);
+    pn_frame();
+    /* a step is left: Enter does nothing final, and with no checker picked it moves nothing either */
+    np_nsent = 0;
+    pn_key(PN_K_ENTER, 0, 0);
+    pn_key(' ', 0, 0);
+    CHECK(np_nsent == 0);
+    /* the arrows pick a checker and Enter picks it up, Enter moves it */
+    pn_key(PN_K_RIGHT, 0, 0);
+    pn_key(PN_K_ENTER, 0, 0);
+    pn_key(PN_K_ENTER, 0, 0);
+    CHECK(sent("MOV 7 13-8"));
+    feed("EVT 7 6 STEP 0 13 8\nOK done\n");
+    feed(VIEW_DONE);
+    pn_frame();
+    np_nsent = 0;
+    pn_key(PN_K_ENTER, 0, 0);
+    CHECK(sent("END 7"));
+    feed("EVT 7 8 TURN 1\nOK\n");
+    feed("V 7 8\nW 1\nQ roll\nOK\n");
+    CHECK(gl_errors == 0);
+}
+
+/* A table of a game Play has no board for: it says so, and asks for no view's moves */
+static void coming_soon(void) {
+    CHECK(pn_proto_waiting() == 0);
+    np_nsent = 0;
+    app_go("#/table/3");
+    feed("TAB 3 checkers/1 american 1/2 open bot,- turn=86400 bot=0\nOK\n");
+    CHECK(sent("SEE 3"));
+    feed("V 3 1\nS Waiting for players\nOK\n");
+    CHECK(!sent("SIN 3 0"));
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
     colors();
     connecting();
+    table();
+    coming_soon();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

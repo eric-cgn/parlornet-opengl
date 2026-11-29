@@ -161,11 +161,11 @@ int ui_icon_button(int id, float x, float y, float size, int icon, const char *l
 
 static char tip_text[200];
 static ui_rect tip_at;
-static int tip_frame;
+static int tip_frame, tip_layer;
 void ui_tip(const char *note, float x, float y, float w, float h) {
     s_cpy(tip_text, note, sizeof tip_text);
     tip_at.x = x; tip_at.y = y; tip_at.w = w; tip_at.h = h;
-    tip_frame = 1;
+    tip_frame = 1; tip_layer = layer;
 }
 
 int ui_button_off(int id, float x, float y, float w, float h, const char *label, int show, const char *note) {
@@ -444,6 +444,7 @@ void ui_end(void) {
         b.radius = 11 * s; b.line = 3 * s; b.edge = UI_FOCUS; b.fill = GX_NOFILL;
         gx_rect(f->r.x - 3 * s, f->r.y - 3 * s, f->r.w + 6 * s, f->r.h + 6 * s, &b);
     }
+    if (tip_frame && tip_layer != top_layer) tip_frame = 0;
     if (tip_frame) {
         /* the note under the box, or over it near the bottom, kept on the screen */
         float W = gx_w(), H = gx_h(), tw = 300 * s, th = ui_para(tip_text, 0, 0, tw - 24 * s, 13.5f * s, 400, UI_INK, 0) + 18 * s;
@@ -515,6 +516,7 @@ static void set_focus(hit *t, int by_key, int speak) {
 }
 
 void ui_focus(int id) { set_focus(id ? find(id) : 0, 1, 1); }
+void ui_focus_quiet(int id) { set_focus(id ? find(id) : 0, 1, 0); }
 
 void ui_mirror(int id, int press) {
     hit *t = find(id);

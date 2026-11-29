@@ -101,6 +101,7 @@ void ui_board_label(int id, const char *label);
 /* focus */
 int ui_focused(void);           /* the id with the keyboard focus, or 0 */
 void ui_focus(int id);          /* gives the focus to id (0: none), as if Tab reached it */
+void ui_focus_quiet(int id);    /* the same, without saying its name */
 int ui_board_has_focus(void);
 int ui_typing(void);            /* a text field has the platform's text input */
 void ui_unfocus_field(void);    /* the text field lets the platform's input go */
