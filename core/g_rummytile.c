@@ -11,9 +11,8 @@
  * The board zooms, never below the size that fits the table in rows in table order, and pans.
  *
  * Tiles are ParlorNet's own. They are flat, with the number drawn in its family's color, and the joker is a star.
- * Enter and the space bar never end a turn, draw or pass while the turn is unfinished. D, or Enter with nothing
- * picked, ends a turn that is ready to count. Drawing, passing and taking back a turn that would not count need the
- * button, or Shift and D. */
+ * Enter and the space bar never end a turn, draw or pass. D ends a turn that is ready to count. Drawing, passing
+ * and taking back a turn that would not count need the button, or Shift and D. */
 #include <math.h>
 #include <string.h>
 #include "platform.h"
@@ -984,7 +983,7 @@ static void sent(const char *final) {
         clear_sel();
         tb_sound(PF_SND_TILE);
         if (R.what[0]) {
-            s_fmt(m, sizeof m, s_eq(final, "OK done") ? "%s. The turn is ready to count: press D or Enter to play it." : "%s.", R.what);
+            s_fmt(m, sizeof m, s_eq(final, "OK done") ? "%s. The turn is ready to count: press D or Done to play it." : "%s.", R.what);
             tb_say(m);
         }
     } else R.pending.on = 0;
@@ -1055,7 +1054,7 @@ static void undo(void) {
     tb_und();
 }
 static void reset(void) { send("reset", "Started the turn over", 0, 0, 0); }
-/* Done, from the button (by_key 0), from D or Enter (1), or from Shift and D (2). D and Enter end only a turn that
+/* Done, from the button (by_key 0), from D (1), or from Shift and D (2). D ends only a turn that
  * is ready to count, so a stray key never draws a tile, passes or takes a turn back. Shift and D do that, as the
  * button does, and taking a staged turn back needs a second press. */
 static void done(int by_key) {
@@ -1459,9 +1458,7 @@ static int rt_key(int key, int mods) {
         return 1;
     }
     case PN_K_ENTER: case ' ':
-        /* Enter with nothing picked ends a turn that is ready to count; otherwise Enter and Space pick or place only
-         * what the arrow keys reached during this turn */
-        if (key == PN_K_ENTER && !R.npick && !R.sel_k && !R.sel_set && ready()) { done(1); return 1; }
+        /* Enter and Space never end a turn: they pick or place only what the arrow keys reached during this turn */
         if (!R.aimed) { tb_say("Move the frame with the arrow keys first, then press Enter."); return 1; }
         click(&c.h);
         return 1;

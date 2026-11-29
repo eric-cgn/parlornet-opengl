@@ -649,7 +649,21 @@ static float player_chip(int i, float x, float y, float w, float h, int draw) {
             }
         } else {
             app_rich(seg, n, cx, y + h / 2 - 15 * s * 0.7f - (T.clients[i][0] && h > 50 * s ? 8 * s : 0), 600 * s, 15 * s, 1);
-            if (T.clients[i][0] && h > 50 * s) gx_text(T.clients[i], cx, y + h / 2 + 12 * s, 11.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+            if (T.clients[i][0] && h > 50 * s) {
+                /* a program's name too long for the chip ends in an ellipsis */
+                char via[100];
+                float room = x + w - cx - rw - 4 * s;
+                int n;
+                s_cpy(via, T.clients[i], sizeof via);
+                for (n = (int)strlen(via); n > 1 && gx_measure(via, 11.5f * s, 400) > room; ) {
+                    n--;
+                    via[n] = 0;
+                    s_cat(via, TX_ELLIPSIS, sizeof via);
+                    if (gx_measure(via, 11.5f * s, 400) <= room) break;
+                    via[n] = 0;
+                }
+                gx_text(via, cx, y + h / 2 + 12 * s, 11.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+            }
         }
     } else gx_text("(empty seat)", cx, y + h / 2, 14 * s, 400, UI_MUTED, 1, GX_LEFT);
     ui_unclip();
