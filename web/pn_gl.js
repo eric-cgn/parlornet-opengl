@@ -26,10 +26,10 @@ var PnGL = {
       "    vC = vec4(clamp(c, 0.0, 1.0), aCol.a); } }"].join("\n"),
     FS: [
       "precision mediump float;",
-      "uniform sampler2D uTex; uniform float uTexOn; uniform float uDecal;",
+      "uniform sampler2D uTex; uniform float uTexOn; uniform float uDecal; uniform float uTexA;",
       "varying vec4 vC; varying vec2 vUV;",
       "void main() { vec4 c = vC;",
-      "  if (uTexOn > 0.5) { vec4 t = texture2D(uTex, vUV); c = uDecal > 0.5 ? vec4(mix(c.rgb, t.rgb, t.a), c.a) : c * t; }",
+      "  if (uTexOn > 0.5) { vec4 t = texture2D(uTex, vUV); if (uTexA > 0.5) t.rgb = vec3(1.0); c = uDecal > 0.5 ? vec4(mix(c.rgb, t.rgb, t.a), c.a) : c * t; }",
       "  gl_FragColor = c; }"].join("\n"),
     ident: function () { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; },
     mul: function (a, b) {
@@ -66,7 +66,7 @@ var PnGL = {
       gl.linkProgram(p);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
       gl.useProgram(p);
-      ["uMV", "uP", "uNM", "uTM", "uLit", "uAmb", "uL0", "uD0", "uS0", "uL1", "uD1", "uS1", "uMS", "uShine", "uTex", "uTexOn", "uDecal"]
+      ["uMV", "uP", "uNM", "uTM", "uLit", "uAmb", "uL0", "uD0", "uS0", "uL1", "uD1", "uS1", "uMS", "uShine", "uTex", "uTexOn", "uDecal", "uTexA"]
         .forEach(function (n) { PNGL.U[n] = gl.getUniformLocation(p, n); });
       ["aPos", "aNorm", "aCol", "aUV"].forEach(function (n) { PNGL.A[n] = gl.getAttribLocation(p, n); });
       gl.uniform1i(PNGL.U.uTex, 0);
@@ -108,7 +108,7 @@ var PnGL = {
         gl.uniform3fv(U.uMS, PNGL.matSpec); gl.uniform1f(U.uShine, PNGL.shine);
       }
       var t = PNGL.caps[0x0DE1] && PNGL.bound && PNGL.textures[PNGL.bound];
-      gl.uniform1f(U.uTexOn, t ? 1 : 0); gl.uniform1f(U.uDecal, PNGL.envMode === 0x2101 ? 1 : 0);
+      gl.uniform1f(U.uTexA, t && t.alpha ? 1 : 0); gl.uniform1f(U.uTexOn, t ? 1 : 0); gl.uniform1f(U.uDecal, PNGL.envMode === 0x2101 ? 1 : 0);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t ? t.t : null);
       PNGL.attrib(A.aPos, 0x8074, PNGL.ptr.vertex, first, count);
       if (!PNGL.attrib(A.aNorm, 0x8075, PNGL.ptr.normal, first, count)) gl.vertexAttrib3f(A.aNorm, PNGL.normal[0], PNGL.normal[1], PNGL.normal[2]);
@@ -124,6 +124,11 @@ var PnGL = {
   },
 
   // ---- matrices ----
+  // the card's largest texture, and whether the last call that could fail did
+  glGetIntegerv__deps: ['$PNGL'],
+  glGetIntegerv: function (pname, p) { if (pname === 0x0D33) HEAP32[p >> 2] = PNGL.gl.getParameter(PNGL.gl.MAX_TEXTURE_SIZE); },
+  glGetError__deps: ['$PNGL'],
+  glGetError: function () { return PNGL.gl.getError(); },
   glMatrixMode__deps: ['$PNGL'],
   glMatrixMode: function (m) { PNGL.mode = m; },
   glLoadIdentity__deps: ['$PNGL'],
@@ -246,13 +251,19 @@ var PnGL = {
   glTexImage2D: function (target, level, internal, w, h, border, format, type, p) {
     var gl = PNGL.gl;
     if (!PNGL.isPow2(w) || !PNGL.isPow2(h)) throw new Error("a texture must have sides that are powers of two up to 1024, not " + w + " by " + h);
-    gl.bindTexture(gl.TEXTURE_2D, PNGL.textures[PNGL.bound].t);
+    var tx = PNGL.textures[PNGL.bound];
+    gl.bindTexture(gl.TEXTURE_2D, tx.t);
+    // a coverage-only texture (format ALPHA): the text sheets. The shader shows it as white with this alpha.
+    tx.alpha = format === 0x1906;
+    if (tx.alpha) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, w, h, 0, gl.ALPHA, gl.UNSIGNED_BYTE, p ? HEAPU8.subarray(p, p + w * h) : null); return; }
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, p ? HEAPU8.subarray(p, p + w * h * 4) : null);
   },
   glTexSubImage2D__deps: ['$PNGL'],
   glTexSubImage2D: function (target, level, x, y, w, h, format, type, p) {
     var gl = PNGL.gl;
-    gl.bindTexture(gl.TEXTURE_2D, PNGL.textures[PNGL.bound].t);
+    var tx = PNGL.textures[PNGL.bound];
+    gl.bindTexture(gl.TEXTURE_2D, tx.t);
+    if (tx.alpha) { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.ALPHA, gl.UNSIGNED_BYTE, HEAPU8.subarray(p, p + w * h)); return; }
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, HEAPU8.subarray(p, p + w * h * 4));
   },
   glTexParameteri__deps: ['$PNGL'],

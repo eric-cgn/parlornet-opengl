@@ -63,7 +63,9 @@ void pf_open_url(const char *u) { strncpy(np_url, u, sizeof np_url - 1); }
 char np_mirror[4096];
 void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
 void pf_cursor(int shape) { (void)shape; }
+int np_keep;                   /* 1: the platform says it keeps the picture from one frame to the next */
 int pf_param(const char *name, char *out, int size) {
+    if (!strcmp(name, "keep") && np_keep && size > 1) { strcpy(out, "1"); return 1; }
     if (!strcmp(name, "classic") && np_classic[0] && (int)strlen(np_classic) < size) { strcpy(out, np_classic); return (int)strlen(np_classic); }
     if (!strcmp(name, "terms") && np_terms[0] && (int)strlen(np_terms) < size) { strcpy(out, np_terms); return (int)strlen(np_terms); }
     return -1;

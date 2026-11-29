@@ -17,7 +17,7 @@ static const char *KIND_TEXT[3] = {"It's my turn", "A game I'm in ends", "Someon
 
 static struct {
     int up, help, gen;
-    int sound, motion, left;
+    int sound, motion, left, detail;
     unsigned base[2][PAL_ELEMENTS];
     int edit[2];                /* the element whose color is being set, or -1 */
     int hue, sat, val;
@@ -95,7 +95,7 @@ void settings_open(void) {
     char line[24];
     T.gen++;
     T.up = 1; T.help = 0;
-    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left;
+    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left; T.detail = A.detail;
     pal_base(PAL_GW, T.base[PAL_GW]); pal_base(PAL_RT, T.base[PAL_RT]);
     T.edit[0] = T.edit[1] = -1;
     T.msg[0] = 0; T.push_msg[0] = 0; T.kinds_known = 0;
@@ -120,6 +120,7 @@ static void save(void) {
     char v[96], line[120], kinds[24];
     int fam;
     A.sound = T.sound; A.less_motion = T.motion;
+    if (T.detail != A.detail) { A.detail = T.detail; gx_set_detail(A.detail); pf_store_set("detail", A.detail == GX_LOW ? "low" : A.detail == GX_HIGH ? "high" : "extreme"); }
     pf_store_set("sound", A.sound ? "on" : "off");
     pf_store_set("motion", A.less_motion ? "less" : "more");
     if (A.me[0]) {
@@ -327,7 +328,18 @@ void settings_draw(void) {
     if (ui_check(ui_id("set", 2), x, y, 220 * s, "Sounds", T.sound)) T.sound = !T.sound;
     y += 38 * s;
     if (ui_check(ui_id("set", 3), x, y, 220 * s, "Less motion", T.motion)) T.motion = !T.motion;
+    y += 42 * s;
+    /* how much the program draws: fewer segments and smaller pictures for a slow graphics card or little video memory */
+    gx_text("Graphics detail", x, y + 12 * s, 15 * s, 400, UI_INK, 1, GX_LEFT);
+    y += 26 * s;
+    {
+        static const char *NAMES[3] = {"Low", "High", "Extreme"};
+        int k;
+        for (k = 0; k < 3; k++)
+            if (ui_button(ui_id("setd", k), x + k * 108 * s, y, 100 * s, 38 * s, NAMES[k], T.detail == k ? UI_ON : UI_PLAIN, 1)) T.detail = k;
+    }
     y += 46 * s;
+    y += ui_para("Low is for old computers with very little video memory. High suits most computers from about 1999 on. Extreme draws the most and is best on a newer one.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 14 * s;
     if (A.me[0] && pf_has(PF_PUSH)) {
         const char *st = T.push_state == 2 ? "Notifications are on for this device." :
                          T.push_state == 1 ? "Notifications are off for this device." :
