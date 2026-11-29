@@ -69,7 +69,7 @@ static struct {
 } B;
 
 static unsigned rnd = 12345;
-static float frand(void) { rnd = rnd * 1103515245u + 12345u; return ((rnd >> 8) & 0xffff) / 65536.0f; }
+static float tumble(void) { rnd = rnd * 1103515245u + 12345u; return ((rnd >> 8) & 0xffff) / 65536.0f; }
 static float ease(float t) { return t < 0 ? 0 : t > 1 ? 1 : 1 - (1 - t) * (1 - t) * (1 - t); }
 static int viewer(void) { return tb_seat() == 1 ? 1 : 0; }
 static int mirror(void) { return tb_bg_left(); }
@@ -210,7 +210,7 @@ static void bg_event(const char *text, int quiet) {
         B.dice_seat = open ? -1 : (int)s_num(s_word(&w, 1));
         B.dice_vals[0] = (int)s_num(s_word(&w, open ? 1 : 2)); B.dice_vals[1] = (int)s_num(s_word(&w, open ? 2 : 3));
         B.dice_start = now; B.dice_dur = quiet || !tb_motion() ? 0 : 950;
-        for (i = 0; i < 2; i++) { B.spin[i] = frand() * 6; B.axis[i][0] = frand() - 0.5f; B.axis[i][1] = frand() - 0.5f; B.axis[i][2] = frand(); }
+        for (i = 0; i < 2; i++) { B.spin[i] = tumble() * 6; B.axis[i][0] = tumble() - 0.5f; B.axis[i][1] = tumble() - 0.5f; B.axis[i][2] = tumble(); }
         if (!quiet) tb_sound(PF_SND_DICE);
     } else if ((s_eq(k, "STEP") || s_eq(k, "UNDO")) && !quiet) {
         /* steps that come together are played one after another */
