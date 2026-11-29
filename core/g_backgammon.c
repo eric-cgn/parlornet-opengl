@@ -465,7 +465,7 @@ static int bg_actions(g_action *a, char *line, int size) {
         g_act(a, &n, A_UNDO, "Undo", GA_PLAIN, 1);
     }
     if (B.phase[0] && !s_eq(B.phase, "over") && !s_eq(B.phase, "resign") && !s_eq(B.phase, "take"))
-        g_act(a, &n, A_OFFER, "Offer to resign", GA_PLAIN, 1);
+        g_act(a, &n, A_OFFER, "Offer to resign", GA_SMALL, 1);
     return n;
 }
 static void bg_act(int id) {
