@@ -5,9 +5,9 @@
  * bghome left): then the drawing and the pointer are mirrored, and everything else stays the same.
  *
  * A point holds five checkers a full checker apart. From six on they close up so the column stays within its half
- * of the board, and once they would be closer than half a checker, the column stops growing: its top
- * checker, the one nearest the middle, carries the column's count. The bar does the same, and the trays hold the
- * borne-off checkers edge on.
+ * of the board, and once they would be closer than half a checker, the column stops growing: its last checker,
+ * the one nearest the middle, carries how many checkers it stands for, itself and the ones hidden under it. The
+ * bar does the same. The trays hold the borne-off checkers edge on, and all fifteen fit.
  *
  * Every action is around the board: Roll and Double, Take and Drop, Undo and Done. Enter and the space bar roll at
  * the start of a turn, move the checker the arrow keys picked during this turn, and finish the turn only once no
@@ -90,6 +90,14 @@ static float step_of(int n, float room, float full) {
     if (k <= 1) return full;
     return (room - 2 * R) / (k - 1) < full ? (room - 2 * R) / (k - 1) : full;
 }
+/* A column that holds more checkers than it draws shows a number on the last one drawn: how many checkers that
+ * one stands for, itself and the ones hidden under it. A column that fits shows none, so the number is at least 2,
+ * and it is never the column's whole count. Place is the room the column has: a point or the bar. */
+int bg_stack_number(int n, int on_bar) {
+    int k = shown_of(n, on_bar ? BAR_LEN : PLEN);
+    return n > k ? n - k + 1 : 0;
+}
+static int overflow_number(int n, int drawn) { return n > drawn ? n - drawn + 1 : 0; }
 typedef struct { float x, y, z; int slab; } pos_t;
 /* the i-th place (0 at the edge) of a stack of n; key: "p13", "bar0", "off1" */
 static pos_t stack_pos(const char *key, int i, int n) {
@@ -752,8 +760,8 @@ static void bg_frame(double now, g_scene *sc) {
             k = room_shown(key, rest);
             for (i = 0; i < k; i++) {
                 pos_t p = stack_pos(key, i, rest);
-                /* a column too tall to show: its top checker carries the count */
-                checker(sc, seats[s], p, p.z, i == k - 1 && k < rest ? rest : 0);
+                /* a column too tall to show: its last checker carries how many it stands for */
+                checker(sc, seats[s], p, p.z, i == k - 1 ? overflow_number(rest, k) : 0);
             }
             if (lifted) checker(sc, seats[s], lift, lift.z, 0);
         }

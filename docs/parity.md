@@ -80,7 +80,7 @@ These are the lines marked "Left out", gathered in one place.
 | The bar, with the checkers on it, and the doubling cube on the bar showing 64, or on its owner's side once doubled. | The same. |
 | The points' numbers along both long edges, from the player's side, mirrored with the home board on the left. | The same. |
 | The trays, with borne-off checkers edge on. | The same. |
-| A tall stack squeezed down to half a checker apart, then capped at nine with the hidden count on the last. | Changed: a point holds five a checker apart, then closes up to fit its half of the board, down to half a checker apart. Past that the column's top checker carries the column's whole count. The bar does the same. |
+| A tall stack squeezed down to half a checker apart, then capped at nine with the hidden count on the last. | The same, by the rule in the server's design notes. A point holds five a checker apart, then closes up to fit its half of the board, down to half a checker apart. A point that fits shows no number. Past that, nine are drawn and the last one shows how many checkers it stands for, itself and the ones hidden under it, such as 5 for a point of 13. The number is never the whole count and never 1. The bar does the same, with room for eight. |
 | Dice that tumble on the side of the player who rolled them, a die grayed once a step used its number, and four on doubles. | The same. |
 | Checkers that fly along an arc, steps played one after another. | The same. |
 | Which checkers can move ringed, and where the picked one may go as a dark dot in a light ring. | The same. |
