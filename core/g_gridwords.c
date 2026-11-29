@@ -516,7 +516,8 @@ static void gw_act(int id) {
 }
 
 static void gw_hint(char *out, int size) {
-    if (G.npending && G.has_preview && G.preview_good) s_fmt(out, size, "Play for %d, or lay more tiles", G.preview_pts);
+    if (G.exchanging) s_cpy(out, "Pick the tiles to exchange", size);
+    else if (G.npending && G.has_preview && G.preview_good) s_fmt(out, size, "Play for %d, or lay more tiles", G.preview_pts);
     else s_cpy(out, "Your turn: lay tiles on the board", size);
 }
 static void gw_status(char *out, int size) {
