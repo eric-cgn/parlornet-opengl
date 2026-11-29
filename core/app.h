@@ -26,6 +26,9 @@ typedef struct {
     int retry;                  /* the server did not answer: a button to try again */
     char server[24];            /* the server's name, from the greeting */
     int auth_none, signup_email;
+    int chat_mode;              /* what players may say: APP_CHAT_OPEN, APP_CHAT_PRESET or APP_CHAT_OFF */
+    int nphr;                   /* in preset mode, the phrases (numbered from 1 by their place) */
+    char phr[40][60];
     char cred_label[32];        /* what the server calls the password */
     char me[16];                /* the player signed in, or "" */
     app_game gam[APP_GAMES];
@@ -43,7 +46,12 @@ typedef struct {
     int narrow;                 /* a phone held upright or a narrow window */
     int hidden;                 /* the program is out of sight: polling waits */
 } app_t;
+#define APP_CHAT_OPEN 0
+#define APP_CHAT_PRESET 1
+#define APP_CHAT_OFF 2
 extern app_t A;
+/* asks the server for the chat mode and, in preset mode, the phrases (CHL): at a table, in case the server changed it */
+void app_ask_chat(void);
 
 /* a request whose reply nobody waits for */
 void app_send(const char *line);

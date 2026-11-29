@@ -41,6 +41,7 @@ static struct {
     int npending;
     struct { int seat, x, y, len, pts; char d, word[24]; } last;
     int have_last;
+    int play_seat;                  /* the seat of the latest PLAY event */
     /* the pointer and the keys */
     int cursor[2], across;
     int picked;                 /* a rack tile's id, or 0 */
@@ -52,6 +53,7 @@ static struct {
     char preview[120];
     /* tiles falling into place */
     double drop_at[MAXB][MAXB];
+    float from[MAXB][MAXB][2];      /* where a flying tile comes from, in board units */
     int anim_now;
     int ask_x, ask_y, ask_id;
 } G;
@@ -261,20 +263,38 @@ static void gw_view(int n, const char **lines) {
     preview();
 }
 
+/* A play's tiles fly to their squares one after another: from the rack when they are ours and from the top edge
+ * when they are the other player's, 150 ms apart, each in 420, so seven tiles take under 1.5 seconds. The table waits
+ * for them before it takes the view that follows, and a play that comes with many others waiting is not shown flying. */
+#define FLY_GAP 150
+#define FLY_MS 420
+static int gw_event_ms(const char *text, int backlog) {
+    s_words w;
+    s_split(&w, text);
+    if (!s_eq(s_word(&w, 0), "X") || !tb_motion() || backlog >= 3 || G.play_seat == tb_seat()) return 0;
+    return ((w.n - 1) / 3 - 1) * FLY_GAP + FLY_MS;
+}
 static void gw_event(const char *text, int quiet) {
     s_words w;
     int k, n = 0;
     s_split(&w, text);
-    if (s_eq(s_word(&w, 0), "X") && !quiet && tb_motion()) {
+    if (s_eq(s_word(&w, 0), "PLAY")) {
+        G.play_seat = (int)s_num(s_word(&w, 1));
+        if (G.play_seat == tb_seat()) { G.npending = 0; G.has_preview = 0; }
+    }
+    if (s_eq(s_word(&w, 0), "X") && !quiet) {
         double now = pf_now_ms();
+        int mine = G.play_seat == tb_seat(), fly = tb_motion() && tb_events_waiting() < 3;
+        float sx = WB() / 2, sy = mine ? (tb_seat() >= 0 && G.have_rack ? HB() + RACK_H / 2 : HB()) : 0.4f;
         for (k = 1; k + 2 < w.n; k += 3, n++) {
             int x = (int)s_num(w.w[k]), y = (int)s_num(w.w[k + 1]);
-            if (on_board(x, y)) G.drop_at[y - 1][x - 1] = now + n * 110;
+            if (!on_board(x, y)) continue;
+            G.tiles[y - 1][x - 1] = w.w[k + 2][0];      /* the tile is on the board at once, whatever the view says later */
+            if (fly) { G.drop_at[y - 1][x - 1] = now + n * FLY_GAP; G.from[y - 1][x - 1][0] = sx; G.from[y - 1][x - 1][1] = sy; }
         }
         tb_sound(PF_SND_TILE);
         tb_redraw();
     }
-    if (s_eq(s_word(&w, 0), "PLAY") && (int)s_num(s_word(&w, 1)) == tb_seat()) { G.npending = 0; G.has_preview = 0; }
 }
 
 static int gw_describe(const char *text, char *out, int size) {
@@ -637,15 +657,23 @@ static void gw_frame(double now, g_scene *sc) {
     it = g_item(sc, GX_BOARD); it->w = WB(); it->h = HB(); it->d = 0.4f; it->b = gx_shade(p->board, -0.4f); it->key = key; it->paint = paint;
     for (y = 1; y <= G.bh; y++) for (x = 1; x <= G.bw; x++) {
         char c = G.tiles[y - 1][x - 1];
-        float z = 0;
+        float z = 0, px, py;
         if (!c) continue;
+        px = cell_x(x); py = cell_y(y);
         if (G.drop_at[y - 1][x - 1]) {
-            double t = (now - G.drop_at[y - 1][x - 1]) / 380;
+            double t = (now - G.drop_at[y - 1][x - 1]) / FLY_MS;
             if (t >= 1) G.drop_at[y - 1][x - 1] = 0;
-            else { anim = 1; if (t < 0) continue; z = (1 - ease((float)t)) * 2.4f; }
+            else {
+                float e = ease((float)t);
+                anim = 1;
+                if (t < 0) continue;
+                px = G.from[y - 1][x - 1][0] + (px - G.from[y - 1][x - 1][0]) * e;
+                py = G.from[y - 1][x - 1][1] + (py - G.from[y - 1][x - 1][1]) * e;
+                z = (float)sin(3.14159f * e) * 1.4f;
+            }
         }
-        it = g_item(sc, GX_SHADOW); it->x = cell_x(x); it->y = cell_y(y); it->r = 0.5f; it->alpha = 0.5f;
-        tile(sc, cell_x(x), cell_y(y), z, c, c >= 'a' && c <= 'z', 0, 0);
+        it = g_item(sc, GX_SHADOW); it->x = px; it->y = py; it->r = 0.5f; it->alpha = 0.5f;
+        tile(sc, px, py, z, c, c >= 'a' && c <= 'z', 0, 0);
     }
     if (G.have_last) for (i = 0; i < G.last.len; i++) {
         int lx = G.last.x + (G.last.d == 'H' ? i : 0), ly = G.last.y + (G.last.d == 'V' ? i : 0);
@@ -702,4 +730,4 @@ static int gw_animating(double now) { (void)now; return G.anim_now; }
 static void gw_palette(void) { tb_redraw(); }
 
 const game_def g_gridwords = {"gridwords/1", "Grid Words", gw_open, gw_close, gw_view, gw_event, gw_describe, gw_frame, gw_animating,
-                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette, 0, 0};
+                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette, 0, gw_event_ms};

@@ -43,6 +43,9 @@ var PnWeb = {
           }
           var b = cv.getBoundingClientRect();
           _pn_pointer(i + 1, e.clientX - b.left, e.clientY - b.top, e.pointerId, e.pointerType === "mouse" ? 0 : 1, PNW.mods(e));
+          // a phone's keyboard opens only for a focus made while the tap is handled: the core has just opened the
+          // text input for a field that was tapped, so it takes the focus now
+          if (i === 2 && PNW.textOn && PNW.input && document.activeElement !== PNW.input) PNW.input.focus({preventScroll: true});
         });
       });
       cv.addEventListener("wheel", function (e) {
@@ -58,14 +61,24 @@ var PnWeb = {
         if (_pn_key(k, PNW.mods(e), intext)) e.preventDefault();
       });
       if (window.ResizeObserver) new ResizeObserver(function () { _pn_resize(); }).observe(cv);
+      // a phone's keyboard covers the lower part of the page without resizing it: the canvas follows the part that is
+      // left, so the chat line stays above the keyboard and the board is not pushed off
+      if (window.visualViewport) {
+        var vv = window.visualViewport, fit = function () {
+          var keys = window.innerHeight - vv.height > 120;
+          cv.style.height = keys ? vv.height + "px" : "";
+          cv.style.top = keys ? vv.offsetTop + "px" : "";
+          if (keys) window.scrollTo(0, 0);
+          _pn_resize();
+        };
+        vv.addEventListener("resize", fit);
+        vv.addEventListener("scroll", fit);
+      }
       window.addEventListener("resize", function () { _pn_resize(); });
       document.addEventListener("visibilitychange", function () { _pn_visible(document.hidden ? 0 : 1); });
       window.addEventListener("hashchange", function () { _pn_route(); });
       ["fullscreenchange", "webkitfullscreenchange"].forEach(function (ev) {
-        document.addEventListener(ev, function () {
-          if (!(document.fullscreenElement || document.webkitFullscreenElement)) document.body.classList.remove("pn-full");
-          _pn_resize();
-        });
+        document.addEventListener(ev, function () { _pn_resize(); });
       });
       cv.focus({preventScroll: true});
       _pn_start();
@@ -97,6 +110,15 @@ var PnWeb = {
         else if (kind === 7) knock(t, 180, 0.18, 0.2);
         else if (kind === 8) knock(t, 1180, 0.08, 0.06);
       } catch (e) { /* no sound */ }
+    },
+    // what this browser can do about full screen: api (the Fullscreen API on the page), standalone (installed, no browser
+    // bars) and note (an iPhone or iPad that can only get there from the Home Screen)
+    fsInfo: function () {
+      var d = document, el = d.documentElement, ua = navigator.userAgent || "";
+      var api = !!((el.requestFullscreen || el.webkitRequestFullscreen) && (d.fullscreenEnabled || d.webkitFullscreenEnabled));
+      var standalone = !!(navigator.standalone || (window.matchMedia && (matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches)));
+      var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      return {api: api && !standalone, standalone: standalone, note: ios && !api && !standalone};
     },
     meta: function (n) { var m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : ""; },
     isIOS: function () { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); },
@@ -135,7 +157,8 @@ var PnWeb = {
   pn_web_start: function () { PNW.start(); },
   pf_has__deps: ['$PNW'],
   pf_has: function (f) {
-    var have = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40;    // the sign-in form, the address, the session, full screen, links, files
+    var have = 0x01 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80;    // the sign-in form, the address, the session, links, files
+    if (PNW.fsInfo().api) have |= 0x10;                // full screen, where the browser has it
     if (PNW.meta("pn-push")) have |= 0x02;
     return (have & f) ? 1 : 0;
   },
@@ -191,21 +214,20 @@ var PnWeb = {
   },
   pf_sound__deps: ['$PNW'],
   pf_sound: function (k) { PNW.sound(k); },
-  // ---- full screen: the canvas, through the Fullscreen API, or the window where the browser can't ----
+  // ---- full screen: the page, through the Fullscreen API where the browser has it ----
+  // Desktop browsers, Android's Chrome and Firefox, and Safari on an iPad have it (Safari's with the webkit prefix). Safari on
+  // an iPhone has it for video only, so the page cannot go full screen there, and an installed Home Screen web app has no
+  // browser bars to hide. fsInfo says which of the three this is.
   pf_fullscreen__deps: ['$PNW'],
   pf_fullscreen: function (on) {
-    var cv = PNW.cv, fe = document.fullscreenElement || document.webkitFullscreenElement;
+    var d = document, el = d.documentElement, fe = d.fullscreenElement || d.webkitFullscreenElement;
     if (on) {
-      document.body.classList.add("pn-full");
-      var rq = cv.requestFullscreen || cv.webkitRequestFullscreen;
-      if (rq && !fe) { try { var p = rq.call(cv); if (p && p.catch) p.catch(function () {}); } catch (e) { /* */ } }
-    } else {
-      document.body.classList.remove("pn-full");
-      if (fe) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-    }
+      var rq = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (rq && !fe) { try { var p = rq.call(el, {navigationUI: "hide"}); if (p && p.catch) p.catch(function () {}); } catch (e) { /* */ } }
+    } else if (fe) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
     setTimeout(function () { _pn_resize(); }, 60);
   },
-  pf_is_fullscreen: function () { return (document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains("pn-full")) ? 1 : 0; },
+  pf_is_fullscreen: function () { return (document.fullscreenElement || document.webkitFullscreenElement) ? 1 : 0; },
   // ---- the hidden text input: invisible over the field, so a phone's keyboard and an input method open there ----
   pf_text_begin__deps: ['$PNW'],
   pf_text_begin: function (v, kind, max, label, x, y, w, h) {
@@ -226,16 +248,19 @@ var PnWeb = {
     inp.type = kind === 1 ? "email" : kind === 2 ? "password" : "text";
     inp.setAttribute("inputmode", kind === 1 ? "email" : "text");
     inp.setAttribute("aria-label", UTF8ToString(label));
+    inp.setAttribute("enterkeyhint", kind === 3 ? "send" : "go");
     inp.maxLength = max > 0 ? max : 524288;
     inp.value = UTF8ToString(v);
-    var s = inp.style; s.left = x + "px"; s.top = y + "px"; s.width = w + "px"; s.height = h + "px";
+    var cr = PNW.cv.getBoundingClientRect(), s = inp.style;
+    s.left = (cr.left + x) + "px"; s.top = (cr.top + y) + "px"; s.width = w + "px"; s.height = h + "px";
     inp.focus({preventScroll: true});
     try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) { /* */ }
   },
   pf_text_place__deps: ['$PNW'],
   pf_text_place: function (x, y, w, h) {
     if (!PNW.input) return;
-    var s = PNW.input.style; s.left = x + "px"; s.top = y + "px"; s.width = w + "px"; s.height = h + "px";
+    var cr = PNW.cv.getBoundingClientRect(), s = PNW.input.style;
+    s.left = (cr.left + x) + "px"; s.top = (cr.top + y) + "px"; s.width = w + "px"; s.height = h + "px";
   },
   pf_text_end__deps: ['$PNW'],
   pf_text_end: function () {
@@ -415,6 +440,7 @@ var PnWeb = {
     var name = UTF8ToString(n), v = null;
     if (name === "classic") v = PNW.meta("pn-classic") || null;
     else if (name === "terms") v = PNW.meta("pn-terms") || null;
+    else if (name === "homescreen") v = PNW.fsInfo().note ? "1" : null;
     else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;
     if (v === null) return -1;
     PNW.put(v, out, size);

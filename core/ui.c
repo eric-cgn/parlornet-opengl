@@ -672,6 +672,24 @@ int ui_key(int key, int mods, int intext) {
         if (last_top > 0) { escaped = 1; pf_redraw(); return 1; }
         return 0;
     }
+    if (field_on && !intext && !pf_has(PF_TEXT)) {
+        /* a platform without native text entry: the core edits the field by the keys it is given */
+        int n = (int)strlen(field_on->text), max = field_on->max ? field_on->max : UI_FIELD_MAX - 1, c = field_on->caret;
+        if (c > n) c = n;
+        if (key >= 32 && key < 127 && !(mods & (PN_CTRL | PN_CMD | PN_ALT))) {
+            if (n < max && n < UI_FIELD_MAX - 1) { memmove(field_on->text + c + 1, field_on->text + c, (size_t)(n - c) + 1); field_on->text[c] = (char)key; c++; }
+        } else if (key == PN_K_BACK) { if (c > 0) { memmove(field_on->text + c - 1, field_on->text + c, (size_t)(n - c) + 1); c--; } }
+        else if (key == PN_K_DEL) { if (c < n) memmove(field_on->text + c, field_on->text + c + 1, (size_t)(n - c)); }
+        else if (key == PN_K_LEFT) { if (c > 0) c--; }
+        else if (key == PN_K_RIGHT) { if (c < n) c++; }
+        else if (key == PN_K_HOME) c = 0;
+        else if (key == PN_K_END) c = n;
+        else if (key == PN_K_ENTER) { field_enter = 1; pf_redraw(); return 1; }
+        else return 0;
+        field_on->caret = c;
+        pf_redraw();
+        return 1;
+    }
     if (f && f->kind == K_FIELD && intext) {
         if (key == PN_K_ENTER) { field_enter = 1; pf_redraw(); return 1; }
         return 0;               /* the platform's input takes the rest */

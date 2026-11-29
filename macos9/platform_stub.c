@@ -17,6 +17,7 @@ void pf_store_set(const char *key, const char *value) { (void)key; (void)value; 
 void pf_sound(int which) { (void)which; }
 void pf_fullscreen(int on) { (void)on; }
 int pf_is_fullscreen(void) { return 0; }
+/* Native text entry (docs/platform.md, Typing): on Mac OS 9 a TextEdit record or a dialog edit item in a window over the rectangle, and pn_text, pn_key(Return) and pn_key(Escape) called from the event loop. */
 void pf_text_begin(const char *value, int kind, int max, const char *label, int x, int y, int w, int h) { (void)value; (void)kind; (void)max; (void)label; (void)x; (void)y; (void)w; (void)h; }
 void pf_text_place(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void pf_text_end(void) { }

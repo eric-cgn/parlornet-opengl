@@ -159,6 +159,8 @@ static void table(void) {
     app_go("#/table/7");
     CHECK(sent("LST"));
     feed("TAB 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    CHECK(sent("CHL"));
+    feed("CHL MODE open\nOK 0\n");              /* what players may say, asked for at every table */
     CHECK(sent("VUE 7 GMTC") && !sent("SEE 7"));
     feed(VIEW_ROLL);
     CHECK(sent("SIN 7 0"));
@@ -280,6 +282,7 @@ static void table_fills_while_opening(void) {
     np_nsent = 0;
     app_go("#/table/9");
     feed("TAB 9 backgammon/1 standard 1/2 open ann,- turn=86400 bot=0\nOK\n");
+    feed("CHL MODE open\nOK 0\n");
     CHECK(sent("VUE 9 GMTC"));
     feed("V 9 3\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Waiting for players\nOK\n");
     CHECK(sent("SIN 9 0") && !tb_started());
@@ -347,6 +350,53 @@ static void opponent_turn(void) {
     pn_frame();
     CHECK(tb_over());
     while (pn_proto_waiting()) feed("OK\n");
+    /* Grid Words: the other player's tiles fly in one after another, and a word of seven tiles takes about two
+     * seconds at most; our own play does not hold the table, and a backlog is not shown flying */
+    {
+        const game_def *g = game_for("gridwords/1");
+        g->event("PLAY 1 8 8 H FEEDING 12", 0);
+        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E 11 8 D 12 8 I 13 8 N 14 8 G", 0) == 6 * 150 + 420);
+        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E 11 8 D 12 8 I 13 8 N 14 8 G", 0) <= 2000);
+        CHECK(g->event_ms("X 8 8 F", 3) == 0);
+        g->event("PLAY 0 8 8 H FEE 12", 0);
+        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E", 0) == 0);
+    }
+    CHECK(gl_errors == 0);
+}
+
+/* What players may say: in preset mode the chat offers the server's phrases and no typing, and says one by its
+ * number. With chat off there is no chat button. The mode is asked for again at every table. */
+static void chat_modes(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    app_ask_chat();
+    CHECK(sent("CHL"));
+    feed("CHL MODE preset\nCHL 1 Hello!\nCHL 2 Good luck!\nCHL 3 Your turn.\nOK 3\n");
+    CHECK(A.chat_mode == APP_CHAT_PRESET && A.nphr == 3 && !strcmp(A.phr[1], "Good luck!"));
+    pn_frame();
+    CHECK(press("Table talk"));
+    pn_frame();
+    CHECK(!press("Say something") && !press("Report"));           /* no typing box, no keyboard */
+    CHECK(press("Say a phrase"));
+    pn_frame();
+    np_nsent = 0;
+    CHECK(press("2. Good luck!"));
+    CHECK(sent("CHT 9 2"));
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    app_ask_chat();
+    feed("CHL MODE off\nOK 0\n");
+    pn_frame();
+    pn_frame();
+    CHECK(A.chat_mode == APP_CHAT_OFF && !press("Table talk") && !press("Table talk, new messages"));
+    app_ask_chat();
+    feed("CHL MODE open\nOK 0\n");
+    pn_frame();
+    CHECK(A.chat_mode == APP_CHAT_OPEN && A.nphr == 0 && press("Table talk"));
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
     CHECK(gl_errors == 0);
 }
 
@@ -372,6 +422,7 @@ int main(void) {
     chat_commands();
     table_fills_while_opening();
     opponent_turn();
+    chat_modes();
     stack_numbers();
     coming_soon();
     if (fails) { printf("%d failed\n", fails); return 1; }

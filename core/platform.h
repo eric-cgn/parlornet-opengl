@@ -17,6 +17,7 @@
 #define PF_FULLSCREEN    0x10   /* a full-screen mode to turn on and off */
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
 #define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
+#define PF_TEXT          0x80   /* a native text input (pf_text_begin): the keyboard, selection, paste and composition are the platform's */
 int pf_has(int feature);
 
 /* ---- the drawing surface ------------------------------------------------------------------------------------------ */
@@ -69,10 +70,22 @@ void pf_cursor(int shape);
 void pf_fullscreen(int on);
 int pf_is_fullscreen(void);
 
-/* ---- typing: a text field drawn by the core takes its keys and composition from the platform's input ----------------
- * pf_text_begin opens it with the field's text and its place on the surface (so a phone's keyboard and an input
- * method's window open in the right place); the platform then calls pn_text(value, caret) as the text changes.
- * kind: 0 text, 1 an email address, 2 a password or a code, which the core shows as dots. */
+/* ---- typing: native text entry ----------------------------------------------------------------------------------------
+ * A text field is drawn by the core, but with PF_TEXT the platform owns the typing: it puts its own text input over the
+ * field, takes the keyboard (a phone's on-screen one among them), the input method, selection and paste, and tells
+ * the core what the text is. The core draws the text and the caret from what it is told and never composes keys.
+ *   pf_text_begin  opens the input over the field's rectangle (points on the surface) with the field's text, the longest
+ *                  text it may take, and what the field is for. A tap on the field calls it while the tap is being
+ *                  handled, so a platform that only gives its keyboard to a focus made then can do that.
+ *   pn_text        the platform's call as the text changes: the whole text and the caret's place in bytes. Composition
+ *                  that has not been settled is reported too, as the text the player sees.
+ *   pn_key         Return in the input is pn_key(PN_K_ENTER, mods, 1): the text is committed. Escape is pn_key(PN_K_ESC,
+ *                  mods, 1): the input is cancelled. A 1 as the third argument says the key came from the input.
+ *   pf_text_place  moves the input, when the field moved or the surface did (a keyboard took part of it).
+ *   pf_text_end    takes the input away.
+ * kind: 0 a line of text, 1 an email address, 2 a password or a code, which the core shows as dots, 3 a chat line,
+ * which the platform may give a Send key. Without PF_TEXT the core takes printable keys, the editing keys and Return
+ * from pn_key itself and edits the field by them, with no selection, no paste and no composition. */
 void pf_text_begin(const char *value, int kind, int max, const char *label, int x, int y, int w, int h);
 void pf_text_place(int x, int y, int w, int h);
 void pf_text_end(void);

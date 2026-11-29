@@ -101,6 +101,28 @@ class Web(unittest.TestCase):
         self.assertFalse(b.js("document.getElementById('pn-nogl').hidden === false"))
         self.assertEqual(b.errors, [])
 
+    def test_full_screen_follows_what_the_browser_can_do(self):
+        """The page goes full screen where the Fullscreen API is (with its webkit prefix), says to use the Home Screen
+        on an iPhone, which has none for a page, and has no button and no note in an installed web app."""
+        b = self.b
+        b.size(390, 844, scale=1, mobile=True)
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof PNW !== 'undefined' && typeof _pn_frame === 'function'"))
+        info = "JSON.stringify(PNW.fsInfo())"
+        self.assertEqual(b.js("PNW.fsInfo().api"), True)                       # Chrome has it
+        b.js("Object.defineProperty(document, 'fullscreenEnabled', {value: false, configurable: true});"
+             "Object.defineProperty(document, 'webkitFullscreenEnabled', {value: false, configurable: true});"
+             "Object.defineProperty(navigator, 'userAgent', {value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Safari/604.1', configurable: true}); true")
+        self.assertEqual(b.js("PNW.fsInfo().api"), False)
+        self.assertEqual(b.js("PNW.fsInfo().note"), True)                      # an iPhone in Safari: add it to the Home Screen
+        b.js("Object.defineProperty(navigator, 'standalone', {value: true, configurable: true}); true")
+        self.assertEqual(b.js("PNW.fsInfo().note"), False)                     # installed: no browser bars to hide
+        b.js("Object.defineProperty(navigator, 'standalone', {value: false, configurable: true});"
+             "Object.defineProperty(document, 'webkitFullscreenEnabled', {value: true, configurable: true});"
+             "document.documentElement.webkitRequestFullscreen = function () {}; true")
+        self.assertEqual(b.js("PNW.fsInfo().api"), True)                       # an iPad: the prefixed API
+        self.assertEqual(b.js("PNW.fsInfo().note"), False)
+
     def scene(self, n):
         b = self.b
         b.size(800, 500, scale=1)

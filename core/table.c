@@ -55,6 +55,7 @@ static struct {
     int chat_up, chat_tab, menu_up;
     ui_field_t say_f, note_f, invite_f;
     float chat_h, log_scrolled;
+    int phr_open;               /* in preset mode, the list of phrases is open */
     char cmd_msg[300];          /* what the server said to this player alone about a typed command */
     int log_follow;
     ui_rect board;
@@ -608,10 +609,12 @@ void table_open(const char *tid) {
     eq_n = 0; eq_due = 0; vq_have = 0;
     s_cpy(T.tid, tid, sizeof T.tid);
     T.open = 1; T.seat = -1; T.seats = 2; T.last_join = -1; T.c.turn = -1;
+    T.say_f.kind = 3;
     T.say_f.max = 60; T.note_f.max = 48; T.invite_f.max = 12;
     T.board_id = ui_id("board", 0);
     A.screen = SC_TABLE;
     pn_req("LST", on_open_tab, GEN(T.gen));
+    app_ask_chat();                 /* the server may have changed what players may say */
     ui_focus(T.board_id);
     pf_redraw();
 }
@@ -746,6 +749,16 @@ static void say(void) {
     T.said++;
     pn_req(l, 0, 0);
     ui_field_set(&T.say_f, "");
+    T.need_view = 1;
+    poll();
+}
+/* preset mode: a phrase from the server's list is said by its number */
+static void say_phrase(int n) {
+    char l[40];
+    s_fmt(l, sizeof l, "CHT %s %d", T.tid, n);
+    T.said++;
+    pn_req(l, 0, 0);
+    T.phr_open = 0;
     T.need_view = 1;
     poll();
 }
@@ -1007,7 +1020,7 @@ static void chat_window(void) {
         float mh = T.cmd_msg[0] ? ui_para(T.cmd_msg, 0, 0, in.w - 100 * s, 13.5f * s, 400, UI_INK, 0) : 0, rh = (mh > 28 * s ? mh : 28 * s) + 8 * s;
         listh -= rh;
         if (T.cmd_msg[0]) ui_para(T.cmd_msg, in.x, y + listh + 4 * s, in.w - 100 * s, 13.5f * s, 400, UI_INK, 1);
-        if (ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) {
+        if (A.chat_mode == APP_CHAT_OPEN && ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) {
             ui_field_set(&T.say_f, "/report ");
             ui_focus(ui_id("chat", 4));
         }
@@ -1025,8 +1038,27 @@ static void chat_window(void) {
             }
         }
         ui_scroll_end();
-        if (ui_field(ui_id("chat", 4), in.x, in.y + in.h - 44 * s, in.w - 90 * s, 44 * s, &T.say_f, "Say something", "Say something") ||
-            ui_button(ui_id("chat", 5), in.x + in.w - 82 * s, in.y + in.h - 44 * s, 82 * s, 44 * s, "Say", UI_PRIMARY, 1)) say();
+        if (A.chat_mode == APP_CHAT_PRESET) {
+            /* only the server's phrases may be said: a button opens a list of them, and a tap on one says it */
+            if (ui_button(ui_id("chat", 10), in.x, in.y + in.h - 44 * s, in.w, 44 * s, T.phr_open ? "Close the phrases" : "Say a phrase", UI_PRIMARY, A.nphr > 0)) T.phr_open = !T.phr_open;
+            if (T.phr_open && A.nphr) {
+                float ph = (A.nphr * 40 * s) < 260 * s ? A.nphr * 40 * s + 8 * s : 268 * s, py = in.y + in.h - 44 * s - 6 * s - ph;
+                gx_box pb;
+                float po;
+                memset(&pb, 0, sizeof pb);
+                pb.color = 0x161a1f; pb.radius = 10 * s; pb.line = 1 * s; pb.edge = UI_LINE;
+                gx_rect(in.x, py, in.w, ph, &pb);
+                po = ui_scroll_begin(ui_id("chat", 11), in.x + 4 * s, py + 4 * s, in.w - 8 * s, ph - 8 * s, A.nphr * 40 * s);
+                for (i = 0; i < A.nphr; i++) {
+                    char lab[80];
+                    float by = py + 4 * s + po + i * 40 * s;
+                    s_fmt(lab, sizeof lab, "%d. %s", i + 1, A.phr[i]);
+                    if (by + 36 * s >= py && by <= py + ph && ui_button(ui_id("phrase", i), in.x + 4 * s, by, in.w - 20 * s, 36 * s, lab, UI_QUIET, 1)) say_phrase(i + 1);
+                }
+                ui_scroll_end();
+            }
+        } else if (ui_field(ui_id("chat", 4), in.x, in.y + in.h - 44 * s, in.w - 90 * s, 44 * s, &T.say_f, "Say something", "Say something") ||
+                   ui_button(ui_id("chat", 5), in.x + in.w - 82 * s, in.y + in.h - 44 * s, 82 * s, 44 * s, "Say", UI_PRIMARY, 1)) say();
     } else {
         content = T.nnotes * 30 * s + 20 * s;
         off = ui_scroll_begin(ui_id("chat", 6), in.x, y, in.w, listh, content);
@@ -1048,7 +1080,7 @@ static void chat_window(void) {
             }
         }
         ui_scroll_end();
-        if (T.seat >= 0 &&
+        if (T.seat >= 0 && A.chat_mode == APP_CHAT_OPEN &&
             (ui_field(ui_id("chat", 7), in.x, in.y + in.h - 44 * s, in.w - 90 * s, 44 * s, &T.note_f, "Add a note", "Add a note") ||
              ui_button(ui_id("chat", 8), in.x + in.w - 82 * s, in.y + in.h - 44 * s, 82 * s, 44 * s, "Note", UI_PRIMARY, 1))) note();
     }
@@ -1087,6 +1119,11 @@ static void menu_window(void) {
         }
         y += bh + 8 * s;
     }
+    if (!pf_has(PF_FULLSCREEN)) {
+        /* a device that cannot take the page full screen says how it can be played full screen instead */
+        char v[8];
+        if (pf_param("homescreen", v, sizeof v) >= 0) y += ui_para("To play full screen on this device, add this page to the Home Screen.", in.x, y, in.w, 14 * s, 400, UI_MUTED, 1) + 10 * s;
+    }
     if (ui_button(ui_id("tmenu", 4), in.x, y, in.w, bh, "Settings", UI_PLAIN, 1)) { T.menu_up = 0; settings_open(); }
     y += bh + 8 * s;
     if (A.classic[0]) {
@@ -1112,8 +1149,10 @@ static float tools(float right, float y) {
             pf_fullscreen(!pf_is_fullscreen());
         tx -= ib + 6 * s;
     }
-    if (ui_icon_button(ui_id("table", 4), tx, y, ib, GX_I_CHAT, T.unread ? "Table talk, new messages" : "Table talk", T.unread)) {
-        T.chat_up = 1; T.unread = 0; T.chat_tab = 0; ui_focus(0);
+    if (A.chat_mode != APP_CHAT_OFF) {
+        if (ui_icon_button(ui_id("table", 4), tx, y, ib, GX_I_CHAT, T.unread ? "Table talk, new messages" : "Table talk", T.unread)) {
+            T.chat_up = 1; T.unread = 0; T.chat_tab = 0; T.phr_open = 0; ui_focus(0);
+        }
     }
     return tx - 8 * s;
 }
