@@ -92,17 +92,19 @@ void app_ignore_set(const char *name, int on) {
 }
 
 /* ---- the privacy options ------------------------------------------------------------------------------------------ */
-static int prv_known, prv_hidden, prv_have;
+static int prv_known, prv_hidden, prv_have, prv_mail, prv_mail_listed;     /* prv_mail: invitation mail, on until the player turns it off; listed only while the server mails */
 static void on_prv(void *ctx, const pn_reply *r) {
     int i;
     (void)ctx;
     if (!pn_ok(r)) return;
+    prv_mail_listed = 0;
     for (i = 0; i < r->n; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
         if (!s_eq(s_word(&w, 0), "PRV") || w.n < 3) continue;
         if (s_eq(w.w[1], "invites.known")) prv_known = s_eq(w.w[2], "on");
         else if (s_eq(w.w[1], "stats.hidden")) prv_hidden = s_eq(w.w[2], "on");
+        else if (s_eq(w.w[1], "mail.invites")) { prv_mail = s_eq(w.w[2], "on"); prv_mail_listed = 1; }
     }
     prv_have = 1;
     pf_redraw();
@@ -137,6 +139,12 @@ float safety_settings(float x, float y, float w, int draw) {
         y += 40 * s;
         if (draw && ui_check(ui_id("prv", 2), x, y, w, "Hide my statistics from other players", prv_hidden)) prv_set("stats.hidden", !prv_hidden);
         y += 40 * s;
+        if (prv_mail_listed) {
+            /* the server mails invitations, so the player may turn that off */
+            if (draw && ui_check(ui_id("prv", 3), x, y, w, "Email me when someone invites me to a table", prv_mail)) prv_set("mail.invites", !prv_mail);
+            y += 36 * s;
+            y += ui_para("The email goes to the address on your account, and only while you are not online. It names the player and the game, and it holds nothing they typed.", x, y, w, 13.5f * s, 400, UI_MUTED, draw) + 6 * s;
+        }
     } else y += ui_para("This server has no privacy options.", x, y, w, 14 * s, 400, UI_MUTED, draw) + 6 * s;
     y += 10 * s;
     if (draw) {

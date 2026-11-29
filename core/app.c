@@ -514,6 +514,8 @@ static void slow_watch(void) {
     else if (slow_acc > 0) slow_acc -= dt;
     if (slow_acc > 5000) { slow_up = 1; slow_shown = 1; ui_focus(0); pf_redraw(); }
 }
+/* for the tests: this session has not been told yet, and the player has not asked not to be */
+void app_slow_forget(void) { slow_up = slow_shown = slow_never = slow_dont = 0; slow_acc = 0; }
 static void draw_slow(void) {
     float s = ui_scale(), h = 200 * s;
     int closed = 0;
