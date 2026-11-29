@@ -997,7 +997,10 @@ static void scene_item(const gx_item *it, float ppu) {
         left = it->align == GX_LEFT ? it->x : it->align == GX_RIGHT ? it->x - w : it->x - w / 2;
         glMatrixMode(GL_MODELVIEW); glPushMatrix();
         translate(t1, left, -it->y, it->z + 0.006f); scalem(t2, k, -k, 1); mul(t1, t2, model); glMultMatrixf(model);
+        /* the y flip turns the glyphs' triangles round, so they would be culled as back faces */
+        glDisable(GL_CULL_FACE);
         glyph_run(a, it->text, (int)strlen(it->text), it->a, it->alpha ? it->alpha : 1);
+        glEnable(GL_CULL_FACE);
         glPopMatrix();
         break;
     }
