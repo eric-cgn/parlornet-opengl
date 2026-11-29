@@ -191,6 +191,58 @@ static void table(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The chat window: a line that starts with a slash is a command, which the server runs and answers to this player
+ * alone, and the Report button starts a /report line. */
+static int press(const char *label) {
+    const char *p = np_mirror;
+    size_t n = strlen(label);
+    pn_frame();
+    while (*p) {
+        int id = 0;
+        char kind = 0;
+        const char *e = strchr(p, '\n');
+        if (sscanf(p, "%d %c", &id, &kind) == 2 && e && (size_t)(e - p) > n && !strncmp(e - n, label, n) && *(e - n - 1) == ' ') {
+            pn_mirror(id, 1);
+            pn_frame();
+            return 1;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return 0;
+}
+static void chat_commands(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_frame();
+    CHECK(press("Table talk"));
+    pn_frame();
+    np_nsent = 0;
+    CHECK(press("Report"));
+    pn_text("/report he was rude", 19);
+    pn_key(PN_K_ENTER, 0, 1);
+    pn_frame();
+    CHECK(sent("CMD 7 /report he was rude") && !sent("CHT 7 /report he was rude"));
+    feed("INF Your report was sent.\nOK\n");
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a plain line is said, and a slash line is run */
+    np_nsent = 0;
+    pn_text("/resign", 7);
+    pn_key(PN_K_ENTER, 0, 1);
+    pn_frame();
+    CHECK(sent("CMD 7 /resign"));
+    feed("DLG resign 7\nINF Resign this game? bot wins. Leaving the table never resigns.\nOK\n");
+    pn_frame();
+    CHECK(app_modal_open());
+    np_nsent = 0;
+    CHECK(press("Yes"));
+    CHECK(sent("CMD 7 YES /resign"));
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
 /* A table of a game Play has no board for: it says so, and asks for no view's moves */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
@@ -210,6 +262,7 @@ int main(void) {
     colors();
     connecting();
     table();
+    chat_commands();
     coming_soon();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
