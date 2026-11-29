@@ -54,6 +54,7 @@ void profile_open(const char *name, const char *saved) {
     F.good = saved != 0;
     s_fmt(line, sizeof line, "PFL %s", name);
     pn_req(line, on_pfl, GEN(F.gen));
+    if (A.me[0]) app_ignores_ask();
     ui_focus(0);
     pf_redraw();
 }
@@ -123,6 +124,16 @@ void profile_draw(void) {
     y = in.y + off;
     gx_text("PLAYER", x, y + 6 * s, 11.5f * s, 600, UI_MUTED, 1, GX_LEFT);
     y += 20 * s;
+    if (A.me[0] && !mine) {
+        /* what a player may do about another: ignore, and report, which tells the operator and nobody else */
+        char lab[40];
+        float bw = 190 * s;
+        int ig = app_ignored(F.name);
+        s_fmt(lab, sizeof lab, ig ? "Stop ignoring %s" : "Ignore %s", F.name);
+        if (ui_button(ui_id("pfl", 7), x, y, bw, 38 * s, lab, UI_PLAIN, 1)) app_ignore_set(F.name, !ig);
+        if (ui_button(ui_id("pfl", 8), x + bw + 8 * s, y, 110 * s, 38 * s, "Report", UI_PLAIN, 1)) app_report_open(F.name, A.screen == SC_TABLE ? table_id() : "-");
+        y += 46 * s;
+    }
     if (!F.loaded) y += ui_para(F.state, x, y, iw, 16 * s, 400, UI_INK, 1);
     else {
         ui_seg seg[6];

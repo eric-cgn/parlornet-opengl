@@ -631,6 +631,7 @@ void table_close(void) {
 void table_lost(void) { if (T.open) { T.open = 0; T.gen++; if (T.g && T.g->close) T.g->close(); T.g = 0; } }
 const char *table_id(void) { return T.tid; }
 int tb_events_waiting(void) { return eq_n; }
+const char *tb_chat_note(void) { return T.cmd_msg; }
 void table_bghome_changed(void) { if (T.g && T.g->palette) T.g->palette(); pf_redraw(); }
 void table_palette_changed(void) { if (T.g && T.g->palette) T.g->palette(); pf_redraw(); }
 
@@ -699,7 +700,7 @@ static void dlg_answer(int yes) {
 }
 static void on_cmd(void *ctx, const pn_reply *r) {
     char text[300], title[40];
-    int i, dlg = 0;
+    int i, dlg = 0, lines = 0;
     if (UNGEN(ctx) != T.gen) return;
     text[0] = 0;
     for (i = 0; i < r->n; i++) {
@@ -712,20 +713,44 @@ static void on_cmd(void *ctx, const pn_reply *r) {
             dlg = 1;
         } else if (pn_starts(l, "INF")) {
             const char *t = l[3] == ' ' ? l + 4 : l + 3;
+            lines++;
             if (*t) { if (text[0]) s_cat(text, " ", sizeof text); s_cat(text, t, sizeof text); }
         }
     }
-    if (!pn_ok(r)) { pn_err_text(r->final, text, sizeof text); }
+    if (!pn_ok(r)) { pn_err_text(r->final, text, sizeof text); lines = 1; }
     app_plain(text, sizeof text);
     if (dlg) {
         s_cpy(title, s_eq(dlg_kind, "resign") ? "Resign" : s_eq(dlg_kind, "pass") ? "Pass" : s_eq(dlg_kind, "end") ? "End your turn" : "Are you sure?", sizeof title);
         app_confirm(title, text[0] ? text : "Go on?", "Yes", s_eq(dlg_kind, "resign"), dlg_answer);
+        text[0] = 0;
+    } else if (pn_ok(r) && (lines > 2 || (int)strlen(text) > 110)) {
+        /* a long answer (the terms, the phrases, the ignored players) is read in a window that scrolls, a line to each INF */
+        app_text_open("From the server");
+        for (i = 0; i < r->n; i++) {
+            const char *l = r->lines[i];
+            if (pn_starts(l, "INF")) {
+                char one[100];
+                s_cpy(one, l[3] == ' ' ? l + 4 : l + 3, sizeof one);
+                app_plain(one, sizeof one);
+                app_text_add(one);
+            }
+        }
         text[0] = 0;
     }
     s_cpy(T.cmd_msg, text, sizeof T.cmd_msg);
     if (text[0] && !T.chat_up) ui_toast(text, 1);
     T.need_view = 1;
     poll();
+    pf_redraw();
+}
+/* a refusal of a chat line (muted, only phrases, chat off) is shown in the chat window */
+static void on_said(void *ctx, const pn_reply *r) {
+    (void)ctx;
+    if (pn_ok(r)) return;
+    pn_err_text(r->final, T.cmd_msg, sizeof T.cmd_msg);
+    app_plain(T.cmd_msg, sizeof T.cmd_msg);
+    if (T.said > 0) T.said--;
+    if (!T.chat_up) ui_toast(T.cmd_msg, 0);
     pf_redraw();
 }
 static void say(void) {
@@ -747,7 +772,7 @@ static void say(void) {
     clean[56] = 0;
     s_fmt(l, sizeof l, "CHT %s %s", T.tid, clean);
     T.said++;
-    pn_req(l, 0, 0);
+    pn_req(l, on_said, 0);
     ui_field_set(&T.say_f, "");
     T.need_view = 1;
     poll();
@@ -757,7 +782,7 @@ static void say_phrase(int n) {
     char l[40];
     s_fmt(l, sizeof l, "CHT %s %d", T.tid, n);
     T.said++;
-    pn_req(l, 0, 0);
+    pn_req(l, on_said, 0);
     T.phr_open = 0;
     T.need_view = 1;
     poll();
@@ -1020,10 +1045,7 @@ static void chat_window(void) {
         float mh = T.cmd_msg[0] ? ui_para(T.cmd_msg, 0, 0, in.w - 100 * s, 13.5f * s, 400, UI_INK, 0) : 0, rh = (mh > 28 * s ? mh : 28 * s) + 8 * s;
         listh -= rh;
         if (T.cmd_msg[0]) ui_para(T.cmd_msg, in.x, y + listh + 4 * s, in.w - 100 * s, 13.5f * s, 400, UI_INK, 1);
-        if (A.chat_mode == APP_CHAT_OPEN && ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) {
-            ui_field_set(&T.say_f, "/report ");
-            ui_focus(ui_id("chat", 4));
-        }
+        if (ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) app_report_open("", T.tid);
         content = 0;
         for (i = 0; i < T.nlog; i++) content += log_item(&T.log[i], i, 0, 0, in.w - 14 * s, 0);
         if (T.log_follow) { T.log_follow = 0; }

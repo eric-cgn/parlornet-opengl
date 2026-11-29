@@ -280,6 +280,7 @@ static void on_greeting(void) {
     greeted = 1;
     A.up = 1;
     parse_greeting(pn_proto_greeting());
+    app_send("CAN text,secret,yn,info,more");    /* what the sign-in steps may be, and that a long text is read a page at a time */
     pf_client(prog, sizeof prog, mach, sizeof mach);
     s_fmt(line, sizeof line, "CLI PROG %s", prog);
     app_send(line);
@@ -493,7 +494,7 @@ static void draw_soon(void) {
     else if (!ui_focused()) ui_focus(ui_id("soon", 1));
 }
 
-int app_modal_open(void) { return soon_up || motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
+int app_modal_open(void) { return safety_is_open() || soon_up || motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
 
 static void draw_confirm(void) {
     float s = ui_scale(), h, bw = 110 * s;
@@ -789,6 +790,7 @@ void pn_frame(void) {
     if (profile_is_open()) profile_draw();
     if (settings_is_open()) settings_draw();
     if (auth_is_open()) auth_draw();
+    safety_draw();
     if (motd_up) draw_motd();
     if (letter_up) draw_letter();
     if (ask.up) draw_confirm();
