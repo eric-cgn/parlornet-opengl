@@ -1,7 +1,7 @@
-/* ParlorNet Play: the platform interface. The core (client/core) reaches the machine it runs on only through what
- * this file and pn_gl.h declare, and the platform reaches the core only through the pn_* entry points at the end.
- * A platform is client/web (WebAssembly in a browser, with JavaScript glue) or client/macos9 (a native Mac OS 9
- * program). Drawing is OpenGL 1.1's core, through the real gl* names (pn_gl.h). Everything else a
+/* ParlorNet Play: the platform interface. The core (core/) reaches the machine it runs on only through what this
+ * file and pn_gl.h declare, and the platform reaches the core only through the pn_* entry points at the end. A
+ * platform is web/ (WebAssembly in a browser, with JavaScript glue), macos9/ (a native Mac OS 9 program) or
+ * windows/. Drawing is OpenGL 1.1's core, through the real gl* names (pn_gl.h). Everything else a
  * platform does is here.
  *
  * Some features exist on one platform only. pf_has() says whether this platform has one, and the core leaves out
@@ -16,6 +16,7 @@
 #define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SES (the web) */
 #define PF_FULLSCREEN    0x10   /* a full-screen mode to turn on and off */
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
+#define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
 int pf_has(int feature);
 
 /* ---- the drawing surface ------------------------------------------------------------------------------------------ */
@@ -55,6 +56,15 @@ void pf_store_set(const char *key, const char *value);   /* value 0 removes it *
 #define PF_SND_CHAT 8
 void pf_sound(int which);
 
+/* ---- the pointer's shape over the surface, where the platform has one ---------------------------------------------- */
+#define PF_CUR_DEFAULT 0
+#define PF_CUR_POINTER 1        /* over something to press */
+#define PF_CUR_GRAB 2           /* over something to drag */
+#define PF_CUR_GRABBING 3       /* dragging it */
+#define PF_CUR_AIM 4            /* aiming */
+#define PF_CUR_TEXT 5           /* over a text field */
+void pf_cursor(int shape);
+
 /* ---- full screen ------------------------------------------------------------------------------------------------------- */
 void pf_fullscreen(int on);
 int pf_is_fullscreen(void);
@@ -62,7 +72,7 @@ int pf_is_fullscreen(void);
 /* ---- typing: a text field drawn by the core takes its keys and composition from the platform's input ----------------
  * pf_text_begin opens it with the field's text and its place on the surface (so a phone's keyboard and an input
  * method's window open in the right place); the platform then calls pn_text(value, caret) as the text changes.
- * kind: 0 text, 1 an email address. */
+ * kind: 0 text, 1 an email address, 2 a password or a code, which the core shows as dots. */
 void pf_text_begin(const char *value, int kind, int max, const char *label, int x, int y, int w, int h);
 void pf_text_place(int x, int y, int w, int h);
 void pf_text_end(void);
@@ -70,26 +80,45 @@ void pf_text_end(void);
 /* ---- what a screen reader says ---------------------------------------------------------------------------------------- */
 void pf_say(const char *text);          /* spoken politely, after what is being said */
 void pf_label(const char *text);        /* what the surface shows, for a reader that asks */
+/* The widgets a reader can reach on the surface, after each frame that changed them: one line for each, "id kind
+ * label", kind b a button, f a text field, c a check box that is off and C one that is on. A platform with a
+ * reader of its own keeps a hidden copy of them and calls pn_mirror(id, 0) when the reader reaches one and
+ * pn_mirror(id, 1) when it presses one. */
+void pf_mirror(const char *items);
 
 /* ---- text: the glyphs of one size and weight, rasterized once by the platform -----------------------------------------
- * The platform draws the count characters codes[] (Unicode) at px device pixels high and weight (400, 600 or 700)
- * into mask, an 8-bit coverage image w pixels wide, laid out in rows of cells cell_h high from the top. For each it
- * gives the cell's place (x, y) and width cw in pixels, and its advance in pixels * 64. Returns how many rows of
- * pixels it used, or -1 if they don't fit in max_h. */
-int pf_glyphs(int px, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h,
-              int *x, int *y, int *cw, int *adv64);
+ * The platform draws the count characters codes[] (Unicode) at px device pixels high, in the face (PF_SANS for the
+ * text, PF_SERIF for headings) and weight (400, 600 or 700) into mask, an 8-bit coverage image w pixels wide, laid
+ * out in rows of cells cell_h high from the top. For each it gives the cell's place (x, y) and width cw in pixels,
+ * and its advance in pixels * 64. Returns how many rows of pixels it used, or -1 if they don't fit in max_h. */
+#define PF_SANS 0
+#define PF_SERIF 1
+int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h,
+              int cell_h, int *x, int *y, int *cw, int *adv64);
 
 /* ---- links (PF_LINKS) ------------------------------------------------------------------------------------------------ */
 void pf_open_url(const char *url);
 
+/* ---- what the platform was told about this parlor --------------------------------------------------------------------
+ * Copies the value of name into out and returns its length, or -1 when the platform has none: "classic", the address
+ * of the parlor's classic pages; "motion", "reduce" when the system asks for less motion. */
+int pf_param(const char *name, char *out, int size);
+
+/* ---- files from the parlor (PF_FILES) -------------------------------------------------------------------------------
+ * pf_fetch asks for a file the parlor serves beside the program, such as "palette.json"; the platform answers with
+ * pn_fetched(id, body, n), n being -1 when it could not get it. */
+void pf_fetch(int id, const char *path);
+
 /* ---- the sign-in form (PF_CREDENTIALS) ---------------------------------------------------------------------------------
  * A form of the platform's own over the surface, at the places the core draws its fields, so a password manager
  * can fill it and offer to save what was typed. kind: PF_CRED_SIGNIN (name and current password), PF_CRED_NEW
- * (a new password, with the name for the manager), PF_CRED_SECRET (a code or a password the server asks for).
- * The platform calls pn_cred_submit(name, secret) when it is sent, and pn_cred_cancel() on Escape. */
+ * (a new password, with the name for the manager), PF_CRED_SECRET (a code or a password the server sent),
+ * PF_CRED_CURRENT (the current password, with the name for the manager). The platform calls pn_cred_submit(name,
+ * secret) when it is sent, and pn_cred_cancel() on Escape. */
 #define PF_CRED_SIGNIN 1
 #define PF_CRED_NEW 2
 #define PF_CRED_SECRET 3
+#define PF_CRED_CURRENT 4
 void pf_cred_open(int kind, const char *name, const char *label, const char *button);
 void pf_cred_place(int field, int x, int y, int w, int h);      /* field 0 the name, 1 the secret, 2 the button */
 void pf_cred_close(void);
@@ -157,5 +186,7 @@ void pn_cred_submit(const char *name, const char *secret);
 void pn_cred_cancel(void);
 void pn_push_state(int state, const char *kinds);
 void pn_push_error(const char *text);
+void pn_mirror(int id, int press);
+void pn_fetched(int id, const char *body, int n);
 
 #endif

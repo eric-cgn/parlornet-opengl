@@ -42,10 +42,10 @@ void pf_text_end(void) {}
 void pf_say(const char *t) { strncpy(np_said, t, sizeof np_said - 1); }
 void pf_label(const char *t) { (void)t; }
 /* each glyph a box of 0.5 by 0.7 of the size, its advance 0.6 of it; a space is empty */
-int pf_glyphs(int px, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h,
+int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h,
               int *x, int *y, int *cw, int *adv64) {
     int i, X = 0, Y = 0, adv = px * 6 / 10;
-    (void)weight;
+    (void)weight; (void)face;
     for (i = 0; i < count; i++) {
         int c = adv + 4, a, b;
         if (X + c > w) { X = 0; Y += cell_h; }
@@ -59,6 +59,11 @@ int pf_glyphs(int px, int weight, const unsigned *codes, int count, unsigned cha
     return Y + cell_h;
 }
 void pf_open_url(const char *u) { (void)u; }
+char np_mirror[4096];
+void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
+void pf_cursor(int shape) { (void)shape; }
+int pf_param(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return -1; }
+void pf_fetch(int id, const char *path) { (void)id; (void)path; }
 void pf_cred_open(int k, const char *n, const char *l, const char *b) { (void)k; (void)n; (void)l; (void)b; }
 void pf_cred_place(int f, int x, int y, int w, int h) { (void)f; (void)x; (void)y; (void)w; (void)h; }
 void pf_cred_close(void) {}

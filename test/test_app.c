@@ -1,0 +1,125 @@
+/* Tests of the program around the games, through the test platform: the string helpers, the readers of the
+ * server's lists, the colors, and what Play asks of a parlor when it connects and signs in. */
+#include <stdio.h>
+#include <string.h>
+#include "../core/platform.h"
+#include "../core/str.h"
+#include "../core/lists.h"
+#include "../core/pal.h"
+#include "../core/app.h"
+#include "null_gl.h"
+#include "null_platform.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static void feed(const char *s) { pn_conn_bytes(s, (int)strlen(s)); }
+static int sent(const char *line) { int i; for (i = 0; i < np_nsent; i++) if (!strcmp(np_sent[i], line)) return i + 1; return 0; }
+
+static void strings(void) {
+    char b[64];
+    s_words w;
+    s_fmt(b, sizeof b, "%s has %d %c", "ann", -12, 'x');
+    CHECK(!strcmp(b, "ann has -12 x"));
+    s_fmt(b, 8, "%s", "a long line");
+    CHECK(!strcmp(b, "a long "));
+    s_split(&w, "TAB 4 reversi/1 standard");
+    CHECK(w.n == 4 && !strcmp(w.w[2], "reversi/1") && !strcmp(s_word(&w, 9), ""));
+    s_rest(&w, 1, b, sizeof b);
+    CHECK(!strcmp(b, "4 reversi/1 standard"));
+    CHECK(s_ieq("Ann", "aNN") && !s_ieq("ann", "anne"));
+}
+
+static void lists(void) {
+    lst_table t;
+    char v[120];
+    CHECK(lst_parse_table("TAB 4 reversi/1 standard 1/2 open ann,- turn=86400 bot=0 vis=private", &t));
+    CHECK(!strcmp(t.id, "4") && t.filled == 1 && t.seats == 2 && !strcmp(t.seated[0], "ann") && !strcmp(t.seated[1], "-"));
+    CHECK(t.turn == 86400 && t.bot[0] && t.nbots == 1 && !t.pub);
+    lst_via("ParlorNet Play in Firefox 132", "macOS", v, sizeof v);
+    CHECK(!strcmp(v, "with ParlorNet Play in Firefox 132 on macOS"));
+    lst_via("Outland Gateway 1.0", "Macintosh", v, sizeof v);
+    CHECK(!strcmp(v, "with the Outland Gateway 1.0 on a Macintosh"));
+    lst_via("", "Apple IIe", v, sizeof v);
+    CHECK(!strcmp(v, "on an Apple IIe"));
+    lst_via("", "iMac G3", v, sizeof v);
+    CHECK(!strcmp(v, "on an iMac G3"));
+    CHECK(lst_client("CLIENT 1 with GameMaster 1.0 on a Macintosh Plus", v, sizeof v) == 1 && !strcmp(v, "with GameMaster 1.0 on a Macintosh Plus"));
+    CHECK(lst_client("CLIENT 1", v, sizeof v) == -1);
+}
+
+static void colors(void) {
+    const gw_pal *g;
+    unsigned base[PAL_ELEMENTS];
+    char v[96];
+    pal_gw_set("custom:000000,e07b00,f5d22e,7b3aa8,c9b6f5,fafafa,15181c");
+    g = pal_gw();
+    CHECK(g->board == 0 && g->tw == 0xe07b00 && g->letter == 0x15181c);
+    CHECK(g->grid == pal_mix(0, 0xffffff, 0.16f));      /* a dark board: a lighter grid */
+    CHECK(g->label_tw == 0x15181c && g->label_tl == 0xffffff);
+    pal_base(PAL_GW, base);
+    pal_encode(PAL_GW, base, v, sizeof v);
+    CHECK(!strcmp(v, "custom:000000,e07b00,f5d22e,7b3aa8,c9b6f5,fafafa,15181c"));
+    pal_gw_set("nonsense");                             /* a value that is not understood: the default */
+    CHECK(pal_gw()->board == 0x2f343b);
+    pn_fetched(100, "{\"default\": \"slate\", \"presets\": [{\"id\": \"slate\", \"name\": \"Slate\", \"colours\": {\"board\": \"#2f343b\", "
+               "\"tw\": \"#e07b00\", \"dw\": \"#f5d22e\", \"tl\": \"#7b3aa8\", \"dl\": \"#c9b6f5\", \"tile\": \"#fafafa\", \"letter\": \"#15181c\"}}, "
+               "{\"id\": \"mono\", \"name\": \"Grayscale\", \"colours\": {\"board\": \"#ffffff\", \"tw\": \"#4d4d4d\", \"dw\": \"#969696\", "
+               "\"tl\": \"#737373\", \"dl\": \"#c8c8c8\", \"tile\": \"#1a1a1a\", \"letter\": \"#ffffff\"}}], \"names\": {\"tw\": \"Triple word\"}}", 0x7fff);
+    CHECK(pal_presets(PAL_GW) == 2 && !strcmp(pal_preset_name(PAL_GW, 1), "Grayscale"));
+    pal_gw_set("mono");
+    CHECK(pal_gw()->board == 0xffffff && pal_gw()->tile == 0x1a1a1a);
+    pal_base(PAL_GW, base);
+    pal_encode(PAL_GW, base, v, sizeof v);
+    CHECK(!strcmp(v, "mono"));
+}
+
+/* Connecting: CLI and MOTD go first, and SES only after their replies, since the Play extension answers SES
+ * itself, ahead of the core's replies. */
+static void connecting(void) {
+    np_feats = PF_SESSION;
+    np_nsent = 0;
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    CHECK(sent("CLI PROG ParlorNet Play") && sent("MOTD"));
+    CHECK(!sent("SES"));
+    feed("OK\nMOTD Hello.\nOK\n");
+    CHECK(sent("SES") > sent("MOTD"));
+    CHECK(!strcmp(A.motd, "Hello.") && A.server[0] == 't');
+    feed("ERR NOSESSION no session to resume\n");
+    CHECK(A.screen == SC_SIGNIN);
+    /* the password typed with the name answers the server's question for it */
+    np_nsent = 0;
+    pn_cred_submit("ann", "Swordfish 1997");
+    CHECK(sent("USER ann"));
+    feed("ASK password Password secret cred\n");
+    CHECK(sent("AUT password Swordfish 1997"));
+    feed("HND abc\nOK -\n");
+    CHECK(!strcmp(A.me, "ann") && sent("GAM") && sent("PRF GET gwcolors"));
+    feed("GAM reversi/1 standard Reversi 2 2\nOK\nOK\nPRF bghome left\nOK\nOK\nTIM 5 2026-11-24T21:05:33Z left=unl\nOK\nOK\n");
+    CHECK(A.ngam == 1 && !strcmp(app_game_name("reversi/1"), "Reversi") && A.bg_left);
+    CHECK(A.screen == SC_LOBBY);
+    {
+        char t[32];
+        app_ago("2026-11-24T21:00:33Z", t, sizeof t);
+        CHECK(!strcmp(t, "5 min ago"));
+        app_ago("2026-10-02T10:00:00Z", t, sizeof t);
+        CHECK(!strcmp(t, "Oct 2"));
+        app_secs(86400, t, sizeof t);
+        CHECK(!strcmp(t, "1d 0h"));
+        app_secs(65, t, sizeof t);
+        CHECK(!strcmp(t, "1:05"));
+    }
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
+int main(void) {
+    strings();
+    lists();
+    colors();
+    connecting();
+    if (fails) { printf("%d failed\n", fails); return 1; }
+    printf("ok\n");
+    return 0;
+}

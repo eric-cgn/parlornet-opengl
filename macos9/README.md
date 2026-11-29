@@ -12,6 +12,8 @@ What it must fill in, from `core/platform.h`:
 - storage in a preferences file, with `pf_store_get` and `pf_store_set`;
 - sound with the Sound Manager (`pf_sound`), and the glyphs drawn with QuickDraw into an offscreen GWorld (`pf_glyphs`);
 - typing, with `pf_text_begin`, `pf_text_place` and `pf_text_end` calling `pn_text`;
-- `pf_has`, which answers no for the features a browser has and the Mac does not: the sign-in form, notifications, the address, the session and links.
+- `pf_has`, which answers no for the features a browser has and the Mac does not: the sign-in form, notifications, the address, the session, links and the parlor's files;
+- the pointer's shape (`pf_cursor`), and what a screen reader can reach (`pf_mirror`, calling `pn_mirror`) where the system has a reader the program can serve;
+- `pf_param`, which answers "reduce" for "motion" when the system asks for less motion.
 
-The functions those features need (`pf_cred_`, `pf_push_`, `pf_route_`, `pf_session_` and `pf_open_url`) stay empty, since the core never calls them on a platform without the feature.
+The functions those features need (`pf_cred_`, `pf_push_`, `pf_route_`, `pf_session_`, `pf_fetch` and `pf_open_url`) stay empty, since the core never calls them on a platform without the feature.

@@ -416,27 +416,49 @@ static void flat(void) {
     glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisableClientState(GL_COLOR_ARRAY);
 }
 
-static float poly[2 * 200];
-static int outline(float x, float y, float w, float h, float r) {
-    int n = 0, c, i, seg = r > 0 ? (int)(r / 1.5f) : 0;
-    static const float C[4][3] = {{1, 0, -1}, {1, 1, 0}, {0, 1, 1}, {0, 0, 2}};
+static float poly[2 * 200], ring[2 * 400];
+static int segs_of(float r) {
+    int seg = r > 0 ? (int)(r / 1.5f) : 0;
     if (seg > 10) seg = 10;
     if (r > 0 && seg < 3) seg = 3;
+    return seg;
+}
+/* a rounded rectangle's outline into out, seg points for each corner's quarter (0: a sharp corner) */
+static int outline_into(float *out, float x, float y, float w, float h, float r, int seg) {
+    int n = 0, c, i;
+    static const float C[4][3] = {{1, 0, -1}, {1, 1, 0}, {0, 1, 1}, {0, 0, 2}};
     for (c = 0; c < 4; c++) {
         float cx = C[c][0] ? x + w - r : x + r, cy = C[c][1] ? y + h - r : y + r;
-        if (!seg) { poly[n++] = cx; poly[n++] = cy; continue; }
+        if (!seg) { out[n++] = cx; out[n++] = cy; continue; }
         for (i = 0; i <= seg; i++) {
             float t = C[c][2] * PI / 2 + (float)i / seg * PI / 2;
-            poly[n++] = cx + (float)cos(t) * r; poly[n++] = cy + (float)sin(t) * r;
+            out[n++] = cx + (float)cos(t) * r; out[n++] = cy + (float)sin(t) * r;
         }
     }
     return n / 2;
 }
+static int outline(float x, float y, float w, float h, float r) { return outline_into(poly, x, y, w, h, r, segs_of(r)); }
 static void fan(int n, unsigned c, float a) {
     glEnableClientState(GL_VERTEX_ARRAY);
     glVertexPointer(2, GL_FLOAT, 0, poly);
     color(c, a); use_tex(0, 0, 0);
     glDrawArrays(GL_TRIANGLE_FAN, 0, n);
+}
+/* the band between a rounded rectangle and the one L inside it, as a strip */
+static void band(float X, float Y, float Wd, float Hd, float r, float L, unsigned c, float a) {
+    float inner[2 * 200], ri = r - L > 0 ? r - L : 0;
+    int seg = segs_of(r), n, i;
+    n = outline_into(poly, X, Y, Wd, Hd, r, seg);
+    outline_into(inner, X + L, Y + L, Wd - 2 * L, Hd - 2 * L, ri, seg);
+    for (i = 0; i <= n; i++) {
+        int k = i % n;
+        ring[i * 4] = poly[k * 2]; ring[i * 4 + 1] = poly[k * 2 + 1];
+        ring[i * 4 + 2] = inner[k * 2]; ring[i * 4 + 3] = inner[k * 2 + 1];
+    }
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexPointer(2, GL_FLOAT, 0, ring);
+    color(c, a); use_tex(0, 0, 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * (n + 1));
 }
 void gx_rect(float x, float y, float w, float h, const gx_box *b) {
     float X = x * S, Y = y * S, Wd = w * S, Hd = h * S, r = b->radius * S, L = b->line * S, a = b->alpha ? b->alpha : 1;
@@ -445,8 +467,8 @@ void gx_rect(float x, float y, float w, float h, const gx_box *b) {
     if (r > Hd / 2) r = Hd / 2;
     flat();
     if (L > 0) {
-        fan(outline(X, Y, Wd, Hd, r), b->edge, b->edge_alpha ? b->edge_alpha : a);
         if (b->fill != GX_NOFILL) fan(outline(X + L, Y + L, Wd - 2 * L, Hd - 2 * L, r - L > 0 ? r - L : 0), b->color, a);
+        band(X, Y, Wd, Hd, r, L, b->edge, b->edge_alpha ? b->edge_alpha : a);
         return;
     }
     fan(outline(X, Y, Wd, Hd, r), b->color, a);
@@ -534,6 +556,23 @@ float gx_text(const char *s, float x, float y, float size, int weight, unsigned 
     return w / S;
 }
 
+/* ---- the background's soft light ------------------------------------------------------------------------------- */
+static void paint_glow(pn_image *im, void *ctx) {
+    float c = im->w / 2.0f;
+    pn_paint g = pn_radial(c, c, 0, c, 0xffffff, 1, 0xffffff, 0);
+    (void)ctx;
+    pn_paint_stop(&g, 0.5f, 0xffffff, 0.45f);
+    pn_fill_rect(im, 0, 0, (float)im->w, (float)im->h, &g);
+}
+static void flat_quad(const tex *t, float x0, float y0, float x1, float y1, unsigned c, float alpha);
+void gx_glow(float w, float h) {
+    tex *t = texture("#glow", 254, 254, paint_glow, 0);
+    if (!t) return;
+    flat();
+    flat_quad(t, (w * 0.7f - 720) * S, (h * -0.1f - 420) * S, (w * 0.7f + 720) * S, (h * -0.1f + 420) * S, 0x23303a, 1);
+    flat_quad(t, (w * -0.1f - 540) * S, (h * 1.1f - 360) * S, (w * -0.1f + 540) * S, (h * 1.1f + 360) * S, 0x2a2418, 1);
+}
+
 /* ---- icons, painted once for each size ------------------------------------------------------------------------------ */
 typedef struct { int icon; } icon_ctx;
 static void paint_icon(pn_image *im, void *ctx) {
@@ -586,6 +625,29 @@ static void paint_icon(pn_image *im, void *ctx) {
         pn_path_point(&p, 6 * s, 16 * s); pn_path_point(&p, 10 * s, 16 * s); pn_path_point(&p, 5 * s, 20.5f * s); pn_path_close(&p); break;
     case GX_I_CHECK: L(4.5f, 12.5f, 9.5f, 17.5f, 2.6f); L(9, 17.5f, 19.5f, 6.5f, 2.6f); break;
     case GX_I_PLAY: pn_path_point(&p, 7 * s, 4 * s); pn_path_point(&p, 19 * s, 12 * s); pn_path_point(&p, 7 * s, 20 * s); pn_path_close(&p); break;
+    case GX_I_BRAND: {          /* Play's own mark, in its colors: a green board with two light and two dark discs */
+        pn_paint c1 = pn_solid(0x1f5c46, 1), c2 = pn_solid(0x277255, 1), lt = pn_solid(0xf4efe4, 1), dk = pn_solid(0x191c20, 1);
+        float k = im->w / 32.0f;
+        pn_path_round(&p, 0, 0, 32 * k, 32 * k, 7 * k); pn_fill(im, &p, &c1);
+        pn_path_begin(&p); pn_path_round(&p, 3 * k, 3 * k, 26 * k, 26 * k, 4 * k); pn_fill(im, &p, &c2);
+        pn_fill_circle(im, 11 * k, 11 * k, 5 * k, &lt); pn_fill_circle(im, 21 * k, 21 * k, 5 * k, &lt);
+        pn_fill_circle(im, 21 * k, 11 * k, 5 * k, &dk); pn_fill_circle(im, 11 * k, 21 * k, 5 * k, &dk);
+        return;
+    }
+    case GX_I_MENU: {           /* three dots in a row */
+        int i;
+        for (i = 0; i < 3; i++) pn_path_ellipse(&p, (5 + i * 7) * s, 12 * s, 2.1f * s, 2.1f * s, 0);
+        break;
+    }
+    case GX_I_PLUS: L(12, 4.5f, 12, 19.5f, 2.4f); pn_fill(im, &p, &white); pn_path_begin(&p); L(4.5f, 12, 19.5f, 12, 2.4f); break;
+    case GX_I_MINUS: L(4.5f, 12, 19.5f, 12, 2.4f); break;
+    case GX_I_FIT: L(3, 3.5f, 8, 3.5f, 2); L(3.5f, 3, 3.5f, 8, 2); L(16, 3.5f, 21, 3.5f, 2); L(20.5f, 3, 20.5f, 8, 2);
+        L(3, 20.5f, 8, 20.5f, 2); L(3.5f, 16, 3.5f, 21, 2); L(16, 20.5f, 21, 20.5f, 2); L(20.5f, 16, 20.5f, 21, 2);
+        pn_fill(im, &p, &white); pn_path_begin(&p); pn_path_round(&p, 8 * s, 8 * s, 8 * s, 8 * s, 1.5f * s); break;
+    case GX_I_LOBBY: L(3.5f, 11, 12, 3.5f, 2.2f); L(12, 3.5f, 20.5f, 11, 2.2f); pn_fill(im, &p, &white); pn_path_begin(&p);
+        pn_path_rect(&p, 6 * s, 10.5f * s, 2.2f * s, 9.5f * s); pn_fill(im, &p, &white); pn_path_begin(&p);
+        pn_path_rect(&p, 15.8f * s, 10.5f * s, 2.2f * s, 9.5f * s); pn_fill(im, &p, &white); pn_path_begin(&p);
+        pn_path_rect(&p, 6 * s, 18 * s, 12 * s, 2.2f * s); break;
     default: break;
     }
 #undef L
@@ -596,7 +658,7 @@ void gx_icon(int icon, float x, float y, float size, unsigned c, float alpha) {
     int px = pot((int)(size * S + 0.5f) + 2) - 2;
     icon_ctx ic;
     tex *t;
-    float v[4 * 5], X0 = (float)floor(x * S + 0.5f), Y0 = (float)floor(y * S + 0.5f), Sz = (float)floor(size * S + 0.5f);
+    float X0 = (float)floor(x * S + 0.5f), Y0 = (float)floor(y * S + 0.5f), Sz = (float)floor(size * S + 0.5f);
     ic.icon = icon;
     key[0] = 'i'; key[1] = (char)('A' + icon); key[2] = 0;
     {
@@ -608,10 +670,14 @@ void gx_icon(int icon, float x, float y, float size, unsigned c, float alpha) {
     t = texture(key, px, px, paint_icon, &ic);
     if (!t) return;
     flat();
+    flat_quad(t, X0, Y0, X0 + Sz, Y0 + Sz, c, alpha);
+}
+static void flat_quad(const tex *t, float X0, float Y0, float X1, float Y1, unsigned c, float alpha) {
+    float v[4 * 5];
     v[0] = X0; v[1] = Y0; v[2] = 0; v[3] = 0; v[4] = 0;
-    v[5] = X0 + Sz; v[6] = Y0; v[7] = 0; v[8] = 1; v[9] = 0;
-    v[10] = X0 + Sz; v[11] = Y0 + Sz; v[12] = 0; v[13] = 1; v[14] = 1;
-    v[15] = X0; v[16] = Y0 + Sz; v[17] = 0; v[18] = 0; v[19] = 1;
+    v[5] = X1; v[6] = Y0; v[7] = 0; v[8] = 1; v[9] = 0;
+    v[10] = X1; v[11] = Y1; v[12] = 0; v[13] = 1; v[14] = 1;
+    v[15] = X0; v[16] = Y1; v[17] = 0; v[18] = 0; v[19] = 1;
     glEnableClientState(GL_VERTEX_ARRAY); glVertexPointer(3, GL_FLOAT, 20, v);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY); glTexCoordPointer(2, GL_FLOAT, 20, v + 3);
     color(c, alpha ? alpha : 1); use_tex(t->id, 0, t);

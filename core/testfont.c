@@ -29,15 +29,18 @@ static const unsigned char F[95][7] = {
     {8, 8, 28, 8, 8, 9, 6}, {0, 0, 17, 17, 17, 19, 13}, {0, 0, 17, 17, 17, 10, 4}, {0, 0, 17, 17, 21, 21, 10},
     {0, 0, 17, 10, 4, 10, 17}, {0, 0, 17, 17, 15, 1, 14}, {0, 0, 31, 2, 4, 8, 31}, {2, 4, 4, 8, 4, 4, 2},
     {4, 4, 4, 4, 4, 4, 4}, {8, 4, 4, 2, 4, 4, 8}, {0, 0, 8, 21, 2, 0, 0}};
-/* Play's own marks: an ellipsis, an en dash, a bullet, a times sign, a minus, a check, a triangle and a star */
-static const unsigned char X[8][7] = {
+/* Play's own marks: an ellipsis, an en dash, a bullet, a times sign, a minus, a check, triangles pointing right,
+ * left, down and up, a star, a degree sign and a middle dot */
+static const unsigned char X[13][7] = {
     {0, 0, 0, 0, 0, 0, 21}, {0, 0, 0, 14, 0, 0, 0}, {0, 0, 14, 14, 14, 0, 0}, {0, 17, 10, 4, 10, 17, 0},
-    {0, 0, 0, 31, 0, 0, 0}, {0, 1, 2, 2, 20, 8, 0}, {8, 12, 14, 15, 14, 12, 8}, {4, 4, 31, 14, 14, 27, 17}};
+    {0, 0, 0, 31, 0, 0, 0}, {0, 1, 2, 2, 20, 8, 0}, {8, 12, 14, 15, 14, 12, 8}, {4, 4, 31, 14, 14, 27, 17},
+    {2, 6, 14, 30, 14, 6, 2}, {0, 31, 31, 14, 14, 4, 0}, {0, 4, 14, 14, 31, 31, 0}, {12, 18, 18, 12, 0, 0, 0},
+    {0, 0, 0, 4, 0, 0, 0}};
 
 /* Draws glyph i (0-94 ASCII from the space, 95 on Play's marks) into mask at (x, y), its cell w by h, the 5 by 7
  * cell scaled to fill it with a margin; returns its advance. */
 int tf_glyph(int i, unsigned char *mask, int stride, int x, int y, int w, int h) {
-    const unsigned char *g = i < 95 ? F[i] : X[(i - 95) & 7];
+    const unsigned char *g = i < 95 ? F[i] : X[(i - 95) % 13];
     int r, c, u = (h - 2) / 9;
     if (u < 1) u = 1;
     (void)w;

@@ -4,12 +4,12 @@ parlornet-opengl is ParlorNet Play written once in C. One core holds the protoco
 
 It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
-The work is in progress on the dev branch. Today the program connects and draws its title. The screens and the games come next.
+The work is in progress on the dev branch. Today the program signs in, with Stay signed in, and has the lobby, the activity, the leaderboard, profiles, the message of the day and Settings, with notifications on the web. The tables and the games come next.
 
 ## The layout
 
 - `core/` is the portable core, in C99 with no compiler extensions and little of the C library. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
-- `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas.
+- `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas. `sw.js` is the service worker that shows notifications, and `manifest.webmanifest` and `icon.svg` are for the Home Screen.
 - `macos9/` and `windows/` hold the Mac OS 9 and Windows platforms. Each is a stub for now, which compiles and links with the core on every build, and its README lists what it must fill in.
 - `test/` holds the core's own tests, built natively, the boundary checks and the tests of the web build in headless Chrome.
 - `docs/platform.md` describes the platform interface and the drawing contract.
@@ -22,7 +22,9 @@ You need Docker and Python 3. Run:
 tools/build.sh
 ```
 
-It compiles the core and the web platform with Emscripten, from its official image pinned by digest, into `build/web`: `play.wasm`, `play.js`, `index.html` and `play.css`. `EMSDK_IMAGE` names another image to use instead. Nothing built is kept in the repository.
+It compiles the core and the web platform with Emscripten, from its official image pinned by digest, into `build/web`, with the page, the service worker, the manifest and the icons beside it. `tools/icons.py` draws the PNG icons. `EMSDK_IMAGE` names another image to use instead. Nothing built is kept in the repository.
+
+To try the build at a parlor of your own, run `python3 tools/serve.py --parlor HOST:PORT`, giving the address of the parlor's Play extension, and open http://127.0.0.1:8000/play/. It serves the build and passes the rest of `/play/` to the parlor, the WebSocket included.
 
 The tests are run with `python3 -m unittest discover test`. They build the core natively with the system's C compiler, so they need one. The tests of the web build need the build and Chrome or Chromium; `CHROME` names the browser's program if it isn't found.
 
@@ -30,7 +32,7 @@ The tests are run with `python3 -m unittest discover test`. They build the core 
 
 The version is in `VERSION`. Changes go into `dev` by pull request, squashed, and `main` takes only merges from `dev`, which is how a release is made. Every pull request and every push to `main` builds and runs the tests (`.github/workflows/ci.yml`). A pull request into `main` fails unless it comes from `dev`. Every push to `dev` publishes a `dev` pre-release that replaces the last one (`.github/workflows/dev.yml`).
 
-A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with `play.wasm`, `play.js`, `index.html` and `play.css`, and their SHA-256 sums in `SHA256SUMS`. `tools/release.py` gathers those files from `build/web` into `build/release`.
+A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with the files a parlor serves at `/play/` (`play.wasm`, `play.js`, `index.html`, `play.css`, `sw.js`, `manifest.webmanifest` and the icons), and their SHA-256 sums in `SHA256SUMS`. `tools/release.py` gathers those files from `build/web` into `build/release`.
 
 ## License
 

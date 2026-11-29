@@ -47,6 +47,7 @@ var PnWeb = {
       }, {passive: false});
       document.addEventListener("keydown", function (e) {
         if (PNW.cred && PNW.cred.contains(e.target)) return;      // the sign-in form's own keys
+        if (PNW.mirror && PNW.mirror.contains(e.target)) return;  // a screen reader's copy of the widgets acts by itself
         var k = PNW.key(e), intext = e.target === PNW.input ? 1 : 0;
         if (!k || e.isComposing) return;
         if (_pn_key(k, PNW.mods(e), intext)) e.preventDefault();
@@ -92,14 +93,44 @@ var PnWeb = {
         else if (kind === 8) knock(t, 1180, 0.08, 0.06);
       } catch (e) { /* no sound */ }
     },
-    meta: function (n) { var m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : ""; }
+    meta: function (n) { var m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : ""; },
+    isIOS: function () { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); },
+    pushOK: function () { return !!(PNW.meta("pn-push") && "serviceWorker" in navigator && window.PushManager && window.Notification); },
+    pushSub: function () {
+      if (!PNW.pushOK()) return Promise.resolve(null);
+      return navigator.serviceWorker.getRegistration("./").then(function (reg) { return reg ? reg.pushManager.getSubscription() : null; });
+    },
+    // 0 not offered here, 1 off, 2 on, 3 blocked, 4 needs Play on the Home Screen
+    pushState: function () {
+      if (!PNW.pushOK()) return Promise.resolve(PNW.meta("pn-push") && PNW.isIOS() && !navigator.standalone ? 4 : 0);
+      return PNW.pushSub().then(function (sub) { return sub ? 2 : Notification.permission === "denied" ? 3 : 1; }, function () { return 1; });
+    },
+    keyBytes: function (b64) {
+      var s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4)), out = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+      return out;
+    },
+    subFields: function (sub, kinds) {
+      var j = sub.toJSON();
+      return {op: "on", endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, kinds: kinds};
+    },
+    pushPost: function (fields) {
+      var body = Object.keys(fields).map(function (k) { return k + "=" + encodeURIComponent(fields[k]); }).join("&");
+      return fetch("/play/push", {method: "POST", credentials: "same-origin", body: body,
+                                  headers: {"Content-Type": "application/x-www-form-urlencoded"}}).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw new Error(j.error || "The server did not take that.");
+          return j;
+        });
+      });
+    }
   },
 
   pn_web_start__deps: ['$PNW'],
   pn_web_start: function () { PNW.start(); },
   pf_has__deps: ['$PNW'],
   pf_has: function (f) {
-    var have = 0x01 | 0x04 | 0x08 | 0x10 | 0x20;       // the sign-in form, the address, the session, full screen, links
+    var have = 0x01 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40;    // the sign-in form, the address, the session, full screen, links, files
     if (PNW.meta("pn-push")) have |= 0x02;
     return (have & f) ? 1 : 0;
   },
@@ -187,7 +218,7 @@ var PnWeb = {
       ["input", "select", "keyup", "compositionupdate", "compositionend"].forEach(function (ev) { inp.addEventListener(ev, function () { setTimeout(sync, 0); }); });
     }
     PNW.textOn = true;
-    inp.type = kind === 1 ? "email" : "text";
+    inp.type = kind === 1 ? "email" : kind === 2 ? "password" : "text";
     inp.setAttribute("inputmode", kind === 1 ? "email" : "text");
     inp.setAttribute("aria-label", UTF8ToString(label));
     inp.maxLength = max > 0 ? max : 524288;
@@ -218,8 +249,10 @@ var PnWeb = {
   pf_label: function (t) { var s = UTF8ToString(t); if (PNW.cv.getAttribute("aria-label") !== s) PNW.cv.setAttribute("aria-label", s); },
   // ---- the glyphs: drawn once with the browser's own fonts into an 8-bit coverage image in the core's memory ----
   pf_glyphs__deps: ['$PNW'],
-  pf_glyphs: function (px, weight, codes, count, mask, w, maxh, cell, xs, ys, cws, advs) {
-    var c = document.createElement("canvas"), font = weight + " " + px + "px \"Avenir Next\", \"Segoe UI\", \"Helvetica Neue\", Helvetica, Arial, sans-serif";
+  pf_glyphs: function (px, face, weight, codes, count, mask, w, maxh, cell, xs, ys, cws, advs) {
+    var family = face === 1 ? "\"Iowan Old Style\", \"Palatino Linotype\", Palatino, \"Book Antiqua\", Georgia, serif"
+                            : "\"Avenir Next\", \"Segoe UI\", \"Helvetica Neue\", Helvetica, Arial, sans-serif";
+    var c = document.createElement("canvas"), font = weight + " " + px + "px " + family;
     var m = c.getContext("2d"), X = 0, Y = 0, place = [];
     m.font = font;
     for (var i = 0; i < count; i++) {
@@ -250,7 +283,7 @@ var PnWeb = {
     user.setAttribute("autocapitalize", "off"); user.setAttribute("spellcheck", "false"); user.maxLength = 12;
     user.setAttribute("aria-label", "Name"); user.value = UTF8ToString(name);
     pass.type = "password"; pass.name = "password"; pass.id = "pn-cred-secret"; pass.setAttribute("aria-label", UTF8ToString(label));
-    pass.setAttribute("autocomplete", kind === 2 ? "new-password" : kind === 1 ? "current-password" : "one-time-code");
+    pass.setAttribute("autocomplete", kind === 2 ? "new-password" : kind === 1 || kind === 4 ? "current-password" : "one-time-code");
     b.type = "submit"; b.textContent = UTF8ToString(button);
     f.appendChild(user); f.appendChild(pass); f.appendChild(b);
     if (kind !== 1) { user.className = "pn-cred-hidden"; user.tabIndex = -1; }
@@ -293,11 +326,101 @@ var PnWeb = {
     fetch("/play/session", {method: "POST", credentials: "same-origin", body: "out=1",
                             headers: {"Content-Type": "application/x-www-form-urlencoded"}}).catch(function () {});
   },
-  // ---- notifications: the next stage brings them; until then the core hears that they are not offered ----
-  pf_push_state: function () { setTimeout(function () { _pn_push_state(0, 0); }, 0); },
-  pf_push_on: function (k) { setTimeout(function () { _pn_push_state(0, 0); }, 0); },
-  pf_push_off: function () { setTimeout(function () { _pn_push_state(0, 0); }, 0); },
-  pf_push_kinds: function (k) {},
+  // ---- notifications: a push subscription for this browser, through the service worker (sw.js), told to the Play
+  // extension at /play/push; its VAPID key is in the page's meta pn-push ----
+  pf_push_state__deps: ['$PNW'],
+  pf_push_state: function () {
+    PNW.pushState().then(function (st) {
+      // a subscription this browser holds is told to the server again after signing in, in case it dropped it
+      if (st === 2 && !PNW.pushSynced) { PNW.pushSynced = true; PNW.pushSub().then(function (sub) { if (sub) PNW.pushPost(PNW.subFields(sub, "")).catch(function () {}); }); }
+      _pn_push_state(st, 0);
+    });
+  },
+  pf_push_on__deps: ['$PNW'],
+  pf_push_on: function (k) {
+    var kinds = UTF8ToString(k), N = window.Notification;
+    // the permission is asked first, straight from the press: Safari asks only in answer to one
+    var asked = N.permission === "granted" ? Promise.resolve("granted") :
+      new Promise(function (resolve) { var r = N.requestPermission(resolve); if (r && r.then) r.then(resolve); });
+    asked.then(function (perm) {
+      if (perm !== "granted") throw new Error(perm === "denied" ? "Notifications are blocked for this site in the browser's settings." : "Notifications were not allowed.");
+      return navigator.serviceWorker.register("sw.js").then(function () { return navigator.serviceWorker.ready; });
+    }).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return sub || reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: PNW.keyBytes(PNW.meta("pn-push"))});
+      });
+    }).then(function (sub) { return PNW.pushPost(PNW.subFields(sub, kinds)); })
+      .then(function () { _pn_push_state(2, 0); },
+            function (e) { PNW.withStr(String(e && e.message || "The browser did not allow that."), function (p) { _pn_push_error(p); }); });
+  },
+  pf_push_off__deps: ['$PNW'],
+  pf_push_off: function () {
+    PNW.pushSub().then(function (sub) {
+      if (!sub) return null;
+      var endpoint = sub.endpoint;
+      return sub.unsubscribe().catch(function () {}).then(function () { return PNW.pushPost({op: "off", endpoint: endpoint}); });
+    }).then(function () { _pn_push_state(1, 0); },
+            function (e) { PNW.withStr(String(e && e.message || "That did not work."), function (p) { _pn_push_error(p); }); });
+  },
+  pf_push_kinds__deps: ['$PNW'],
+  pf_push_kinds: function (k) { PNW.pushPost({op: "kinds", kinds: UTF8ToString(k)}).catch(function () {}); },
+  // ---- what screen readers can reach: a hidden copy of the widgets, kept in the order they are drawn ----
+  pf_mirror__deps: ['$PNW'],
+  pf_mirror: function (p) {
+    var box = PNW.mirror, lines = UTF8ToString(p).split("\n"), seen = {}, at = 0;
+    if (!box) {
+      box = PNW.mirror = document.createElement("div");
+      box.id = "pn-mirror"; box.className = "pn-sr"; box.setAttribute("aria-label", "ParlorNet Play");
+      document.body.appendChild(box);
+      PNW.mirrored = {};
+    }
+    lines.forEach(function (l) {
+      var m = /^(\d+) (\w) (.*)$/.exec(l);
+      if (!m) return;
+      var id = m[1], kind = m[2], label = m[3], e = PNW.mirrored[id];
+      if (!e || e.getAttribute("data-k") !== kind) {
+        if (e) e.remove();
+        e = document.createElement(kind === "g" ? "div" : "button");
+        e.tabIndex = -1;
+        e.setAttribute("data-k", kind);
+        if (kind === "g") e.setAttribute("role", "application");
+        else if (kind === "c" || kind === "C") e.setAttribute("role", "checkbox");
+        else if (kind === "f") e.setAttribute("role", "textbox");
+        else if (kind === "s") e.setAttribute("role", "slider");
+        e.addEventListener("focus", function () { _pn_mirror(+id, 0); });
+        e.addEventListener("click", function (ev) { ev.preventDefault(); _pn_mirror(+id, 1); });
+        PNW.mirrored[id] = e;
+      }
+      if (kind === "c" || kind === "C") e.setAttribute("aria-checked", kind === "C" ? "true" : "false");
+      if (kind === "g" || kind === "f" || kind === "s") e.setAttribute("aria-label", label);
+      else if (e.textContent !== label) e.textContent = label;
+      if (box.children[at] !== e) box.insertBefore(e, box.children[at] || null);
+      seen[id] = 1; at++;
+    });
+    Object.keys(PNW.mirrored).forEach(function (id) { if (!seen[id]) { PNW.mirrored[id].remove(); delete PNW.mirrored[id]; } });
+  },
+  pf_cursor__deps: ['$PNW'],
+  pf_cursor: function (k) {
+    PNW.cv.style.cursor = ["default", "pointer", "grab", "grabbing", "crosshair", "text"][k] || "default";
+  },
+  // ---- what the page was told: the classic pages' address (meta pn-classic), and less motion ----
+  pf_param__deps: ['$PNW'],
+  pf_param: function (n, out, size) {
+    var name = UTF8ToString(n), v = null;
+    if (name === "classic") v = PNW.meta("pn-classic") || null;
+    else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;
+    if (v === null) return -1;
+    PNW.put(v, out, size);
+    return lengthBytesUTF8(v);
+  },
+  // ---- the parlor's files beside the program, such as its color presets ----
+  pf_fetch__deps: ['$PNW'],
+  pf_fetch: function (id, p) {
+    var path = UTF8ToString(p);
+    fetch(path, {credentials: "same-origin"}).then(function (r) { if (!r.ok) throw new Error(); return r.text(); })
+      .then(function (t) { PNW.withStr(t, function (q, n) { _pn_fetched(id, q, n); }); },
+            function () { _pn_fetched(id, 0, -1); });
+  },
   // ---- what this client says it is: the browser and the system, from Client Hints or the User-Agent string ----
   pf_client__deps: ['$PNW'],
   pf_client: function (prog, ps, mach, ms) {

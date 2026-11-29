@@ -13,4 +13,6 @@ What it must fill in, from `core/platform.h`:
 - sound with `PlaySound` or waveOut (`pf_sound`), and the glyphs drawn with GDI into a DIB section (`pf_glyphs`);
 - typing, with an input method's composition (IMM) feeding `pn_text` through `pf_text_begin`, `pf_text_place` and `pf_text_end`;
 - full screen (`pf_fullscreen`) and links in the user's browser (`pf_open_url`, with `ShellExecute`);
-- `pf_has`, which answers yes for full screen and links, and no for the sign-in form, notifications, the address and the session, which only a browser has.
+- `pf_has`, which answers yes for full screen and links, and no for the sign-in form, notifications, the address, the session and the parlor's files, which only a browser has;
+- the pointer's shape (`pf_cursor`), and what a screen reader can reach (`pf_mirror`, calling `pn_mirror`) where the system has a reader the program can serve;
+- `pf_param`, which answers "reduce" for "motion" when the system asks for less motion.

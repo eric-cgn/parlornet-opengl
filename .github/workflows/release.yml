@@ -1,7 +1,7 @@
 # Every push to main: if VERSION names a version with no release yet, build ParlorNet Play for the web with
 # tools/build.sh (Emscripten in its official image, pinned by digest), run the tests, tag the commit v<version>
-# and publish a GitHub Release with play.wasm, play.js, index.html and play.css, and their SHA-256 sums
-# (SHA256SUMS, and in the release notes). A push that keeps the version does nothing.
+# and publish a GitHub Release with the files a parlor serves at /play/, and their SHA-256 sums (SHA256SUMS, and in
+# the release notes). A push that keeps the version does nothing.
 # Run it by hand on main to release a version whose push did not run it.
 name: Release
 
@@ -53,8 +53,8 @@ jobs:
             echo "ParlorNet Play in OpenGL $VERSION, for today's browsers."
             echo
             echo "A ParlorNet server serves these files at /play/ as they are: play.wasm is the program, play.js starts it in"
-            echo "the browser, and index.html and play.css are the page around its canvas. Each file was built from this"
-            echo "commit by tools/build.sh."
+            echo "the browser, index.html and play.css are the page around its canvas, sw.js shows notifications, and the"
+            echo "manifest and the icons are for the Home Screen. Each file was built from this commit by tools/build.sh."
             echo
             echo "SHA-256:"
             echo

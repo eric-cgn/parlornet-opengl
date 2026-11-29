@@ -20,7 +20,7 @@ def declared(header, prefix):
 
 class Boundary(unittest.TestCase):
     def test_the_core_includes_only_its_own_and_the_c_library(self):
-        allowed = {"math.h", "stdlib.h", "string.h", "stdio.h", "gl.h"}
+        allowed = {"math.h", "stdlib.h", "string.h", "stdarg.h", "gl.h"}
         for f in os.listdir(os.path.join(ROOT, "core")):
             for inc in re.findall(r'#include [<"]([^>"]+)[>"]', read("core", f)):
                 self.assertTrue(inc in allowed or os.path.exists(os.path.join(ROOT, "core", inc)), (f, inc))
