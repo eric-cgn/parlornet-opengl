@@ -52,6 +52,7 @@ static struct {
     int chat_up, chat_tab, menu_up;
     ui_field_t say_f, note_f, invite_f;
     float chat_h, log_scrolled;
+    char cmd_msg[300];          /* what the server said to this player alone about a typed command */
     int log_follow;
     ui_rect board;
     int board_id;
@@ -513,7 +514,7 @@ void table_open(const char *tid) {
     }
     s_cpy(T.tid, tid, sizeof T.tid);
     T.open = 1; T.seat = -1; T.seats = 2; T.last_join = -1; T.c.turn = -1;
-    T.say_f.max = 56; T.note_f.max = 48; T.invite_f.max = 12;
+    T.say_f.max = 60; T.note_f.max = 48; T.invite_f.max = 12;
     T.board_id = ui_id("board", 0);
     A.screen = SC_TABLE;
     pn_req("LST", on_open_tab, GEN(T.gen));
@@ -579,6 +580,49 @@ static void invite(const char *who) {
     s_fmt(l, sizeof l, "INV %s %s", T.tid, who);
     pn_req(l, on_invited, 0);
 }
+/* a reply to a typed command: its INF lines are private to this player and show in the chat window, and a DLG asks
+ * first before something that can't be taken back */
+static char dlg_kind[16], dlg_table[16];
+static void dlg_answer(int yes) {
+    char l[64];
+    if (!yes || !dlg_kind[0]) return;
+    if (dlg_table[0]) s_fmt(l, sizeof l, "CMD %s YES /%s", dlg_table, dlg_kind);
+    else s_fmt(l, sizeof l, "CMD YES /%s", dlg_kind);
+    pn_req(l, 0, 0);
+    T.need_view = 1;
+    poll();
+}
+static void on_cmd(void *ctx, const pn_reply *r) {
+    char text[300], title[40];
+    int i, dlg = 0;
+    if (UNGEN(ctx) != T.gen) return;
+    text[0] = 0;
+    for (i = 0; i < r->n; i++) {
+        const char *l = r->lines[i];
+        if (pn_starts(l, "DLG ")) {
+            s_words w;
+            s_split(&w, l);
+            s_cpy(dlg_kind, s_word(&w, 1), sizeof dlg_kind);
+            s_cpy(dlg_table, s_word(&w, 2), sizeof dlg_table);
+            dlg = 1;
+        } else if (pn_starts(l, "INF")) {
+            const char *t = l[3] == ' ' ? l + 4 : l + 3;
+            if (*t) { if (text[0]) s_cat(text, " ", sizeof text); s_cat(text, t, sizeof text); }
+        }
+    }
+    if (!pn_ok(r)) { pn_err_text(r->final, text, sizeof text); }
+    app_plain(text, sizeof text);
+    if (dlg) {
+        s_cpy(title, s_eq(dlg_kind, "resign") ? "Resign" : s_eq(dlg_kind, "pass") ? "Pass" : s_eq(dlg_kind, "end") ? "End your turn" : "Are you sure?", sizeof title);
+        app_confirm(title, text[0] ? text : "Go on?", "Yes", s_eq(dlg_kind, "resign"), dlg_answer);
+        text[0] = 0;
+    }
+    s_cpy(T.cmd_msg, text, sizeof T.cmd_msg);
+    if (text[0] && !T.chat_up) ui_toast(text, 1);
+    T.need_view = 1;
+    poll();
+    pf_redraw();
+}
 static void say(void) {
     char clean[64], l[96];
     int n;
@@ -586,6 +630,15 @@ static void say(void) {
     n = (int)strlen(clean);
     while (n && clean[n - 1] == ' ') clean[--n] = 0;
     if (!clean[0]) return;
+    T.cmd_msg[0] = 0;
+    if (clean[0] == '/') {
+        /* a line that starts with a slash is a command, as in telnet: the server runs it */
+        clean[60] = 0;
+        s_fmt(l, sizeof l, "CMD %s %s", T.tid, clean);
+        pn_req(l, on_cmd, GEN(T.gen));
+        ui_field_set(&T.say_f, "");
+        return;
+    }
     clean[56] = 0;
     s_fmt(l, sizeof l, "CHT %s %s", T.tid, clean);
     T.said++;
@@ -845,6 +898,14 @@ static void chat_window(void) {
     y = in.y + 54 * s;
     listh = in.h - 54 * s - 56 * s;
     if (T.chat_tab == 0) {
+        /* under the list: what the server said about a command, and the Report button */
+        float mh = T.cmd_msg[0] ? ui_para(T.cmd_msg, 0, 0, in.w - 100 * s, 13.5f * s, 400, UI_INK, 0) : 0, rh = (mh > 28 * s ? mh : 28 * s) + 8 * s;
+        listh -= rh;
+        if (T.cmd_msg[0]) ui_para(T.cmd_msg, in.x, y + listh + 4 * s, in.w - 100 * s, 13.5f * s, 400, UI_INK, 1);
+        if (ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) {
+            ui_field_set(&T.say_f, "/report ");
+            ui_focus(ui_id("chat", 4));
+        }
         content = 0;
         for (i = 0; i < T.nlog; i++) content += log_item(&T.log[i], i, 0, 0, in.w - 14 * s, 0);
         if (T.log_follow) { T.log_follow = 0; }

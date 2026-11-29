@@ -53,6 +53,7 @@ These are the lines marked "Left out", gathered in one place.
 | The table talk and the notes in the panel. | Changed: they are in a window that opens from the chat button, which shows a count of the messages that came while it was closed. |
 | Lobby, Stand up or Stop watching, Resign and Classic page at the bottom of the panel. | Changed: the back button goes to the lobby, the table's menu has Stand up or Stop watching, full screen, Settings and the classic page, and Resign is small, beside the actions, and asks first. |
 | The status over the board, such as "Turn complete: END to finish, UND to take back". | Changed: the line over the board is in plain words, such as "Done, or undo a step", and never names a request. |
+| Table talk had no commands. | Changed: a line that starts with a slash goes to the server as a command (`CMD`), as in telnet, and the server's reply is shown to this player alone in the chat window. The Report button puts `/report ` in the line for the player to finish. |
 | Waiting for players: invite by name or invite the bot. | The same, in a card over the board. |
 | Who sat down with what, and each turn's program and machine under its move in the table talk. | The same. |
 | The turn sound and "Your move" for screen readers. | The same. |
