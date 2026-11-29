@@ -5,7 +5,7 @@
  * bghome left): then the drawing and the pointer are mirrored, and everything else stays the same.
  *
  * A point holds five checkers a full checker apart. From six on they close up so the column stays within its half
- * of the board, and once they would be closer than a third of a checker, the column stops growing: its top
+ * of the board, and once they would be closer than half a checker, the column stops growing: its top
  * checker, the one nearest the middle, carries the column's count. The bar does the same, and the trays hold the
  * borne-off checkers edge on.
  *
@@ -33,7 +33,7 @@
 #define R 0.46f
 #define CH 0.2f
 #define BAR_LEN 4.2f            /* the room for each side's checkers on the bar */
-#define MIN_STEP (2 * R / 3)    /* checkers in a column are never closer than a third of a checker */
+#define MIN_STEP R              /* checkers in a column are never closer than half a checker */
 
 static const unsigned SEAT[2] = {0xf4efe5, 0xb3261e}, RIM[2] = {0xcfc6b4, 0x7e1a14}, INK[2] = {0x2a2420, 0xf4efe5};
 #define WOOD 0x5b3b23
