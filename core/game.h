@@ -3,8 +3,8 @@
  * and turns the pointer and the keys into moves, through the functions below. A game keeps its state in its own
  * file; one table is open at a time.
  *
- * The board fills the screen. A game's actions are buttons the table lays out around it, beside the board on a
- * wide screen and under it on a narrow one, with a line of text over them. The usual next step is primary. A step
+ * The board fills the screen. A game's actions are buttons the table lays over the board's corners on a wide
+ * screen and in a strip under it on a tall one, with a line of text over them. The usual next step is primary. A step
  * that ends the turn is never taken by Enter or the space bar while the turn is unfinished, and after a move the
  * keyboard's focus goes back to the board, never to such a button. */
 #ifndef PN_GAME_H
@@ -29,6 +29,7 @@ gx_item *g_item(g_scene *sc, int type);
 #define GA_DANGER 2
 #define GA_ON 3                 /* a choice that is chosen */
 #define GA_SLIDER 4             /* a slider: value from min to max */
+#define GA_SMALL 5              /* a quiet, small button, for what is rarely wanted */
 #define GA_ACTIONS 16
 typedef struct {
     int id, kind, enabled;
@@ -103,6 +104,8 @@ int tb_store_get(const char *what, char *out, int size);
 void tb_store_set(const char *what, const char *value);
 
 /* the games */
+/* Backgammon: the number on the last checker drawn of a point or of the bar that holds more than it draws, or 0 */
+int bg_stack_number(int n, int on_bar);
 extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile;
 const game_def *game_for(const char *key);      /* the game's own board, or 0 */
 

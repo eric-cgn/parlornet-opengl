@@ -9,6 +9,7 @@
 #include "../core/app.h"
 #include "../core/pn_proto.h"
 #include "../core/ui.h"
+#include "../core/game.h"
 #include "null_gl.h"
 #include "null_platform.h"
 
@@ -245,6 +246,26 @@ static void chat_commands(void) {
     CHECK(gl_errors == 0);
 }
 
+/* A column of checkers that holds more than it draws shows a number on the last one drawn: the checkers that one
+ * stands for. A column that fits shows none, and the number is never the whole count and never 1. */
+static void stack_numbers(void) {
+    int n, bar;
+    for (bar = 0; bar < 2; bar++) {
+        int fits = 0;
+        for (n = 1; n <= 15; n++) {
+            int num = bg_stack_number(n, bar);
+            if (!num) { fits = n; continue; }
+            CHECK(n > fits && num >= 2 && num < n);
+        }
+        CHECK(fits >= 5);
+    }
+    CHECK(bg_stack_number(5, 0) == 0 && bg_stack_number(9, 0) == 0);     /* fits, even tightly: no number */
+    CHECK(bg_stack_number(10, 0) == 2);                                   /* just over: the last checker stands for itself and one */
+    CHECK(bg_stack_number(13, 0) == 5);                                   /* nine fit, so nine are drawn and the last stands for five */
+    CHECK(bg_stack_number(15, 0) == 7);
+    CHECK(bg_stack_number(8, 1) == 0 && bg_stack_number(9, 1) == 2);      /* the bar has a little less room */
+}
+
 /* A table of a game Play has no board for: it says so, and asks for no view's moves */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
@@ -265,6 +286,7 @@ int main(void) {
     connecting();
     table();
     chat_commands();
+    stack_numbers();
     coming_soon();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
