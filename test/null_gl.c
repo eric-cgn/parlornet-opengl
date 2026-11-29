@@ -7,11 +7,15 @@
 #include "null_gl.h"
 
 int gl_calls, gl_draws, gl_textures, gl_errors, gl_depth[3];
+int gl_max_texture = 1024;     /* what GL_MAX_TEXTURE_SIZE answers */
+int gl_oom_above;              /* a texture with more texels than this (when not 0) is refused for lack of memory */
+int gl_oom_count;              /* how many were refused */
+static GLenum gl_error;
 static GLuint next = 1;
 static int mode;
 
 static void err(const char *what) { gl_errors++; printf("GL contract: %s\n", what); }
-static int pow2(int n) { return n > 0 && n <= 1024 && !(n & (n - 1)); }
+static int pow2(int n) { return n > 0 && n <= gl_max_texture && !(n & (n - 1)); }
 static int slot(GLenum m) { return m == GL_PROJECTION ? 1 : m == GL_TEXTURE ? 2 : 0; }
 
 void glMatrixMode(GLenum m) { gl_calls++; if (m != GL_MODELVIEW && m != GL_PROJECTION && m != GL_TEXTURE) err("matrix mode"); mode = slot(m); }
@@ -49,8 +53,11 @@ void glBindTexture(GLenum t, GLuint id) { gl_calls++; (void)t; (void)id; }
 void glTexImage2D(GLenum t, GLint l, GLint in, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p) {
     gl_calls++; (void)t; (void)p;
     if (!pow2(w) || !pow2(h)) { char m[64]; sprintf(m, "texture %d by %d", w, h); err(m); }
-    if (l || b || in != GL_RGBA || f != GL_RGBA || ty != GL_UNSIGNED_BYTE) err("texture format");
+    if (l || b || ty != GL_UNSIGNED_BYTE || !(((in == GL_RGBA || in == GL_RGBA4) && f == GL_RGBA) || ((in == GL_ALPHA || in == GL_ALPHA4) && f == GL_ALPHA))) err("texture format");
+    if (gl_oom_above && (long)w * h > gl_oom_above) { gl_error = GL_OUT_OF_MEMORY; gl_oom_count++; }
 }
+void glGetIntegerv(GLenum pname, GLint *params) { gl_calls++; if (pname == GL_MAX_TEXTURE_SIZE) *params = gl_max_texture; }
+GLenum glGetError(void) { GLenum e = gl_error; gl_error = 0; return e; }
 void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p) { gl_calls++; (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)f; (void)ty; (void)p; }
 void glTexParameteri(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_LINEAR && v != GL_CLAMP) err("texture parameter"); }
 void glTexEnvi(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_MODULATE && v != GL_DECAL) err("texture mode"); }

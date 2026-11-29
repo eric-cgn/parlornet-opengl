@@ -15,6 +15,7 @@
 #include "testscene.h"
 
 app_t A;
+static int slow_up, slow_shown, slow_never, slow_dont;     /* the window about a slow computer (slow_watch) */
 
 static int greeted;             /* the greeting of this connection was handled */
 static int quiet;               /* the connection is being closed to start again: no word of it */
@@ -390,6 +391,12 @@ void pn_start(void) {
     A.sound = !(pf_store_get("sound", v, sizeof v) >= 0 && s_eq(v, "off"));
     if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
+    /* the graphics detail: what the player chose, else what the platform suggests, else extreme */
+    A.detail = GX_EXTREME;
+    if (pf_store_get("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high") || s_eq(v, "extreme"))) A.detail = s_eq(v, "low") ? GX_LOW : s_eq(v, "high") ? GX_HIGH : GX_EXTREME;
+    else if (pf_param("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high") || s_eq(v, "extreme"))) A.detail = s_eq(v, "low") ? GX_LOW : s_eq(v, "high") ? GX_HIGH : GX_EXTREME;
+    gx_set_detail(A.detail);
+    if (pf_store_get("slowmsg", v, sizeof v) >= 0 && s_eq(v, "off")) slow_never = 1;
     if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
     if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
     A.stats = pf_param("stats", v, sizeof v) >= 0;
@@ -494,7 +501,36 @@ static void draw_soon(void) {
     else if (!ui_focused()) ui_focus(ui_id("soon", 1));
 }
 
-int app_modal_open(void) { return safety_is_open() || soon_up || motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
+/* A slow computer: after several seconds of frames that take too long while something is moving, once, a window says so and
+ * where to lower the detail. It changes nothing by itself, and says nothing at the lowest detail or to a player who asked not to be told. */
+static int slow_up, slow_shown, slow_never, slow_dont;
+static double slow_last, slow_acc;
+static void slow_watch(void) {
+    double now = pf_now_ms(), dt = now - slow_last;
+    slow_last = now;
+    if (A.detail == GX_LOW || slow_shown || slow_never || A.screen == SC_CONNECT) return;
+    if (dt > 90 && dt < 500) slow_acc += dt;
+    else if (dt >= 500) slow_acc = 0;
+    else if (slow_acc > 0) slow_acc -= dt;
+    if (slow_acc > 5000) { slow_up = 1; slow_shown = 1; ui_focus(0); pf_redraw(); }
+}
+static void draw_slow(void) {
+    float s = ui_scale(), h = 200 * s;
+    int closed = 0;
+    ui_rect in;
+    in = ui_modal_begin(ui_id("slow", 0), 480 * s, h, "Drawing slowly", &closed);
+    ui_para("This computer is drawing slowly. You can lower Graphics detail in Settings.", in.x, in.y, in.w, 15 * s, 400, UI_INK, 1);
+    if (ui_check(ui_id("slow", 1), in.x, in.y + 62 * s, 300 * s, "Don't show this again", slow_dont)) slow_dont = !slow_dont;
+    if (ui_button(ui_id("slow", 2), in.x + in.w - 100 * s, in.y + in.h - 44 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
+    if (ui_button(ui_id("slow", 3), in.x + in.w - 110 * s - 130 * s, in.y + in.h - 44 * s, 130 * s, 44 * s, "Settings", UI_PLAIN, 1)) { closed = 1; settings_open(); }
+    ui_modal_end();
+    if (closed) {
+        slow_up = 0;
+        if (slow_dont) { slow_never = 1; pf_store_set("slowmsg", "off"); }
+        pf_redraw();
+    } else if (!ui_focused()) ui_focus(ui_id("slow", 2));
+}
+int app_modal_open(void) { return slow_up || safety_is_open() || soon_up || motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
 
 static void draw_confirm(void) {
     float s = ui_scale(), h, bw = 110 * s;
@@ -764,9 +800,11 @@ static void draw_connect(app_area a) {
     pf_label(status_text);
 }
 
+void pn_invalidate(void) { gx_invalidate(); pf_redraw(); }
+
 int pn_stats(char *out, int size) {
     const gx_stats *g = gx_stats_last();
-    s_fmt(out, size, "calls %d, verts %d, tris %d, fill %d px, %d textures, largest %dx%d, %d bytes", (int)g->calls, (int)g->verts, (int)g->tris, (int)g->px, g->ntex, g->tex_w, g->tex_h, (int)g->tex_bytes);
+    s_fmt(out, size, "calls %d (text %d, rect %d, mesh %d), verts %d (%d lit), tris %d, fill %d px, %d textures, largest %dx%d, %d bytes, sheets %dp %dt, %d in use", (int)g->calls, g->text_calls, g->rect_calls, g->mesh_calls, (int)g->verts, (int)g->lit, (int)g->tris, (int)g->px, g->ntex, g->tex_w, g->tex_h, (int)g->tex_bytes, g->sheets_c, g->sheets_t, (int)g->sheet_used);
     return (int)strlen(out);
 }
 
@@ -774,6 +812,7 @@ void pn_frame(void) {
     float W, H, s;
     app_area a;
     if (pn_test) { test_scene_draw(pn_test); return; }
+    slow_watch();
     gx_begin(UI_BG);
     ui_begin();
     auth_frame_begin();
@@ -795,8 +834,9 @@ void pn_frame(void) {
     if (letter_up) draw_letter();
     if (ask.up) draw_confirm();
     if (soon_up) draw_soon();
+    if (slow_up) draw_slow();
     if (A.stats) {
-        char t[120];
+        char t[200];
         pn_stats(t, sizeof t);
         gx_fill(4 * s, H - 22 * s, gx_measure(t, 12 * s, 400) + 12 * s, 20 * s, 0x000000, 0.7f, 4 * s);
         gx_text(t, 10 * s, H - 12 * s, 12 * s, 400, 0xffffff, 1, GX_LEFT);

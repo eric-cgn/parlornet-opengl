@@ -4,16 +4,16 @@ The core (`core/`) runs on any platform that fills in two headers. `core/pn_gl.h
 
 ## Drawing: OpenGL 1.1's core
 
-Everything the core draws is something OpenGL 1.1's core can draw. That is what Windows XP's `opengl32.dll` exports, and Apple's OpenGL 1.2.1 for Mac OS 9 has all of it. The core uses these calls, with GL's own names and arguments: `glMatrixMode`, `glLoadIdentity`, `glLoadMatrixf`, `glMultMatrixf`, `glPushMatrix`, `glPopMatrix`, `glTranslatef`, `glScalef`, `glRotatef`, `glOrtho`, `glFrustum`, `glViewport`, `glEnable`, `glDisable`, `glEnableClientState`, `glDisableClientState`, `glVertexPointer`, `glNormalPointer`, `glColorPointer`, `glTexCoordPointer`, `glDrawArrays`, `glDrawElements`, `glColor4f`, `glNormal3f`, `glLightfv`, `glLightModelfv`, `glMaterialfv`, `glMaterialf`, `glColorMaterial`, `glGenTextures`, `glDeleteTextures`, `glBindTexture`, `glTexImage2D`, `glTexSubImage2D`, `glTexParameteri`, `glTexEnvi`, `glBlendFunc`, `glDepthFunc`, `glDepthMask`, `glCullFace`, `glScissor`, `glClearColor`, `glClear`, `glColorMask` and `glFlush`.
+Everything the core draws is something OpenGL 1.1's core can draw. That is what Windows XP's `opengl32.dll` exports, and Apple's OpenGL 1.2.1 for Mac OS 9 has all of it. The core uses these calls, with GL's own names and arguments: `glMatrixMode`, `glLoadIdentity`, `glLoadMatrixf`, `glMultMatrixf`, `glPushMatrix`, `glPopMatrix`, `glTranslatef`, `glScalef`, `glRotatef`, `glOrtho`, `glFrustum`, `glViewport`, `glEnable`, `glDisable`, `glEnableClientState`, `glDisableClientState`, `glVertexPointer`, `glNormalPointer`, `glColorPointer`, `glTexCoordPointer`, `glDrawArrays`, `glDrawElements`, `glColor4f`, `glNormal3f`, `glLightfv`, `glLightModelfv`, `glMaterialfv`, `glMaterialf`, `glColorMaterial`, `glGenTextures`, `glDeleteTextures`, `glBindTexture`, `glTexImage2D`, `glTexSubImage2D`, `glTexParameteri`, `glTexEnvi`, `glBlendFunc`, `glDepthFunc`, `glDepthMask`, `glCullFace`, `glScissor`, `glClearColor`, `glClear`, `glColorMask`, `glFlush`, `glGetIntegerv` (only for `GL_MAX_TEXTURE_SIZE`) and `glGetError`.
 
 The core keeps these rules, and a backend needs to do no more:
 
 - Triangles come from client-side vertex arrays of floats. A vertex has a position, a normal and texture coordinates, and takes the current color from `glColor4f`.
 - There are three matrices with their stacks: the modelview, the projection and the texture matrix.
 - Lighting is per vertex, as GL does it. It is the light model's ambient term, at most two directional lights (`GL_LIGHT0` and `GL_LIGHT1`) with an infinite viewer, and the material's specular term. As in 1.1, the specular term is added before texturing, so a texture darkens it with the rest of the lit color. The core gives highlights only to what has no texture over it, such as checkers, tiles and dice around their marks, and draws painted boards matte. The current color is the ambient and diffuse material (`GL_COLOR_MATERIAL` with `GL_AMBIENT_AND_DIFFUSE`), and normals are kept unit length with `GL_NORMALIZE`.
-- One texture unit is used, in `GL_MODULATE` or `GL_DECAL` mode, with no multitexturing. Textures are RGBA of unsigned bytes, and their sides are powers of two no larger than 1024. They are filtered with `GL_LINEAR` and wrapped with `GL_CLAMP`, with no mipmaps and no packed or BGRA formats. The core paints each picture into its texture inside a one-pixel gutter that copies the picture's edge, glyphs and a die's faces included, and keeps its texture coordinates inside the gutter. So the filter never reaches `GL_CLAMP`'s border color, and nothing bleeds from one picture into the next.
+- One texture unit is used, in `GL_MODULATE` or `GL_DECAL` mode, with no multitexturing. Textures are RGBA of unsigned bytes, or coverage alone (`GL_ALPHA`), and their sides are powers of two no larger than 1024 and no larger than the card says it can do. Below the Extreme detail the core asks for 16 bits a texel (`GL_RGBA4` and `GL_ALPHA4` as the internal format), which OpenGL 1.1 allows. A card may keep them at 16 or 4 bits or widen them. They are filtered with `GL_LINEAR` and wrapped with `GL_CLAMP`, with no mipmaps and no packed or BGRA formats. The core paints each picture into its texture inside a one-pixel gutter that copies the picture's edge, glyphs and a die's faces included, and keeps its texture coordinates inside the gutter. So the filter never reaches `GL_CLAMP`'s border color, and nothing bleeds from one picture into the next.
 - Blending is `GL_SRC_ALPHA` over `GL_ONE_MINUS_SRC_ALPHA`. There is a depth test, back-face culling and a scissor box.
-- Text is quads from a glyph atlas, a texture painted once for each size and weight.
+- Text is quads from a glyph atlas, a texture painted once for each size and weight. At the Low detail a whole string is one rectangle from a shared sheet of text instead (see Graphics detail).
 - Nothing newer than OpenGL 1.1 is used: no `glDrawRangeElements`, no 3D textures, no imaging subset, no shaders of the core's own, no framebuffer objects, no float textures and no extensions of any kind.
 
 The core paints every texture itself, with its own painter (`core/paint.c`), so a board, a tile or a die has the same pixels on every platform. Only the glyphs come from the platform, which draws them with its own fonts.
@@ -44,46 +44,89 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 
 The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
 
+## Graphics detail
+
+Settings has one control, Graphics detail, with three steps named Low, High and Extreme. The setting is stored with the others. The core never changes it by itself, up or down, and never lowers it because a software renderer is in use. A build chooses the step a new player starts at, through `pf_param("detail")`, which answers `low`, `high` or `extreme`. The web build starts at Extreme, and the native clients (Mac OS 9, Windows and X11) start at High. A player whose computer needs something else picks it in Settings. Someone with a Bondi Blue iMac picks Low. When `pf_param("detail")` answers nothing, the core starts at Extreme.
+
+A step changes what the core asks of the card. It does not change what is on the screen or how a game plays.
+
+| | Low | High | Extreme |
+|---|---|---|---|
+| Reference machine | Bondi Blue iMac G3: 233 MHz G3, ATI Rage IIc, 2 MB of video memory | A 16 MB card such as the ATI Rage 128, on a 233 MHz G3 or Pentium II | The web build, and an early Windows XP era card such as a GeForce4 MX 440 or a Radeon 7500, with hardware transform and lighting, on a Pentium 4 or Athlon XP of 1.5 to 2 GHz |
+| Frame buffer assumed | 640 by 480 at 16 bits, no depth buffer | 1024 by 768, double buffered with a depth buffer, about 9 MB of the 16 | Whatever the card has |
+| Lighting | None. Each face is one flat color worked out by the core | Two lights, per vertex, as the card does it | The same |
+| Meshes | Flat faces, no bevels. A disc is a prism of 10 sides, a die and a tile are boxes. Only faces that turn toward the eye are sent | Rounded: a disc has 20 sides and 3 bevel steps (12 and 1 in a scene of more than 30 discs), a die 4 steps, a tile 3 | Today's: a disc has 48 sides and 6 bevel steps, a die 6 steps, a tile 4 |
+| Rounded rectangles | Corners of at most 4 segments | At most 6 | At most 10 |
+| Textures | At most about 0.5 MB, 16 bits. One sheet of pictures (512 by 256) and a sheet of text (512 by 512 at 4 bits) hold everything, so a screen is drawn from one or two textures | At most about 6 MB, 16 bits, with the text atlases as 4-bit coverage | As large as the screen needs, 32 bits |
+| Budget for a frame | At most about 3,000 triangles and 100 draw calls on every screen, and about 1 million pixels filled at 640 by 480 | Backgammon at most about 20,000 triangles and 60,000 vertices, the other games about 10,000 triangles, the lobby about 300 draw calls, and a CPU cost for the vertex math under 30 ms on a 233 MHz CPU | Today's full detail, Backgammon at about 50,000 triangles. Anything added later, such as smoother edges or softer shading, goes here |
+| Redrawing | Only the part of the screen that changed, where the platform keeps the picture | Whole frames | Whole frames |
+| Depth buffer | Not used. Pieces are drawn from the farthest to the nearest | Used | Used |
+| Background | Flat color, with no soft light behind the screens | The soft light | The soft light |
+
+### What each step is checked against
+
+The native tests (`test/test_app.c`) draw each game's board from a real view at each step and check the counters of `gx_stats_last()` against these numbers. At Low a board stays within 2,500 triangles and 40 draw calls, which leaves room for the screen around it, uses no lit vertices, and holds its textures within 0.5 MB. At High a board stays within the triangles and vertices above, within 300 calls and 6 MB, and under 30 ms of vertex math. At Extreme the tests only check that Backgammon is today's board, between 30,000 and 60,000 triangles. The numbers in the tables below come from the same counters, in Chrome, with the bot.
+
+The estimate of the CPU cost assumes about 100 cycles for a vertex that is lit and about 30 for one that is not, and counts the vertices sent. At High a Backgammon table sends 8,686 lit vertices and about 2,600 others, which is about 0.95 million cycles, or 4 ms on a 233 MHz CPU. The estimate leaves out the work of the card's driver, the pixel fill, and the cost of running the core itself, so the margin is meant to be wide.
+
+### Redrawing only what changed
+
+The core records a frame before it draws it. Every flat shape and every item of a scene goes into the record, and each cell of a 48 by 32 grid over the screen keeps a hash of what covers it. At Low, on a platform that says `pf_param("keep")` is `1` (the picture stays on the screen from one frame to the next), the core compares the hashes with the last frame's, takes the cells that differ, joins them into at most eight rectangles, and draws only those, each as a scissor box, skipping every shape and every piece that lies outside it. A frame in which nothing changed draws nothing. A move in a game draws the squares that were involved. The platform calls `pn_invalidate()` when what is on the screen is no longer what the core drew, for example when the window was uncovered, and the next frame is drawn whole. A change of size and a change of detail do the same. The web build keeps its picture and says `keep` unless the address has `keep=0`. A platform that cannot keep the picture leaves `keep` out and gets whole frames.
+
+### Assumptions, and what only real hardware can settle
+
+The step counts and the reference machines are targets worked out from the cards' specifications and from the core's own counters. These need a real machine to settle:
+
+- Whether the Rage IIc's driver for Mac OS 9 blends, textures and scissors in hardware, and what it does when it does not. The core's Low step is meant to run with a software OpenGL as well, which is why it needs no depth buffer, no lighting and little fill, but its speed there is not measured.
+- How much of the 2 MB of video memory the system and the frame buffer leave for textures. The core assumes a 640 by 480 frame buffer at 16 bits, which is about 0.6 MB, and asks for a texture budget of 0.5 MB.
+- Whether a driver keeps `GL_RGBA4` and `GL_ALPHA4` at 16 and 4 bits, or widens them. Where it widens them, a Low frame needs about 1.3 MB instead of 0.4.
+- Whether the card's driver applies a scissor box in hardware, which decides how much a redraw of a small rectangle saves.
+- The frame rate on any of the three reference machines. The tests count what is sent, and they do not time a frame.
+
+### A slow computer
+
+When frames take too long for several seconds while something is moving, and the setting is not Low, the program shows a window once: "This computer is drawing slowly. You can lower Graphics detail in Settings." It has a "Don't show this again" choice, which is stored with the other settings. It shows nothing at Low, never more than once in a session, and changes nothing by itself.
+
+### Limits of the card, which are not a quality step
+
+The core asks the card for its largest texture size (`glGetIntegerv(GL_MAX_TEXTURE_SIZE)`) once and never asks for a larger texture. Painted pictures, a die's faces, a board's pieces, the text atlases and the sheets are all made no larger than the card allows. If the card says it is out of memory for a texture (`glGetError`), that picture is made half the size and offered again, up to four times, so it is drawn smaller rather than not at all. A glyph atlas that cannot fit gives way to the next smaller size of text, which is scaled. None of this is a quality step and none of it is chosen by the player. The Graphics detail setting stays as the player left it.
+
 ## What the core costs a frame
 
-The core counts what each frame costs. `gx_stats_last()` in `core/gfx.h` gives the draw calls, the vertices and triangles sent, an estimate of the pixels filled with overdraw counted, and the textures held. A rectangle or a glyph counts its own area, and a lit mesh counts the box its corners cover on the screen, shaded at 55%. A quad that is clipped or off the screen still counts, so a scrolling screen reads high. `pn_stats` gives the same numbers as one line of text. In the web build, `?stats` in the address draws that line at the bottom left, and `Module._pn_stats` reads it. The native tests check that a frame counts something.
+The core counts what each frame costs. `gx_stats_last()` in `core/gfx.h` gives the draw calls, the vertices and triangles sent (a mesh counts each vertex once, and a flat shape three for each triangle), the vertices that were lit, an estimate of the pixels filled with overdraw counted, and the bytes of textures held. A rectangle or a glyph counts its own area, cut to the screen and the clip, and a mesh counts the box its corners cover on the screen, shaded at 55%. `pn_stats` gives the same numbers as one line of text. In the web build, `?stats` in the address draws that line at the bottom left, and `Module._pn_stats` reads it. Reading it without drawing it, as the measurements below do, leaves the frame as it was.
 
-These are the numbers for the program at version 0.2.4 in Chrome, at 1024 by 768 with one device pixel to a point, and at 390 by 844 points with two device pixels to a point (a phone). A game is measured with the bot at the start of the game, after one move, and with the table talk open over it. The sign-in screen at phone size was not measured, since the browser kept the session.
+These are the numbers for the program at version 0.3.0 in Chrome, with one device pixel to a point, at 640 by 480 for Low and at 1024 by 768 for High and Extreme. A game is measured with the bot at the start of the game, after one move, and with the table talk open over it. Every frame is drawn whole (`keep=0` in the address), since a frame that redraws a part has fewer to count.
 
-| Screen | Calls | Vertices | Triangles | Fill, million px | Textures | Largest | Held, MB |
-|---|---|---|---|---|---|---|---|
-| Sign in, 1024 by 768 | 38 | 1,908 | 1,066 | 2.4 | 12 | 1024 by 256 | 3.2 |
-| Lobby, 1024 by 768 | 681 | 19,852 | 10,496 | 5.1 | 21 | 1024 by 256 | 5.0 |
-| Lobby, phone | 673 | 23,264 | 14,006 | 18.1 | 18 | 1024 by 512 | 11.9 |
-| Backgammon at the start, 1024 by 768 | 144 | 148,160 | 49,836 | 0.47 | 33 | 1024 by 1024 | 16.4 |
-| Backgammon after a move | 148 | 148,088 | 49,812 | 0.48 | 34 | 1024 by 1024 | 16.6 |
-| Backgammon with table talk | 230 | 150,120 | 50,842 | 1.7 | 35 | 1024 by 1024 | 16.6 |
-| Backgammon at the start, phone | 148 | 148,562 | 50,290 | 0.57 | 32 | 1024 by 512 | 22.5 |
-| Reversi at the start, 1024 by 768 | 57 | 20,762 | 7,268 | 0.40 | 39 | 1024 by 1024 | 22.4 |
-| Reversi after a move | 66 | 30,014 | 10,352 | 0.42 | 34 | 1024 by 1024 | 22.4 |
-| Reversi with table talk | 129 | 31,850 | 11,314 | 1.6 | 34 | 1024 by 1024 | 22.4 |
-| Reversi at the start, phone | 65 | 30,390 | 10,728 | 0.62 | 37 | 1024 by 1024 | 29.3 |
-| Grid Words at the start, 1024 by 768 | 72 | 7,346 | 3,004 | 0.26 | 40 | 1024 by 1024 | 18.2 |
-| Grid Words with table talk | 121 | 8,760 | 3,824 | 1.5 | 40 | 1024 by 1024 | 18.2 |
-| Grid Words at the start, phone | 72 | 7,902 | 3,560 | 0.67 | 50 | 1024 by 1024 | 35.7 |
-| Cannon Fire at the start, 1024 by 768 | 91 | 18,308 | 6,704 | 0.24 | 44 | 1024 by 1024 | 22.9 |
-| Cannon Fire after a shot | 92 | 18,278 | 6,694 | 0.23 | 43 | 1024 by 1024 | 18.7 |
-| Cannon Fire with table talk | 211 | 21,052 | 7,970 | 1.5 | 43 | 1024 by 1024 | 18.7 |
-| Cannon Fire at the start, phone | 94 | 18,882 | 7,298 | 0.73 | 44 | 1024 by 1024 | 31.6 |
-| Rummy Tile Classic at the start, 1024 by 768 | 148 | 12,904 | 5,008 | 1.56 | 66 | 1024 by 1024 | 23.7 |
-| Rummy Tile Classic with table talk | 211 | 14,612 | 5,926 | 2.8 | 66 | 1024 by 1024 | 23.7 |
-| Rummy Tile Classic at the start, phone | 144 | 13,592 | 5,712 | 1.32 | 79 | 1024 by 1024 | 31.2 |
+| Screen | Low calls | Low triangles | Low fill, million px | Low textures, MB | High calls | High triangles | High textures, MB | Extreme calls | Extreme triangles | Extreme textures, MB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Sign in | 8 | 496 | 0.30 | 0.38 | 18 | 872 | 0.44 | 18 | 892 | 2.8 |
+| Lobby | 25 | 1,080 | 0.53 | 0.38 | 109 | 3,892 | 0.67 | 115 | 4,056 | 4.8 |
+| Backgammon at the start | 16 | 1,278 | 0.25 | 0.38 | 128 | 14,222 | 3.9 | 124 | 49,650 | 15.6 |
+| Backgammon after a move | 16 | 1,278 | 0.25 | 0.38 | 128 | 14,214 | 4.1 | 128 | 49,626 | 15.9 |
+| Backgammon with table talk | 39 | 1,770 | 0.84 | 0.38 | 156 | 15,118 | 4.1 | 163 | 50,654 | 15.9 |
+| Reversi at the start | 13 | 544 | 0.18 | 0.38 | 41 | 2,444 | 3.1 | 41 | 7,088 | 10.6 |
+| Reversi after a move | 13 | 592 | 0.18 | 0.38 | 50 | 3,254 | 3.1 | 50 | 10,170 | 10.6 |
+| Reversi with table talk | 32 | 1,068 | 0.78 | 0.38 | 74 | 4,180 | 3.1 | 74 | 11,128 | 10.6 |
+| Grid Words at the start | 20 | 730 | 0.13 | 0.38 | 50 | 2,054 | 3.0 | 50 | 2,826 | 9.9 |
+| Grid Words with table talk | 37 | 1,174 | 0.72 | 0.38 | 70 | 2,838 | 3.0 | 70 | 3,642 | 9.9 |
+| Cannon Fire at the start | 25 | 1,274 | 0.10 | 0.38 | 58 | 3,562 | 3.1 | 58 | 6,520 | 10.0 |
+| Cannon Fire after a shot | 25 | 1,276 | 0.10 | 0.38 | 59 | 3,558 | 3.2 | 59 | 6,526 | 10.5 |
+| Cannon Fire with table talk | 43 | 1,782 | 0.70 | 0.38 | 94 | 4,908 | 3.2 | 90 | 7,822 | 10.5 |
+| Rummy Tile Classic at the start | 27 | 1,064 | 0.53 | 0.38 | 121 | 3,382 | 2.2 | 121 | 4,826 | 12.1 |
+| Rummy Tile Classic with table talk | 42 | 1,536 | 1.13 | 0.38 | 141 | 4,268 | 2.2 | 141 | 5,744 | 12.1 |
 
-What costs the most, by what limit it hits:
+At Low every screen is under 1,800 triangles, 45 calls and 1.2 million pixels, and holds 0.38 MB of textures. At High Backgammon is at 15,118 triangles at most, against a budget of about 20,000, the other games at 4,908 at most, against about 10,000, the lobby at 109 calls, against about 300, and the most textures held is 4.1 MB, against about 6. At Extreme, Backgammon is at about 50,000 triangles, as it was before the steps existed.
 
-- **Triangles and vertices.** Backgammon, by far, at about 50,000 triangles. The lit meshes dominate: every checker is a rounded disc of many segments, a die is a rounded box, and the board's frame and felt are meshes. The other four games send 3,000 to 14,000 triangles.
-- **Draw calls.** The lobby, at about 680. Text quads dominate there, since a glyph run is one call for up to 128 glyphs and every line, name and label is one, and the rounded rectangles of its cards and buttons come next, each a fan and a ring. The games stay under 150 calls with the board and about 210 with a modal open.
-- **Fill.** The lobby and the screens with a window open. The soft light behind the screens is two large textured quads, and a window adds its backdrop over the whole screen and its card. A window over a game adds about 1.2 million pixels at 1024 by 768 and about 2.5 million at phone size. The lobby's 18 million at phone size counts the cards that scroll off the screen.
-- **Textures.** Between 12 and 79 are alive at once, from 3 to 36 MB as RGBA. The glyph atlases are 1024 wide and 256 or 512 high, one for each size and weight in use, and the boards, the tiles and the icons are painted by the core's own painter, up to 1024 by 1024.
+What costs the most at each step:
+
+- **Triangles and vertices.** Backgammon, by far, at High and Extreme. Every checker is a rounded disc and a die is a rounded box, and the board's frame is a mesh. At Low a disc has 10 flat sides, only the ones facing the player are sent, and Backgammon is under 1,800 triangles with the table talk open.
+- **Draw calls.** The lobby and Rummy Tile Classic at High and Extreme. The core batches the flat shapes of a frame into a few calls by texture and clip, never changing the order of two shapes that overlap, so a lobby that took 681 calls in version 0.2.4 takes about 110. A tile is a mesh with its own picture, so each of Rummy Tile Classic's tiles is a call or two. At Low the tiles, discs and text share one sheet and go out in a few calls.
+- **Fill.** The screens with a window open, which add the window's backdrop over the whole screen and its card. Low leaves out the soft light behind the screens, which was two screens of blending.
+- **Textures.** At Extreme between 11 and 53 are alive at once, from 3 to 16 MB. The glyph atlases are 1024 wide and 256 or 512 high, one for each size and weight in use, and the boards, the tiles and the icons are painted by the core's own painter, up to 1024 by 1024. At High the same pictures are held at 16 bits, a die's faces at half the size, and the atlases as 4-bit coverage. At Low everything sits in the sheets.
 
 ## Textures and the oldest graphics cards
 
-The largest texture the core makes is 1024 by 1024, a painted board or the face of a mesh, and the glyph atlases are 1024 wide, up to 1024 high. The drawing contract allows sides up to 1024. A card limited to 256 by 256, such as a 3dfx Voodoo, or a workstation with no texture hardware, could not run it as it is. The core could fall back to 256-pixel textures, in two parts. The painted textures would be made at 256 by 256 for the card, a quarter of a side, which the painter already allows since it paints at whatever size is asked, and the pictures would be softer. Or a large picture would be cut into 256-pixel tiles, with the quads of a mesh split along them, which costs a draw call and a texture change for each tile, up to 16 for a board. The glyph atlas would become several textures of 256 by 256, each holding a set of glyphs at one size, and a glyph run would be split where the texture changes. That costs about three times as many draw calls for text, and the code for pages in `core/text.c` and for splitting runs in `core/gfx.c`. A card with no texture hardware would need the text and the boards drawn by the platform's software rasterizer into the frame, which the core does not do. Nothing was changed for this.
+The largest texture the core makes at Extreme is 1024 by 1024, a painted board, and the glyph atlases are 1024 wide, up to 1024 high. The drawing contract allows sides up to 1024, and the core asks the card for its largest (see Limits of the card, above), so a card that allows only 256 or 512 gets pictures made at that size, and a text atlas that does not fit gives way to a smaller size of text. A card limited to 256 by 256, such as a 3dfx Voodoo, would still get a board that is soft and a lobby whose text has fewer sizes. A card with no texture hardware would need the text and the boards drawn by the platform's software rasterizer into the frame, which the core does not do.
 
 ## C89
 

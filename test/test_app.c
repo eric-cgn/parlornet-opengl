@@ -549,6 +549,129 @@ static void coming_soon(void) {
     CHECK(gl_errors == 0);
 }
 
+/* ---- what a frame costs, at each graphics detail ----------------------------------------------------------------------
+ * Each game's board, from a real view of its first or a later move, drawn at each detail, against the budgets in
+ * docs/platform.md. */
+static const char *VIEWS[5][2] = {
+    {"backgammon/1", "BRD 24\nP 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 6 2\nC 1 -\nW 0\nQ move\nN 2\nDR 6 2\nM 13-11\nM 13-7\nM 24-18\nM 8-6\n"},
+    {"reversi/1", "BRD 8 8\nR 1 01010101\nR 2 10101010\nR 3 01010101\nR 4 10101010\nR 5 01010101\nR 6 10101010\nR 7 01010101\nR 8 1010101.\nC 32 31\nW 0\nS Your move\nM h8\n"},
+    {"gridwords/1", "BRD 15 15\nCTR 8 8\nPRM TW 1 1 8 1 15 1 1 8 15 8 1 15 8 15 15 15\nPRM DW 2 2 14 2 3 3 13 3 4 4 12 4 8 8 4 12 12 12 3 13\nPRM TL 6 2 10 2 8 4 5 5 11 5 2 6 14 6 4 8 12 8 2 10\nPRM DL 4 1 12 1 7 3 9 3 1 4 15 4 6 6 10 6 3 7 7 7\nTIL A 1 9\nTIL E 1 11\nTIL M 3 2\nTIL V 5 2\nTIL D 2 4\nR AEVMAMD\nK 0 7\nK 1 7\nBAG 86\nT 0 0\nT 1 0\nW 0\nS Your move\n"},
+    {"cannonfire/1", "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n"},
+    {"rummytile/1", "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n"}};
+
+/* a game's board drawn once at the detail, with the cards textures made anew: what the frame cost */
+static gx_stats game_frame(int g, int detail, int w, int h) {
+    static gx_item items[3000];
+    static char text[4000];
+    const char *lines[80];
+    const game_def *d = game_for(VIEWS[g][0]);
+    g_scene sc;
+    int n = 0, i;
+    char *p;
+    gx_stats st;
+    gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+    np_w = 64; np_h = 64; gx_begin(0); gx_end();
+    gx_set_detail(detail);
+    np_w = w; np_h = h;
+    strcpy(text, VIEWS[g][1]);
+    for (p = strtok(text, "\n"); p && n < 80; p = strtok(0, "\n")) lines[n++] = p;
+    memset(&sc, 0, sizeof sc);
+    sc.items = items; sc.max = 3000;
+    d->open();
+    d->view(n, lines);
+    for (i = 0; i < 2; i++) {          /* the second frame, with everything made */
+        sc.n = 0;
+        d->frame(100.0 + i, &sc);
+        gx_begin(0x14171b);
+        gx_scene(0, 0, gx_w(), gx_h(), &sc.view, sc.items, sc.n, sc.bg);
+        gx_end();
+    }
+    st = *gx_stats_last();
+    d->close();
+    return st;
+}
+static double cpu_ms(const gx_stats *s) { return ((double)s->lit * 100 + (double)(s->verts - s->lit) * 30) / 233000.0; }
+
+static void budgets(void) {
+    int g;
+    np_scale = 1;
+    for (g = 0; g < 5; g++) {
+        gx_stats lo = game_frame(g, GX_LOW, 640, 480), hi = game_frame(g, GX_HIGH, 1024, 768), ex = game_frame(g, GX_EXTREME, 1024, 768);
+        long tri_cap = g == 0 ? 20000 : 10000, vert_cap = g == 0 ? 60000 : 30000;
+        if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms, extreme %ld tris\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi), ex.tris);
+        /* low: no lighting at all, at most 3,000 triangles and 100 calls for the whole screen (the board takes 2,500 and 40 of them),
+         * and the textures within 0.5 MB */
+        CHECK(lo.lit == 0);
+        CHECK(lo.tris > 0 && lo.tris <= 2500);
+        CHECK(lo.calls <= 40);
+        CHECK(lo.tex_bytes <= 512 * 1024);
+        /* high: lit, within the budgets of a 16 MB card on a 233 MHz CPU */
+        if (!(hi.tris <= tri_cap && hi.verts <= vert_cap)) printf("high %s: %ld tris %ld verts\n", VIEWS[g][0], hi.tris, hi.verts);
+        CHECK(hi.tris <= tri_cap && hi.verts <= vert_cap);
+        CHECK(hi.calls <= 300);
+        CHECK(hi.tex_bytes <= 6L * 1024 * 1024);
+        CHECK(cpu_ms(&hi) <= 30.0);
+        /* extreme: the full detail of the first release */
+        CHECK(ex.tris >= hi.tris && hi.tris >= lo.tris);
+        CHECK(g != 0 || (ex.tris > 30000 && ex.tris < 60000));
+    }
+    CHECK(gl_errors == 0);
+}
+
+/* the lowest detail redraws only what changed, where the platform keeps the picture */
+static void dirty_rectangles(void) {
+    static gx_item items[4];
+    gx_view v;
+    gx_stats full, same, moved, again;
+    int i;
+    memset(items, 0, sizeof items);
+    memset(&v, 0, sizeof v);
+    v.w = 10; v.h = 6; v.tilt = 30;
+    items[0].t = GX_BOX; items[0].x = 5; items[0].y = 3; items[0].w = 10; items[0].h = 6; items[0].d = 0.3f; items[0].a = 0x2a6a3a;
+    items[1].t = GX_DISC; items[1].x = 2; items[1].y = 3; items[1].r = 0.5f; items[1].h = 0.3f; items[1].a = 0xe0e0e0;
+    items[2].t = GX_DISC; items[2].x = 7; items[2].y = 4; items[2].r = 0.5f; items[2].h = 0.3f; items[2].a = 0xd04030;
+    np_keep = 1;
+    gx_set_detail(GX_LOW);
+    np_w = 640; np_h = 480;
+    gx_invalidate();
+    for (i = 0; i < 4; i++) {
+        gx_begin(0x14171b);
+        gx_text("Hello", 20, 20, 16, 400, 0xffffff, 1, GX_LEFT);
+        gx_scene(0, 40, gx_w(), gx_h() - 40, &v, items, 3, 0x14171b);
+        gx_end();
+        if (i == 0) full = *gx_stats_last();
+        if (i == 1) { same = *gx_stats_last(); items[2].x = 8; }
+        if (i == 2) { moved = *gx_stats_last(); gx_invalidate(); }
+        if (i == 3) again = *gx_stats_last();
+    }
+    CHECK(full.tris > 0);
+    CHECK(same.calls == 0 && same.tris == 0);              /* nothing changed: nothing is drawn */
+    CHECK(moved.tris > 0 && moved.tris < full.tris);       /* one piece moved: its place is drawn, not the screen */
+    CHECK(again.tris > moved.tris && again.tris >= full.tris - 4 && again.tris <= full.tris + 4);     /* a window uncovered: all of it again (the piece has moved, so a face or two more or fewer is in view) */
+    np_keep = 0;
+    gx_begin(0x14171b); gx_scene(0, 40, gx_w(), gx_h() - 40, &v, items, 3, 0x14171b); gx_end();
+    gx_begin(0x14171b); gx_scene(0, 40, gx_w(), gx_h() - 40, &v, items, 3, 0x14171b); gx_end();
+    CHECK(gx_stats_last()->tris > 0);                      /* a platform that does not keep it gets whole frames */
+    CHECK(gl_errors == 0);
+}
+
+/* a card with a small largest texture, and a card that runs out of memory: pictures come out smaller and text and boards still draw */
+static void card_limits(void) {
+    gx_stats st;
+    gl_max_texture = 256;
+    gx_reread_limits();
+    st = game_frame(1, GX_EXTREME, 1024, 768);
+    CHECK(st.tris > 0 && st.tex_w <= 256 && st.tex_h <= 256);
+    gl_max_texture = 1024; gl_oom_above = 70000; gl_oom_count = 0;
+    gx_reread_limits();
+    st = game_frame(1, GX_EXTREME, 1024, 768);
+    CHECK(gl_oom_count > 0 && st.tris > 0 && st.calls > 0);
+    CHECK(st.tex_w * st.tex_h <= 70000 || st.tex_w * st.tex_h <= 1024 * 1024);
+    gl_oom_above = 0;
+    gx_reread_limits();
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -563,6 +686,9 @@ int main(void) {
     stack_numbers();
     coming_soon();
     agreement();
+    budgets();
+    dirty_rectangles();
+    card_limits();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

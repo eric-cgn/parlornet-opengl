@@ -62,7 +62,7 @@ ALLOWED = {"activeTexture", "attachShader", "bindBuffer", "bindTexture", "blendF
            "getUniformLocation", "linkProgram", "pixelStorei", "scissor", "shaderSource", "texImage2D", "texParameteri",
            "texSubImage2D", "uniform1f", "uniform1i", "uniform3f", "uniform3fv", "uniformMatrix3fv", "uniformMatrix4fv",
            "useProgram", "vertexAttrib2f", "vertexAttrib3f", "vertexAttrib4f", "vertexAttribPointer", "viewport",
-           "getShaderInfoLog", "getProgramInfoLog"}
+           "getShaderInfoLog", "getProgramInfoLog", "getParameter", "getError"}
 REF = os.path.join(ROOT, "test", "ref")
 
 
@@ -147,6 +147,36 @@ class Web(unittest.TestCase):
             self.assertEqual((w, h), (rw, rh))
             off = sum(1 for i in range(0, len(px), 4) if max(abs(px[i + k] - ref[i + k]) for k in range(3)) > 24)
             self.assertLess(off / (w * h), 0.005, "scene %d: %d pixels differ" % (n, off))
+
+    def stats_px(self):
+        """The pixels the last frame filled, from the program's own counters."""
+        line = self.b.js("(function(){var p=Module._malloc(400);Module._pn_stats(p,400);var s=Module.UTF8ToString(p);Module._free(p);return s})()")
+        return int(line.split("fill ")[1].split(" px")[0])
+
+    def test_low_detail_redraws_only_what_changed(self):
+        """At the lowest detail, on a platform that keeps the picture from one frame to the next, a frame draws only the
+        part of the screen that is not what it was, and the picture is the one a whole redraw gives. The scenes 3 to 5
+        are a screen with a square that moves, and 6 to 8 a board with a piece that moves."""
+        b = self.b
+        runs = {}
+        for keep in ("1", "0"):
+            b.size(800, 500, scale=1)
+            b.open(self.url + "?detail=low&keep=" + keep)
+            self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_test_scene && document.getElementById('pn').width === 800"))
+            rows = {}
+            for n in (3, 4, 5, 6, 7, 8):
+                b.js("Module._pn_test_scene(%d); true" % n)
+                time.sleep(0.5)
+                w, h, data = b.js(PIXELS)
+                rows[n] = (base64.b64decode(data), self.stats_px())
+            runs[keep] = rows
+        for n in (3, 4, 5, 6, 7, 8):
+            a, c = runs["1"][n][0], runs["0"][n][0]
+            off = sum(1 for i in range(0, len(a), 4) if max(abs(a[i + k] - c[i + k]) for k in range(3)) > 8)
+            self.assertLess(off / (800 * 500), 0.001, "scene %d: %d pixels differ from a whole redraw" % (n, off))
+        for n in (4, 5, 7, 8):
+            self.assertLess(runs["1"][n][1], runs["0"][n][1] / 4, "scene %d draws a part, not the whole" % n)
+        self.assertEqual(b.errors, [])
 
     def test_webgl_calls_keep_the_contract(self):
         b = self.b
