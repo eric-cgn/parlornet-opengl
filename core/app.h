@@ -40,11 +40,14 @@ typedef struct {
     /* the server's clock: its time (seconds since 1970) when pf_now_ms() was at_ms */
     double srv_secs, srv_at;
     int narrow;                 /* a phone held upright or a narrow window */
+    int hidden;                 /* the program is out of sight: polling waits */
 } app_t;
 extern app_t A;
 
 /* a request whose reply nobody waits for */
 void app_send(const char *line);
+/* the server's text in plain words: the names of requests it may use, END and UND, become Done and Undo */
+void app_plain(char *s, int size);
 const char *app_game_name(const char *key);
 const app_game *app_game_of(const char *key);
 /* moves to a screen by its address: "#/lobby", "#/table/12", "#/activity", "#/scores", "#/player/ann" */
@@ -88,6 +91,9 @@ void app_confirm(const char *title, const char *text, const char *yes, int dange
 typedef void (*app_letter_fn)(char letter);     /* 0: none chosen */
 void app_ask_letter(app_letter_fn fn);
 void app_motd(void);
+/* a game Play has no board for yet: its buttons say so, and pressing one opens this window */
+#define APP_NOT_HERE "This game isn't in ParlorNet Play yet. You can play it on the classic web pages, by telnet, or with one of its own programs."
+void app_not_here(const char *game);
 int app_modal_open(void);       /* a window is up over the screen */
 void profile_open(const char *name, const char *saved);
 void profile_draw(void);
@@ -120,6 +126,7 @@ void table_draw(void);
 void table_timer(int id);
 int table_key(int key, int mods, int intext);
 void table_pointer_any(void);
+int table_wheel(float x, float y, float dx, float dy, int mods);
 const char *table_id(void);
 void table_bghome_changed(void);
 void table_palette_changed(void);
@@ -139,8 +146,5 @@ void table_lost(void);
 /* sizes */
 #define APP_BAR 54
 
-/* a request's context: a number, for the replies of a screen that may have closed since */
-#define GEN(g) ((void *)(size_t)(g))
-#define UNGEN(p) ((int)(size_t)(p))
 
 #endif

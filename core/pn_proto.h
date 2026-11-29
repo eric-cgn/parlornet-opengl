@@ -18,6 +18,10 @@ typedef struct {
 } pn_reply;
 
 typedef void (*pn_reply_fn)(void *ctx, const pn_reply *r);
+/* a request's context made from a number, such as a count that tells a screen's replies from those of a screen
+ * that has closed since, and the number again */
+#define GEN(g) ((void *)(size_t)(g))
+#define UNGEN(p) ((int)(size_t)(p))
 
 /* Starts a new connection's state: no greeting yet, nothing waiting. */
 void pn_proto_reset(void);

@@ -7,6 +7,7 @@
 #include "text.h"
 #include "ui.h"
 #include "testscene.h"
+#include "game.h"
 
 int pn_test;
 
@@ -14,25 +15,6 @@ void pn_test_scene(int n) {
     pn_test = n;
     tx_test_font(n != 0);
     pf_redraw();
-}
-
-static void felt(pn_image *im, void *ctx) {
-    float w = (float)im->w, h = (float)im->h, k = w / 16;
-    pn_paint wood = pn_linear(0, 0, w, h, 0x6d4a2d, 1, 0x5b3b23, 1), fl = pn_radial(w / 2, h / 2, k, w * 0.5f, 0x24694f, 1, 0x174636, 1);
-    pn_paint light = pn_solid(0xeadcc0, 1), dark = pn_solid(0x183a2f, 1);
-    pn_path p;
-    int c;
-    (void)ctx;
-    pn_fill_rect(im, 0, 0, w, h, &wood);
-    pn_fill_rect(im, 0.5f * k, 0.5f * k, 15 * k, h - k, &fl);
-    for (c = 0; c < 12; c++) {
-        float cx = (c + 1.0f) * k + (c >= 6 ? k : 0);
-        pn_path_begin(&p); pn_path_point(&p, cx - 0.48f * k, 0.5f * k); pn_path_point(&p, cx + 0.48f * k, 0.5f * k); pn_path_point(&p, cx, 5.1f * k); pn_path_close(&p);
-        pn_fill(im, &p, c % 2 ? &dark : &light);
-        pn_path_begin(&p); pn_path_point(&p, cx - 0.48f * k, h - 0.5f * k); pn_path_point(&p, cx, h - 5.1f * k); pn_path_point(&p, cx + 0.48f * k, h - 0.5f * k); pn_path_close(&p);
-        pn_fill(im, &p, c % 2 ? &light : &dark);
-    }
-    tx_paint(im, "13", 1.0f * k, 0.25f * k, 0.24f * k, 600, 0xe6c98f, 1);
 }
 
 static void widgets(void) {
@@ -57,28 +39,20 @@ static void widgets(void) {
     ui_modal_end();
 }
 
+/* A real position, drawn by the game's own code: a point closed up to seven checkers, a column of fourteen that
+ * shows thirteen and its count, a checker on the bar, one borne off on each side, the 2 of a 5 and 2 used, and the
+ * cube at 2 on its owner's side. */
 static void board(float w, float h) {
-    gx_item it[16];
-    gx_view v;
-    int n = 0, i;
-    memset(it, 0, sizeof it);
-    it[n].t = GX_BOARD; it[n].w = 16; it[n].h = 11.6f; it[n].d = 0.5f; it[n].b = 0x3c2615; it[n].key = "ref-board"; it[n].paint = felt; n++;
-    for (i = 0; i < 5; i++) {
-        it[n].t = GX_SHADOW; it[n].x = 1; it[n].y = 0.96f + i * 0.92f; it[n].r = 0.46f; it[n].alpha = 0.7f; n++;
-    }
-    for (i = 0; i < 4; i++) {
-        it[n].t = GX_DISC; it[n].x = 1; it[n].y = 0.96f + i * 0.92f; it[n].r = 0.46f; it[n].h = 0.2f;
-        it[n].a = i % 2 ? 0xb3261e : 0xf4efe5; it[n].kind = 1; it[n].ink = i % 2 ? 0x7e1a14 : 0xcfc6b4; n++;
-    }
-    it[n].t = GX_DISC; it[n].x = 3; it[n].y = 10.6f; it[n].r = 0.46f; it[n].h = 0.2f; it[n].a = 0xb3261e; it[n].kind = 1; it[n].ink = 0x7e1a14;
-    it[n].text = "4"; it[n].ink2 = 0xf4efe5; n++;
-    it[n].t = GX_QUAD; it[n].x = 4; it[n].y = 10.6f; it[n].w = 0.62f; it[n].h = 0.62f; it[n].shape = GX_RING; it[n].a = 0xf4efe5; it[n].alpha = 0.95f; n++;
-    it[n].t = GX_QUAD; it[n].x = 4; it[n].y = 10.6f; it[n].w = 0.5f; it[n].h = 0.5f; it[n].shape = GX_DOT; it[n].a = 0x14110d; it[n].alpha = 0.9f; n++;
-    it[n].t = GX_DIE; it[n].x = 10.5f; it[n].y = 5.8f; it[n].w = 0.66f; it[n].a = 0xf7f3ea; it[n].ink = 0x1d1d1d; gx_die_face(5, -0.18f, it[n].q); n++;
-    it[n].t = GX_DIE; it[n].x = 11.5f; it[n].y = 5.8f; it[n].w = 0.66f; it[n].a = 0x9d978b; it[n].ink = 0x1d1d1d; gx_die_face(3, 0.25f, it[n].q); n++;
-    memset(&v, 0, sizeof v);
-    v.w = 16; v.h = 11.6f; v.tilt = 20; v.pad = 0.15f; v.z = 0.8f;
-    gx_scene(0, 0, w, h, &v, it, n, 0x121519);
+    static gx_item items[600];
+    static const char *LINES[] = {"P 1 0 0 0 0 0 7 0 3 0 0 0 0 3 0 0 0 0 0 -14 0 0 0 0 2", "B 1 0", "O 1 1", "DR 5 2", "D 5",
+                                  "C 2 1", "W 0", "Q move", "M 13-8"};
+    g_scene sc;
+    memset(&sc, 0, sizeof sc);
+    sc.items = items; sc.max = 600;
+    g_backgammon.open();
+    g_backgammon.view(9, LINES);
+    g_backgammon.frame(0, &sc);
+    gx_scene(0, 0, w, h, &sc.view, sc.items, sc.n, sc.bg);
     gx_text("Backgammon", 16, 20, 16, 600, UI_INK, 1, GX_LEFT);
 }
 
