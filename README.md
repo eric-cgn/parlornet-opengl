@@ -1,7 +1,41 @@
 # ParlorNet Play in OpenGL
 
-parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with the fixed-function calls of OpenGL 1.2.1, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly over WebGL. A native Mac OS 9 build is planned on the same core.
+parlornet-opengl is ParlorNet Play written once in C. One core holds the protocol, the screens, the widgets, the chat and each game's drawing and input. It draws with OpenGL 1.1's core, and it reaches everything else through a small platform layer. For today's browsers and phones, Emscripten compiles it to WebAssembly, and a layer of JavaScript fills in the platform with WebGL, a WebSocket and the browser's own fonts. Native programs for Mac OS 9, with Apple's OpenGL, Open Transport and the Toolbox, and for Windows as far back as XP, with its OpenGL 1.1, WGL and Winsock, are planned on the same core.
 
-It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there.
+It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
-This repository is new, and the work is in progress on the dev branch.
+It signs in, with Stay signed in, and has the lobby, the activity, the leaderboard, profiles, the message of the day and Settings, with notifications on the web. At a table the board takes the screen, with the players, the game's actions and a chat window around it, and the layout follows the screen as it turns.
+
+Five games have boards here: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The parlor's other games are marked Coming soon. Their tables are listed, but they are played on the classic web pages, by telnet or with their own programs.
+
+## The layout
+
+- `core/` is the portable core, in C99 with no compiler extensions and little of the C library. `app.c` is the program around the games, `table.c` a table, and each `g_` file one game's board, behind the interface in `game.h`. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
+- `web/` is the platform for browsers: `pn_gl.js` fills in the OpenGL calls with WebGL, `pn_web.js` fills in the rest, `main.c` starts the program, and `index.html` and `play.css` are the page around the canvas. `sw.js` is the service worker that shows notifications, and `manifest.webmanifest` and `icon.svg` are for the Home Screen.
+- `macos9/` and `windows/` hold the Mac OS 9 and Windows platforms. Each is a stub for now, which compiles and links with the core on every build, and its README lists what it must fill in.
+- `test/` holds the core's own tests, built natively, the boundary checks and the tests of the web build in headless Chrome.
+- `docs/platform.md` describes the platform interface and the drawing contract.
+
+## Building
+
+You need Docker and Python 3. Run:
+
+```
+tools/build.sh
+```
+
+It compiles the core and the web platform with Emscripten, from its official image pinned by digest, into `build/web`, with the page, the service worker, the manifest and the icons beside it. `tools/icons.py` draws the PNG icons. `EMSDK_IMAGE` names another image to use instead. Nothing built is kept in the repository.
+
+To try the build at a parlor of your own, run `python3 tools/serve.py --parlor HOST:PORT`, giving the address of the parlor's Play extension, and open http://127.0.0.1:8000/play/. It serves the build and passes the rest of `/play/` to the parlor, the WebSocket included.
+
+The tests are run with `python3 -m unittest discover test`. They build the core natively with the system's C compiler, so they need one. The tests of the web build need the build and Chrome or Chromium; `CHROME` names the browser's program if it isn't found.
+
+## Versions and releases
+
+The version is in `VERSION`. Changes go into `dev` by pull request, squashed, and `main` takes only merges from `dev`, which is how a release is made. Every pull request and every push to `main` builds and runs the tests (`.github/workflows/ci.yml`). A pull request into `main` fails unless it comes from `dev`. Every push to `dev` publishes a `dev` pre-release that replaces the last one (`.github/workflows/dev.yml`).
+
+A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with the files a parlor serves at `/play/` (`play.wasm`, `play.js`, `index.html`, `play.css`, `sw.js`, `manifest.webmanifest` and the icons), and their SHA-256 sums in `SHA256SUMS`. `tools/release.py` gathers those files from `build/web` into `build/release`.
+
+## License
+
+MIT. See LICENSE.

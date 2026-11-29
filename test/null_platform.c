@@ -1,0 +1,78 @@
+/* A platform for the native tests: a surface of a set size, a clock the test moves, storage in memory, and glyphs
+ * drawn as plain boxes, the same on every machine. */
+#include <string.h>
+#include "../core/platform.h"
+#include "null_platform.h"
+
+int np_w = 800, np_h = 600, np_redraws, np_open = 1, np_feats = 0;
+float np_scale = 1;
+double np_now;
+char np_sent[64][96];
+int np_nsent;
+char np_said[256];
+static char keys[16][32], vals[16][128];
+static int nkeys;
+
+int pf_has(int f) { return (np_feats & f) != 0; }
+void pf_size(int *w, int *h, float *s) { *w = np_w; *h = np_h; *s = np_scale; }
+void pf_redraw(void) { np_redraws++; }
+double pf_now_ms(void) { return np_now; }
+void pf_timer(int id, int ms) { (void)id; (void)ms; }
+void pf_conn_open(void) {}
+void pf_conn_send(const char *line) { if (np_nsent < 64) strcpy(np_sent[np_nsent++], line); }
+void pf_conn_close(void) {}
+int pf_conn_open_now(void) { return np_open; }
+int pf_store_get(const char *k, char *out, int size) {
+    int i;
+    for (i = 0; i < nkeys; i++) if (!strcmp(keys[i], k)) { strncpy(out, vals[i], size - 1); out[size - 1] = 0; return (int)strlen(out); }
+    return -1;
+}
+void pf_store_set(const char *k, const char *v) {
+    int i;
+    for (i = 0; i < nkeys && strcmp(keys[i], k); i++) {}
+    if (i == nkeys && nkeys < 16) strcpy(keys[nkeys++], k);
+    if (i < 16) strncpy(vals[i], v ? v : "", sizeof vals[i] - 1);
+}
+void pf_sound(int w) { (void)w; }
+void pf_fullscreen(int on) { (void)on; }
+int pf_is_fullscreen(void) { return 0; }
+void pf_text_begin(const char *v, int k, int m, const char *l, int x, int y, int w, int h) { (void)v; (void)k; (void)m; (void)l; (void)x; (void)y; (void)w; (void)h; }
+void pf_text_place(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+void pf_text_end(void) {}
+void pf_say(const char *t) { strncpy(np_said, t, sizeof np_said - 1); }
+void pf_label(const char *t) { (void)t; }
+/* each glyph a box of 0.5 by 0.7 of the size, its advance 0.6 of it; a space is empty */
+int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h,
+              int *x, int *y, int *cw, int *adv64) {
+    int i, X = 0, Y = 0, adv = px * 6 / 10;
+    (void)weight; (void)face;
+    for (i = 0; i < count; i++) {
+        int c = adv + 4, a, b;
+        if (X + c > w) { X = 0; Y += cell_h; }
+        if (Y + cell_h > max_h) return -1;
+        x[i] = X; y[i] = Y; cw[i] = c; adv64[i] = adv * 64;
+        if (codes[i] != ' ')
+            for (b = cell_h / 2 - px * 35 / 100; b < cell_h / 2 + px * 35 / 100; b++)
+                for (a = 2; a < 2 + px / 2; a++) mask[(Y + b) * w + X + a] = 255;
+        X += c;
+    }
+    return Y + cell_h;
+}
+void pf_open_url(const char *u) { (void)u; }
+char np_mirror[4096];
+void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
+void pf_cursor(int shape) { (void)shape; }
+int pf_param(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return -1; }
+void pf_fetch(int id, const char *path) { (void)id; (void)path; }
+void pf_cred_open(int k, const char *n, const char *l, const char *b) { (void)k; (void)n; (void)l; (void)b; }
+void pf_cred_place(int f, int x, int y, int w, int h) { (void)f; (void)x; (void)y; (void)w; (void)h; }
+void pf_cred_close(void) {}
+void pf_route_get(char *out, int size) { if (size) out[0] = 0; }
+void pf_route_set(const char *r, int rep) { (void)r; (void)rep; }
+void pf_session_keep(const char *h) { (void)h; }
+void pf_session_forget(void) {}
+void pf_push_state(void) {}
+void pf_push_on(const char *k) { (void)k; }
+void pf_push_off(void) {}
+void pf_push_kinds(const char *k) { (void)k; }
+void pf_client(char *p, int ps, char *m, int ms) { strncpy(p, "ParlorNet Play", ps); m[0] = 0; (void)ms; }

@@ -1,0 +1,65 @@
+/* A GL for the native tests: every operation of client/core/pn_gl.h, recording what it is given and checking the
+ * drawing contract, OpenGL 1.1 (textures RGBA with power-of-two sides up to 1024, the allowed modes, matrix stacks
+ * that balance). */
+#include <stdio.h>
+#include <string.h>
+#include "../core/pn_gl.h"
+#include "null_gl.h"
+
+int gl_calls, gl_draws, gl_textures, gl_errors, gl_depth[3];
+static GLuint next = 1;
+static int mode;
+
+static void err(const char *what) { gl_errors++; printf("GL contract: %s\n", what); }
+static int pow2(int n) { return n > 0 && n <= 1024 && !(n & (n - 1)); }
+static int slot(GLenum m) { return m == GL_PROJECTION ? 1 : m == GL_TEXTURE ? 2 : 0; }
+
+void glMatrixMode(GLenum m) { gl_calls++; if (m != GL_MODELVIEW && m != GL_PROJECTION && m != GL_TEXTURE) err("matrix mode"); mode = slot(m); }
+void glLoadIdentity(void) { gl_calls++; }
+void glLoadMatrixf(const GLfloat *m) { gl_calls++; (void)m; }
+void glMultMatrixf(const GLfloat *m) { gl_calls++; (void)m; }
+void glPushMatrix(void) { gl_calls++; if (++gl_depth[mode] > 32) err("matrix stack overflow"); }
+void glPopMatrix(void) { gl_calls++; if (--gl_depth[mode] < 0) err("matrix stack underflow"); }
+void glTranslatef(GLfloat x, GLfloat y, GLfloat z) { gl_calls++; (void)x; (void)y; (void)z; }
+void glScalef(GLfloat x, GLfloat y, GLfloat z) { gl_calls++; (void)x; (void)y; (void)z; }
+void glRotatef(GLfloat a, GLfloat x, GLfloat y, GLfloat z) { gl_calls++; (void)a; (void)x; (void)y; (void)z; }
+void glOrtho(GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdouble f) { gl_calls++; (void)l; (void)r; (void)b; (void)t; (void)n; (void)f; }
+void glFrustum(GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdouble f) { gl_calls++; (void)l; (void)r; (void)b; (void)t; (void)n; (void)f; }
+void glViewport(GLint x, GLint y, GLsizei w, GLsizei h) { gl_calls++; (void)x; (void)y; if (w <= 0 || h <= 0) err("viewport"); }
+void glEnable(GLenum c) { gl_calls++; (void)c; }
+void glDisable(GLenum c) { gl_calls++; (void)c; }
+void glEnableClientState(GLenum a) { gl_calls++; (void)a; }
+void glDisableClientState(GLenum a) { gl_calls++; (void)a; }
+void glVertexPointer(GLint s, GLenum t, GLsizei st, const GLvoid *p) { gl_calls++; if (t != GL_FLOAT || !p) err("vertex pointer"); (void)s; (void)st; }
+void glNormalPointer(GLenum t, GLsizei st, const GLvoid *p) { gl_calls++; if (t != GL_FLOAT || !p) err("normal pointer"); (void)st; }
+void glColorPointer(GLint s, GLenum t, GLsizei st, const GLvoid *p) { gl_calls++; (void)s; (void)t; (void)st; (void)p; }
+void glTexCoordPointer(GLint s, GLenum t, GLsizei st, const GLvoid *p) { gl_calls++; if (t != GL_FLOAT || !p) err("texcoord pointer"); (void)s; (void)st; }
+void glDrawArrays(GLenum m, GLint f, GLsizei n) { gl_calls++; gl_draws++; (void)m; (void)f; if (n < 0) err("draw count"); }
+void glDrawElements(GLenum m, GLsizei n, GLenum t, const GLvoid *i) { gl_calls++; gl_draws++; (void)m; if (t != GL_UNSIGNED_SHORT || !i || n < 0) err("draw elements"); }
+void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) { gl_calls++; (void)r; (void)g; (void)b; (void)a; }
+void glNormal3f(GLfloat x, GLfloat y, GLfloat z) { gl_calls++; (void)x; (void)y; (void)z; }
+void glLightfv(GLenum l, GLenum p, const GLfloat *v) { gl_calls++; if (l != GL_LIGHT0 && l != GL_LIGHT1) err("only two lights"); (void)p; (void)v; }
+void glLightModelfv(GLenum p, const GLfloat *v) { gl_calls++; (void)p; (void)v; }
+void glMaterialfv(GLenum f, GLenum p, const GLfloat *v) { gl_calls++; (void)f; (void)p; (void)v; }
+void glMaterialf(GLenum f, GLenum p, GLfloat v) { gl_calls++; (void)f; (void)p; (void)v; }
+void glColorMaterial(GLenum f, GLenum m) { gl_calls++; (void)f; (void)m; }
+void glGenTextures(GLsizei n, GLuint *ids) { int i; gl_calls++; for (i = 0; i < n; i++) ids[i] = next++; gl_textures += n; }
+void glDeleteTextures(GLsizei n, const GLuint *ids) { gl_calls++; gl_textures -= n; (void)ids; }
+void glBindTexture(GLenum t, GLuint id) { gl_calls++; (void)t; (void)id; }
+void glTexImage2D(GLenum t, GLint l, GLint in, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p) {
+    gl_calls++; (void)t; (void)p;
+    if (!pow2(w) || !pow2(h)) { char m[64]; sprintf(m, "texture %d by %d", w, h); err(m); }
+    if (l || b || in != GL_RGBA || f != GL_RGBA || ty != GL_UNSIGNED_BYTE) err("texture format");
+}
+void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p) { gl_calls++; (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)f; (void)ty; (void)p; }
+void glTexParameteri(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_LINEAR && v != GL_CLAMP) err("texture parameter"); }
+void glTexEnvi(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_MODULATE && v != GL_DECAL) err("texture mode"); }
+void glBlendFunc(GLenum s, GLenum d) { gl_calls++; if (s != GL_SRC_ALPHA || d != GL_ONE_MINUS_SRC_ALPHA) err("blend"); }
+void glDepthFunc(GLenum f) { gl_calls++; (void)f; }
+void glDepthMask(GLboolean on) { gl_calls++; (void)on; }
+void glCullFace(GLenum f) { gl_calls++; (void)f; }
+void glScissor(GLint x, GLint y, GLsizei w, GLsizei h) { gl_calls++; (void)x; (void)y; (void)w; (void)h; }
+void glClearColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a) { gl_calls++; (void)r; (void)g; (void)b; (void)a; }
+void glClear(GLbitfield m) { gl_calls++; (void)m; }
+void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) { gl_calls++; (void)r; (void)g; (void)b; (void)a; }
+void glFlush(void) { gl_calls++; }

@@ -1,0 +1,141 @@
+# Parity with the JavaScript Play
+
+ParlorNet Play in OpenGL replaces the JavaScript Play that the parlornet repository served at `/play/` up to its version 0.3.18 (`adapters/play/` there). This page compares the two, part by part, as of this program's version 0.2.0. Each line says what the JavaScript Play did and how this program does it. "The same" means it behaves and looks alike. "Changed" means it was changed on purpose, and the line says how. "Left out" means this program doesn't have it, and the line says why.
+
+Five games have boards here, as in the JavaScript Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The JavaScript Play showed the parlor's other games with a plain view of the game's lines and its moves as buttons. Here they are marked Coming soon. Their tables are listed, and their buttons look disabled and explain that the game is played on the classic pages, by telnet or with its own programs.
+
+## What is not here
+
+These are the lines marked "Left out", gathered in one place.
+
+- Games without a board here: Checkers, Dots and Boxes, Five in a Row, Mancala and Naval Combat. They are listed as Coming soon.
+- Flat drawing on a 2D canvas. The program draws only with OpenGL.
+- Number boxes for Cannon Fire's angle and power. The sliders and the keys set the exact values.
+- Grid Words' box for typing a whole play, and its legend of the premium squares.
+- The lists of moves as buttons, the typed steps and the How to play notes of Reversi, Backgammon, Grid Words and Rummy Tile Classic.
+
+## Connecting, signing in and the session
+
+| The JavaScript Play | Here |
+|---|---|
+| Says which browser and system it runs in with `CLI PROG` and `CLI MACH` on every connection, before signing in. | The same. The web platform works out the browser and the system in the same way. |
+| Asks for the message of the day, then resumes the session with `SES`. | The same, and `SES` waits for the message's reply, since the Play extension answers it at once. |
+| The message of the day opens when it has changed, with its addresses as links, and the speech-bubble button shows it again. | The same. This machine's storage keeps the hash of the text where the page kept a cookie. |
+| Sign in and New account as tabs, the server's questions one at a time, and yes or no as buttons. | The same, drawn in GL. |
+| A real form for the name and the password, so password managers work. | The same. The browser's own form lies over the drawn fields for signing in, for a new password and for a password the server sent. |
+| Stay signed in, with a key in a cookie the page never reads. | The same on the web. A platform without cookies keeps the key in its own storage. |
+| Sign out ends the session, forgets the key and turns off this browser's notifications. | The same. |
+| Losing the connection shows Reconnecting and connects again. | The same. |
+| | Changed: Settings has Change the password, which asks the server's questions in the browser's form. The JavaScript Play had none. |
+
+## The lobby, the activity, the leaderboard and profiles
+
+| The JavaScript Play | Here |
+|---|---|
+| Tables: yours first, then those where a person waits, then the bot's open tables, then the games being played, with what each player plays with under them. | The same. |
+| Go to your game, Join and Watch. | The same for the five games with boards. For the other games they look disabled and explain why. |
+| Start a table: the game, the rules and the players where there is a choice, the time per turn, private, and Play the bot. | The same. The rules, the players and the time are rows of choices instead of drop-down lists. |
+| Games without a board carry an unfinished mark. | Changed: they carry Coming soon, look disabled and explain why. |
+| Invitations with Join and Decline. | The same, and an invitation to a game without a board here explains why it can't be joined here. |
+| Online now, Recent turns, the first five on the leaderboard and Elsewhere. | The same. |
+| The activity: the latest 30 turns as sentences, asked every 45 seconds. | The same. |
+| The leaderboard: up to 50 players in every game or in one. | The same. The game is chosen from a row of choices. |
+| A profile in a window: the preferred machine, the score, games, programs, machines and recent turns, and the preferred machine set on your own. | The same. |
+| Times as "5 min ago" or a date in the browser's own form. | Changed: a date is "Nov 23", from the server's clock, since the core doesn't know the browser's language. |
+
+## A table
+
+| The JavaScript Play | Here |
+|---|---|
+| The board beside a panel of players, the game's own controls, the invitation box, the notes, the table talk and the table's buttons. | Changed: the board takes the screen. The players and the actions are around it, beside it on a wide screen and under it on a narrow one, and the layout that leaves the board the most room is used, so it follows a phone as it turns. |
+| The game's controls in the panel, many of them lists of moves as buttons. | Changed: the actions are buttons by the board, with the usual next step primary, and moves are made on the board with the pointer or the keys. The lists of moves as buttons are left out, and screen readers hear the legal moves in the board's label. |
+| The table talk and the notes in the panel. | Changed: they are in a window that opens from the chat button, which shows a count of the messages that came while it was closed. |
+| Lobby, Stand up or Stop watching, Resign and Classic page at the bottom of the panel. | Changed: the back button goes to the lobby, the table's menu has Stand up or Stop watching, full screen, Settings and the classic page, and Resign is small, beside the actions, and asks first. |
+| The status over the board, such as "Turn complete: END to finish, UND to take back". | Changed: the line over the board is in plain words, such as "Done, or undo a step", and never names a request. |
+| Waiting for players: invite by name or invite the bot. | The same, in a card over the board. |
+| Who sat down with what, and each turn's program and machine under its move in the table talk. | The same. |
+| The turn sound and "Your move" for screen readers. | The same. |
+| Full screen with F or the button, Escape to leave. | The same. |
+| Leaving never resigns. | The same. |
+
+## Settings and notifications
+
+| The JavaScript Play | Here |
+|---|---|
+| Sounds and less motion, kept in this browser. | The same. |
+| 3D drawing or flat drawing on a 2D canvas. | Left out: the program draws only with OpenGL, which every browser it runs in has. |
+| Notifications: turn on or off for this device, and the kinds for the account. | The same, with the service worker this program brings. |
+| A page of its own on how notifications work. | Changed: the same instructions in a window. |
+| The Backgammon home board's side. | The same. |
+| The Grid Words and Rummy Tile colors: the parlor's presets, a color for each element and a preview. | The same. A color is set with hue, saturation and brightness sliders or as six hex digits, where the browser's color picker was. |
+
+## Backgammon
+
+| The JavaScript Play | Here |
+|---|---|
+| A wooden board with a grain, a beveled frame, two fields of felt and alternating points. | The same. |
+| The bar, with the checkers on it, and the doubling cube on the bar showing 64, or on its owner's side once doubled. | The same. |
+| The points' numbers along both long edges, from the player's side, mirrored with the home board on the left. | The same. |
+| The trays, with borne-off checkers edge on. | The same. |
+| A tall stack squeezed down to half a checker apart, then capped at nine with the hidden count on the last. | Changed: a point holds five a checker apart, then closes up to fit its half of the board, down to half a checker apart. Past that the column's top checker carries the column's whole count. The bar does the same. |
+| Dice that tumble on the side of the player who rolled them, a die grayed once a step used its number, and four on doubles. | The same. |
+| Checkers that fly along an arc, steps played one after another. | The same. |
+| Which checkers can move ringed, and where the picked one may go as a dark dot in a light ring. | The same. |
+| Drag a checker, or press it and then where it goes, and a single press on a checker with one way to go moves it. | The same. |
+| Roll and Double, Take and Drop, Accept and Reject, Undo step, Confirm move and Offer to resign in the panel. | Changed: Roll, Double, Take, Drop, Accept, Reject, Undo, Done and Offer to resign are the actions by the board. |
+| R rolls, U undoes, and Confirm move has no key. | Changed: R, Enter or the space bar roll at the start of a turn, U undoes, and Enter or the space bar finish the turn only once no step is left. |
+| The arrow keys pick a checker, Enter picks it up, the arrows pick where and Enter moves it. | The same, and only what the arrows picked during this turn moves. |
+
+## Reversi
+
+| The JavaScript Play | Here |
+|---|---|
+| A felt board with a frame, its letters and numbers, and the four marks. | The same. |
+| Discs that drop and turn over one after another, outward from the disc placed. | The same. |
+| The legal squares as a dark dot in a light ring, and the last move framed. | The same. |
+| Press a marked square, or use the list in the panel. | Changed: the list is left out, and screen readers hear the legal moves in the board's label. |
+| The arrow keys move a cursor, and Enter plays only after the arrows moved it during this turn. | The same. |
+| The counts in the panel. | Changed: they are the line beside the board. |
+
+## Grid Words
+
+| The JavaScript Play | Here |
+|---|---|
+| The board in the player's colors, its premium squares named, the word squares framed and the center's star. | The same. The board's size, its center, its premium squares and the letters' values all come from the server for each table. |
+| Tiles that fall into place when another player plays, and the last play framed. | The same. |
+| Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. |
+| The space bar turns across or down, Backspace takes the last tile back and Escape recalls them all. | The same. |
+| A blank asks which letter it stands for. | The same. |
+| The server scores the tiles laid as they are laid, with the points by the last tile and the words in the panel. | The same, with the words in the line beside the board. |
+| Play, Recall, Shuffle, Exchange and Pass in the panel, and Enter never plays. | Changed: they are the actions by the board, and Enter still never plays. |
+| A box to type a whole play, such as "h8 a WORD". | Left out: typing on the board covers it. |
+| A legend of the premium squares in the panel. | Left out: the squares carry their names. |
+
+## Cannon Fire
+
+| The JavaScript Play | Here |
+|---|---|
+| The landscape side-on, the night sky with its stars and hills, and the tanks in their seats' colors with their hit points and names. | The same. |
+| The wind at the top left, and the aim as dots from the muzzle. | The same. |
+| Shells that follow the server's path, the burst, the crater, the damage and the tanks that fall. | The same. |
+| The arrow keys aim, with Shift for steps of 5, and dragging from the tank aims. | The same. |
+| Space or Enter fire only once the aim was set during this turn. | The same. |
+| A Fire button on the board. | The same. |
+| Sliders and number boxes for the angle and the power, and Fire, in the panel. | Changed: sliders for the angle and the power and Fire are the actions by the board. The number boxes are left out, and the keys set exact values. |
+| Drive left or right with A and D, a distance slider, and marks where each drive would end. | The same, with Drive left, Drive right and the distance by the board. |
+
+## Rummy Tile Classic
+
+| The JavaScript Play | Here |
+|---|---|
+| Each set lies on a mat that the player places anywhere. The layout is kept in the browser for each table, and the server keeps only the sets' order. | The same. This machine's storage keeps the layout. |
+| Quiet cues with no words on the table: a red mat for a set that isn't valid yet, a light edge for a set made or changed this turn, and dim tiles for the sets locked before your first meld. | The same. |
+| Flat tiles with the number in its family's color, and a star for the joker. | The same. |
+| Your rack in a tray under the table, sorted by color or by number. | The same. Sort by color and Sort by number are actions by the board. |
+| Pick tiles on the rack and put them into a set or a new set. Pick a tile on the table and move it to a set, a new set or back to the rack. Pick a set and join it onto another, or split a set before a picked tile. | The same, with the pointer or the keys. |
+| The board zooms, never below the size that fits the table in rows in table order, and pans. | The same, with the wheel, a pinch, the zoom buttons or + and -. 0 fits the table. |
+| Draw or Pass, Undo, Reset and Done in the panel. | Changed: they are the actions by the board. |
+| D ends a turn that is ready to count. Shift and D draw, pass or take a turn back, and a turn that would not count needs a second press. Enter and the space bar pick or place only. | The same. |
+| The arrow keys move a frame over the tiles and sets. Enter or the space bar picks or places what the frame is on. Shift and the arrows move a set. N, S, R, U and O make a new set, split, return to the rack, undo and sort. | The same, and Enter or the space bar act only on what the arrows reached during this turn. |
+| The table's sets and the rack read aloud for screen readers. | The same. |
+| Tiles as buttons, a box to type a step such as "R7-3", and a How to play note in the panel. | Left out: the pointer and the keys cover them. |
