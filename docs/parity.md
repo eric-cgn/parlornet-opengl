@@ -58,7 +58,10 @@ These are the lines marked "Left out", gathered in one place.
 | Waiting for players: invite by name or invite the bot. | The same, in a card over the board. |
 | Who sat down with what, and each turn's program and machine under its move in the table talk. | The same. |
 | The turn sound and "Your move" for screen readers. | The same. |
-| Full screen with F or the button, Escape to leave. | The same. |
+| Full screen with F or the button, Escape to leave. | The same where the browser can do it: the whole page goes full screen through the Fullscreen API, with Safari's `webkit` prefix on an iPad. Safari on an iPhone has no such API for a page, so there is no button, and the table's menu says: "To play full screen on this device, add this page to the Home Screen." A program opened from the Home Screen has no browser bars, so it has neither. |
+| The server's chat mode was not read. | Changed: the program reads the mode from the greeting and asks `CHL` at every table. In open mode the chat line is a real text input on the web, with the phone's keyboard, kept above the keyboard. In preset mode a button opens a scrolling list of the numbered phrases, and a tap says one (`CHT` with its number), with no typing and no keyboard. With chat off there is no chat button. |
+| The other player's turn showed its result at once for most games. | Changed: the events of a table are played back one after another by one queue, whoever made them. A Backgammon turn shows the dice tumbling, then each checker moving as its die turns gray, and the view that follows waits for the last of them. A long backlog is played faster and then not shown moving. The end of a game is announced after its last move has been played and seen. |
+| A table that filled while it opened could stay on Waiting for players. | Changed: the table is read again after its history, a waiting table is read every second, and a refused invitation reads it again. The invitation card is not shown for a table with no empty seat. |
 | Leaving never resigns. | The same. |
 
 ## Settings and notifications
@@ -82,7 +85,7 @@ These are the lines marked "Left out", gathered in one place.
 | The trays, with borne-off checkers edge on. | The same. |
 | A tall stack squeezed down to half a checker apart, then capped at nine with the hidden count on the last. | The same, by the rule in the server's design notes. A point holds five a checker apart, then closes up to fit its half of the board, down to half a checker apart. A point that fits shows no number. Past that, nine are drawn and the last one shows how many checkers it stands for, itself and the ones hidden under it, such as 5 for a point of 13. The number is never the whole count and never 1. The bar does the same, with room for eight. |
 | Dice that tumble on the side of the player who rolled them, a die grayed once a step used its number, and four on doubles. | The same. |
-| Checkers that fly along an arc, steps played one after another. | The same. |
+| Checkers that fly along an arc, steps played one after another. | The same, and the other player's steps are played back one after another with their dice grayed as each is used, as above. |
 | Which checkers can move ringed, and where the picked one may go as a dark dot in a light ring. | The same. |
 | Drag a checker, or press it and then where it goes, and a single press on a checker with one way to go moves it. | The same. |
 | Roll and Double, Take and Drop, Accept and Reject, Undo step, Confirm move and Offer to resign in the panel. | Changed: Roll, Double, Take, Drop, Accept, Reject, Undo, Done and Offer to resign are the actions by the board. |
@@ -105,7 +108,7 @@ These are the lines marked "Left out", gathered in one place.
 | The JavaScript Play | Here |
 |---|---|
 | The board in the player's colors, its premium squares named, the word squares framed and the center's star. | The same. The board's size, its center, its premium squares and the letters' values all come from the server for each table. |
-| Tiles that fall into place when another player plays, and the last play framed. | The same. |
+| Tiles that fall into place when another player plays, and the last play framed. | Changed: the tiles of a play fly to their squares one after another, 150 ms apart, from the top edge when they are the other player's and from the rack when they are ours. A word of seven tiles takes under 1.5 seconds. The last play is framed. |
 | Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. |
 | The space bar turns across or down, Backspace takes the last tile back and Escape recalls them all. | The same. |
 | A blank asks which letter it stands for. | The same. |

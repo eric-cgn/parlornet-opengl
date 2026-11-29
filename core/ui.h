@@ -38,7 +38,7 @@ typedef struct {
     char text[UI_FIELD_MAX];
     int caret;
     int max;                    /* the longest text, at most UI_FIELD_MAX - 1 */
-    int kind;                   /* 0 text, 1 an email address, 2 a password (shown as dots) */
+    int kind;                   /* 0 text, 1 an email address, 2 a password (shown as dots), 3 a chat line */
 } ui_field_t;
 
 int ui_id(const char *name, int n);     /* an id from a name and a number */
