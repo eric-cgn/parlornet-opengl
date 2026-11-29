@@ -1,6 +1,6 @@
 """The core's own tests, built natively with the system's C compiler as C99 with every warning an error: the
-protocol reader, the painter, the drawing, the widgets (through a GL that checks the drawing contract). The Mac OS 9 and
-Windows stubs are built with the core too, so the platform interface stays whole."""
+protocol reader, the painter, the drawing, the widgets (through a GL that checks the drawing contract). The Mac OS 9,
+Windows and X11 stubs are built with the core too, so the platform interface stays whole."""
 import os
 import shutil
 import subprocess
@@ -47,6 +47,19 @@ class Native(unittest.TestCase):
     def test_app(self):
         sources = [c for c in CORE]
         self.assertIn("ok", self.build_and_run("test_app", ["test/test_app.c"] + sources + TESTGL))
+
+    def test_the_core_is_c89(self):
+        """The portable core and the renderer are C89, for the compilers of 25 and 30 years ago (Sun cc, MIPSpro, HP cc,
+        MSVC 6): no // comments, no declarations after statements, no long long, no designated initializers, no
+        variable-length arrays and no string literals past C89's 509 characters. The platform layers may use more."""
+        flags = ["-std=c89", "-pedantic", "-Wall", "-Wextra", "-Werror", "-Wdeclaration-after-statement", "-Woverlength-strings",
+                 "-Wvla", "-Wno-unused-parameter", "-fsyntax-only", "-Icore"]
+        for src in CORE:
+            r = subprocess.run([CC] + flags + [src], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%s: %s" % (src, r.stderr))
+
+    def test_the_x11_stub_links_with_the_core(self):
+        self.build_and_run("x11", CORE + ["x11/platform_stub.c", "test/null_gl.c"])
 
     def test_the_mac_stub_links_with_the_core(self):
         self.build_and_run("macos9", CORE + ["macos9/platform_stub.c", "test/null_gl.c"])

@@ -1192,13 +1192,13 @@ static layout_t choose(float W, float H, float aw, float ah, int n, float tilt) 
     layout_t L;
     memset(&L, 0, sizeof L);
     if (W >= H * 1.15f) {
-        float f = fit(ui_rect_of(m, m, W - 2 * m, H - 2 * m), aw, ah), sx = (W - aw * f) / 2, lh, rh;
+        float f = fit(ui_rect_of(m, m, W - 2 * m, H - 2 * m), aw, ah), sx = (W - aw * f) / 2, lh, rh, over;
         L.cw = clampf(sx - 4 * s, 150 * s, 210 * s);
         L.rw = clampf(sx - 4 * s, 156 * s, 230 * s);
         lh = m + 44 * s + 14 * s + chips_h(n, L.cw, 1);
         rh = m + 44 * s + 10 * s + actions(0, 0, L.rw, 1, 0, 0);
         /* a flat board fills its corners, and a tilted one leaves them empty, so only it may have something over them */
-        float over = (L.cw > L.rw ? L.cw : L.rw) + m - sx;
+        over = (L.cw > L.rw ? L.cw : L.rw) + m - sx;
         if (lh <= H - m && rh <= H - m && (over <= 0 || (tilt >= 15 && over <= 70 * s))) {
             L.board = ui_rect_of(m, m, W - 2 * m, H - 2 * m);
             return L;

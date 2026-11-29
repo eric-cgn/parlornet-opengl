@@ -22,6 +22,11 @@ jobs:
           echo "::error::Pull requests into main come from dev. Point this one at dev instead."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: The core in C89
+        run: |
+          for f in core/*.c; do
+            cc -std=c89 -pedantic -Wall -Wextra -Werror -Wdeclaration-after-statement -Woverlength-strings -Wvla -Wno-unused-parameter -fsyntax-only -Icore "$f"
+          done
       - name: Build
         run: tools/build.sh
       - name: Test

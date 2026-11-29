@@ -10,6 +10,7 @@
 #include "../core/pn_proto.h"
 #include "../core/ui.h"
 #include "../core/game.h"
+#include "../core/gfx.h"
 #include "null_gl.h"
 #include "null_platform.h"
 
@@ -119,6 +120,13 @@ static void connecting(void) {
     }
     pn_frame();
     CHECK(gl_errors == 0);
+    /* a frame counts what it drew: calls, vertices, triangles, an estimate of the pixels, and the textures held */
+    {
+        const gx_stats *g = gx_stats_last();
+        char t[160];
+        CHECK(g->calls > 5 && g->verts > g->tris && g->tris > 0 && g->px > 1000 && g->tex_bytes > 0);
+        CHECK(pn_stats(t, sizeof t) > 20 && strstr(t, "calls") && strstr(t, "fill"));
+    }
 }
 
 /* The link to the plain web pages is the first thing a screen reader hears and the first thing the keyboard

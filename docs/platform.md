@@ -43,3 +43,48 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **What the client is.** `pf_client` gives the program's and the machine's names for `CLI PROG` and `CLI MACH`.
 
 The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
+
+## What the core costs a frame
+
+The core counts what each frame costs. `gx_stats_last()` in `core/gfx.h` gives the draw calls, the vertices and triangles sent, an estimate of the pixels filled with overdraw counted, and the textures held. A rectangle or a glyph counts its own area, and a lit mesh counts the box its corners cover on the screen, shaded at 55%. A quad that is clipped or off the screen still counts, so a scrolling screen reads high. `pn_stats` gives the same numbers as one line of text. In the web build, `?stats` in the address draws that line at the bottom left, and `Module._pn_stats` reads it. The native tests check that a frame counts something.
+
+These are the numbers for the program at version 0.2.4 in Chrome, at 1024 by 768 with one device pixel to a point, and at 390 by 844 points with two device pixels to a point (a phone). A game is measured with the bot at the start of the game, after one move, and with the table talk open over it. The sign-in screen at phone size was not measured, since the browser kept the session.
+
+| Screen | Calls | Vertices | Triangles | Fill, million px | Textures | Largest | Held, MB |
+|---|---|---|---|---|---|---|---|
+| Sign in, 1024 by 768 | 38 | 1,908 | 1,066 | 2.4 | 12 | 1024 by 256 | 3.2 |
+| Lobby, 1024 by 768 | 681 | 19,852 | 10,496 | 5.1 | 21 | 1024 by 256 | 5.0 |
+| Lobby, phone | 673 | 23,264 | 14,006 | 18.1 | 18 | 1024 by 512 | 11.9 |
+| Backgammon at the start, 1024 by 768 | 144 | 148,160 | 49,836 | 0.47 | 33 | 1024 by 1024 | 16.4 |
+| Backgammon after a move | 148 | 148,088 | 49,812 | 0.48 | 34 | 1024 by 1024 | 16.6 |
+| Backgammon with table talk | 230 | 150,120 | 50,842 | 1.7 | 35 | 1024 by 1024 | 16.6 |
+| Backgammon at the start, phone | 148 | 148,562 | 50,290 | 0.57 | 32 | 1024 by 512 | 22.5 |
+| Reversi at the start, 1024 by 768 | 57 | 20,762 | 7,268 | 0.40 | 39 | 1024 by 1024 | 22.4 |
+| Reversi after a move | 66 | 30,014 | 10,352 | 0.42 | 34 | 1024 by 1024 | 22.4 |
+| Reversi with table talk | 129 | 31,850 | 11,314 | 1.6 | 34 | 1024 by 1024 | 22.4 |
+| Reversi at the start, phone | 65 | 30,390 | 10,728 | 0.62 | 37 | 1024 by 1024 | 29.3 |
+| Grid Words at the start, 1024 by 768 | 72 | 7,346 | 3,004 | 0.26 | 40 | 1024 by 1024 | 18.2 |
+| Grid Words with table talk | 121 | 8,760 | 3,824 | 1.5 | 40 | 1024 by 1024 | 18.2 |
+| Grid Words at the start, phone | 72 | 7,902 | 3,560 | 0.67 | 50 | 1024 by 1024 | 35.7 |
+| Cannon Fire at the start, 1024 by 768 | 91 | 18,308 | 6,704 | 0.24 | 44 | 1024 by 1024 | 22.9 |
+| Cannon Fire after a shot | 92 | 18,278 | 6,694 | 0.23 | 43 | 1024 by 1024 | 18.7 |
+| Cannon Fire with table talk | 211 | 21,052 | 7,970 | 1.5 | 43 | 1024 by 1024 | 18.7 |
+| Cannon Fire at the start, phone | 94 | 18,882 | 7,298 | 0.73 | 44 | 1024 by 1024 | 31.6 |
+| Rummy Tile Classic at the start, 1024 by 768 | 148 | 12,904 | 5,008 | 1.56 | 66 | 1024 by 1024 | 23.7 |
+| Rummy Tile Classic with table talk | 211 | 14,612 | 5,926 | 2.8 | 66 | 1024 by 1024 | 23.7 |
+| Rummy Tile Classic at the start, phone | 144 | 13,592 | 5,712 | 1.32 | 79 | 1024 by 1024 | 31.2 |
+
+What costs the most, by what limit it hits:
+
+- **Triangles and vertices.** Backgammon, by far, at about 50,000 triangles. The lit meshes dominate: every checker is a rounded disc of many segments, a die is a rounded box, and the board's frame and felt are meshes. The other four games send 3,000 to 14,000 triangles.
+- **Draw calls.** The lobby, at about 680. Text quads dominate there, since a glyph run is one call for up to 128 glyphs and every line, name and label is one, and the rounded rectangles of its cards and buttons come next, each a fan and a ring. The games stay under 150 calls with the board and about 210 with a modal open.
+- **Fill.** The lobby and the screens with a window open. The soft light behind the screens is two large textured quads, and a window adds its backdrop over the whole screen and its card. A window over a game adds about 1.2 million pixels at 1024 by 768 and about 2.5 million at phone size. The lobby's 18 million at phone size counts the cards that scroll off the screen.
+- **Textures.** Between 12 and 79 are alive at once, from 3 to 36 MB as RGBA. The glyph atlases are 1024 wide and 256 or 512 high, one for each size and weight in use, and the boards, the tiles and the icons are painted by the core's own painter, up to 1024 by 1024.
+
+## Textures and the oldest graphics cards
+
+The largest texture the core makes is 1024 by 1024, a painted board or the face of a mesh, and the glyph atlases are 1024 wide, up to 1024 high. The drawing contract allows sides up to 1024. A card limited to 256 by 256, such as a 3dfx Voodoo, or a workstation with no texture hardware, could not run it as it is. The core could fall back to 256-pixel textures, in two parts. The painted textures would be made at 256 by 256 for the card, a quarter of a side, which the painter already allows since it paints at whatever size is asked, and the pictures would be softer. Or a large picture would be cut into 256-pixel tiles, with the quads of a mesh split along them, which costs a draw call and a texture change for each tile, up to 16 for a board. The glyph atlas would become several textures of 256 by 256, each holding a set of glyphs at one size, and a glyph run would be split where the texture changes. That costs about three times as many draw calls for text, and the code for pages in `core/text.c` and for splitting runs in `core/gfx.c`. A card with no texture hardware would need the text and the boards drawn by the platform's software rasterizer into the frame, which the core does not do. Nothing was changed for this.
+
+## C89
+
+The portable core and the renderer (`core/`) are C89, for the compilers of the systems of 25 to 30 years ago: Sun's cc, SGI's MIPSpro, HP's cc, IBM's xlc, DEC's cc for Alpha, Visual C++ 6, Watcom for OS/2 and BeOS's gcc. CI compiles every file of `core/` with `-std=c89 -pedantic -Wall -Wextra -Werror` and also with `-Wdeclaration-after-statement`, `-Woverlength-strings` and `-Wvla`, with gcc and clang, and a test does the same. The core uses no `//` comments, no `long long`, no `stdint.h`, no `inline`, no variable-length arrays, no designated initializers and no compound literals, no `snprintf` (it has its own `s_fmt`), no C99 math (`roundf`, `fminf` and the like), and no string literal over 509 characters. It uses `long` for numbers that may pass 16 bits and assumes 32-bit `int`. The platform layers (`web/`, `macos9/`, `windows/`, `x11/`) use what their own toolchains need, and the stubs are built as C99 with the core's tests.

@@ -45,10 +45,13 @@ typedef struct {
     double srv_secs, srv_at;
     int narrow;                 /* a phone held upright or a narrow window */
     int hidden;                 /* the program is out of sight: polling waits */
+    int stats;                  /* the debug line of what a frame costs is drawn (the web: ?stats in the address) */
 } app_t;
 #define APP_CHAT_OPEN 0
 #define APP_CHAT_PRESET 1
 #define APP_CHAT_OFF 2
+/* what the last frame cost, as one line of text, for the budget in docs/platform.md and the debug line */
+int pn_stats(char *out, int size);
 extern app_t A;
 /* asks the server for the chat mode and, in preset mode, the phrases (CHL): at a table, in case the server changed it */
 void app_ask_chat(void);

@@ -97,9 +97,8 @@ static float counts(const char *title, const lst_count *c, int n, const char *un
     for (i = 0; i < n; i++) {
         char num[32];
         const char *t = games ? app_game_name(c[i].text) : c[i].text;
-        float nw;
+        float nw, th;
         s_fmt(num, sizeof num, "%d %s%s", c[i].n, unit, c[i].n == 1 ? "" : "s");
-        float th;
         nw = gx_measure(num, 13 * s, 400);
         /* a long name wraps beside its count */
         th = ui_para(t, 0, 0, w - nw - 10 * s, 14.5f * s, 400, UI_INK, 0);

@@ -83,6 +83,19 @@ static tx_atlas *make(int px, int face, int weight) {
     return a;
 }
 
+int tx_count(void) { return natlases; }
+void tx_largest(int *w, int *h) {
+    int i;
+    *w = *h = 0;
+    for (i = 0; i < natlases; i++) if (atlases[i]->w * atlases[i]->h > *w * *h) { *w = atlases[i]->w; *h = atlases[i]->h; }
+}
+long tx_bytes(void) {
+    long n = 0;
+    int i;
+    for (i = 0; i < natlases; i++) n += (long)atlases[i]->w * atlases[i]->h * 4;
+    return n;
+}
+
 const tx_atlas *tx_atlas_for(float want, int weight) {
     int i, px = SIZES[NSIZES - 1], face = weight & TX_SERIF ? PF_SERIF : PF_SANS;
     weight &= ~TX_SERIF;

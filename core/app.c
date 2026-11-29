@@ -391,6 +391,7 @@ void pn_start(void) {
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
     if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
     if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
+    A.stats = pf_param("stats", v, sizeof v) >= 0;
     if (!pf_has(PF_LINKS)) { A.classic[0] = 0; A.terms[0] = 0; }
     pal_start();
     connect_now();
@@ -762,6 +763,12 @@ static void draw_connect(app_area a) {
     pf_label(status_text);
 }
 
+int pn_stats(char *out, int size) {
+    const gx_stats *g = gx_stats_last();
+    s_fmt(out, size, "calls %d, verts %d, tris %d, fill %d px, %d textures, largest %dx%d, %d bytes", (int)g->calls, (int)g->verts, (int)g->tris, (int)g->px, g->ntex, g->tex_w, g->tex_h, (int)g->tex_bytes);
+    return (int)strlen(out);
+}
+
 void pn_frame(void) {
     float W, H, s;
     app_area a;
@@ -786,6 +793,13 @@ void pn_frame(void) {
     if (letter_up) draw_letter();
     if (ask.up) draw_confirm();
     if (soon_up) draw_soon();
+    if (A.stats) {
+        char t[120];
+        pn_stats(t, sizeof t);
+        gx_fill(4 * s, H - 22 * s, gx_measure(t, 12 * s, 400) + 12 * s, 20 * s, 0x000000, 0.7f, 4 * s);
+        gx_text(t, 10 * s, H - 12 * s, 12 * s, 400, 0xffffff, 1, GX_LEFT);
+        pf_redraw();
+    }
     auth_frame_end();
     ui_end();
     gx_end();

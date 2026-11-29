@@ -295,15 +295,27 @@ static mesh *box_mesh(float hx, float hy, float hz, float r) {
     return &boxes[old].m;
 }
 
+/* ---- what a frame costs ------------------------------------------------------------------------------------------ */
+static gx_stats cur_st, last_st;
+static long tex_held;
+static float run_k = 1;
+const gx_stats *gx_stats_last(void) { return &last_st; }
+static void count(long calls, long verts, long tris, double px) { cur_st.calls += calls; cur_st.verts += verts; cur_st.tris += tris; cur_st.px += (long)px; }
+
 /* ---- textures: painted once, kept while used ---------------------------------------------------------------------- */
 #define TEXES 512
-typedef struct { char key[80]; GLuint id; int used; float su, sv, ou, ov; } tex;  /* the picture's place in it */
+typedef struct { char key[80]; GLuint id; int used; float su, sv, ou, ov; long bytes; int w, h; } tex;  /* the picture's place in it */
 static tex texes[TEXES];
+static long last_up;
+static int last_w, last_h;
 static GLuint upload(const pn_image *im) {
     GLuint id;
+    last_up = (long)im->w * im->h * 4;
+    last_w = im->w; last_h = im->h;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, im->w, im->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im->px);
+    tex_held += (long)im->w * im->h * 4;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -338,11 +350,12 @@ static tex *texture_of(const char *key, int w, int h, painter paint, void *ctx, 
     if (pn_image_new(&im, w, h)) return 0;
     paint(&im, ctx);
     t = tex_slot(key);
-    if (raw) { t->id = upload(&im); pn_image_free(&im); return t; }
+    if (raw) { t->id = upload(&im); t->bytes = last_up; t->w = last_w; t->h = last_h; pn_image_free(&im); return t; }
     if (pn_image_new(&po, pot(w + 2), pot(h + 2))) { pn_image_free(&im); t->key[0] = 0; return 0; }
     pn_image_place(&po, &im, 1, 1);
     pn_image_free(&im);
     t->id = upload(&po);
+    t->bytes = last_up; t->w = last_w; t->h = last_h;
     t->su = (float)w / po.w; t->sv = (float)h / po.h; t->ou = 1.0f / po.w; t->ov = 1.0f / po.h;
     pn_image_free(&po);
     return t;
@@ -351,7 +364,7 @@ static tex *texture(const char *key, int w, int h, painter paint, void *ctx) { r
 static void sweep(void) {
     int i;
     for (i = 0; i < TEXES; i++)
-        if (texes[i].id && texes[i].key[0] != '#' && frame_no - texes[i].used > 600) { glDeleteTextures(1, &texes[i].id); texes[i].id = 0; }
+        if (texes[i].id && texes[i].key[0] != '#' && frame_no - texes[i].used > 600) { glDeleteTextures(1, &texes[i].id); texes[i].id = 0; tex_held -= texes[i].bytes; }
 }
 
 /* ---- the frame ------------------------------------------------------------------------------------------------------ */
@@ -375,6 +388,7 @@ void gx_begin(unsigned bg) {
     if (H < 1) H = 1;
     frame_no++;
     flat_on = 0;
+    memset(&cur_st, 0, sizeof cur_st);
     if (!m_quad.v) {
         quad_mesh(&m_quad); disc_mesh(&m_disc, 48, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 6, 1);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -392,6 +406,18 @@ void gx_begin(unsigned bg) {
 void gx_end(void) {
     if (frame_no % 300 == 0) sweep();
     glFlush();
+    last_st = cur_st;
+    last_st.tex_bytes = tex_held + tx_bytes();
+    {
+        int i, aw, ah;
+        last_st.ntex = tx_count();
+        tx_largest(&aw, &ah);
+        last_st.tex_w = aw; last_st.tex_h = ah;
+        for (i = 0; i < TEXES; i++) if (texes[i].id) {
+            last_st.ntex++;
+            if (texes[i].w * texes[i].h > last_st.tex_w * last_st.tex_h) { last_st.tex_w = texes[i].w; last_st.tex_h = texes[i].h; }
+        }
+    }
 }
 
 /* the texture (or none) and how it combines; t, when given, places the picture in it */
@@ -443,6 +469,17 @@ static void fan(int n, unsigned c, float a) {
     glVertexPointer(2, GL_FLOAT, 0, poly);
     color(c, a); use_tex(0, 0, 0);
     glDrawArrays(GL_TRIANGLE_FAN, 0, n);
+    {
+        int i;
+        float x0 = poly[0], x1 = poly[0], y0 = poly[1], y1 = poly[1];
+        for (i = 1; i < n; i++) {
+            if (poly[i * 2] < x0) x0 = poly[i * 2];
+            if (poly[i * 2] > x1) x1 = poly[i * 2];
+            if (poly[i * 2 + 1] < y0) y0 = poly[i * 2 + 1];
+            if (poly[i * 2 + 1] > y1) y1 = poly[i * 2 + 1];
+        }
+        count(1, n, n - 2, (double)(x1 - x0) * (y1 - y0) * 0.95);
+    }
 }
 /* the band between a rounded rectangle and the one L inside it, as a strip */
 static void band(float X, float Y, float Wd, float Hd, float r, float L, unsigned c, float a) {
@@ -459,6 +496,7 @@ static void band(float X, float Y, float Wd, float Hd, float r, float L, unsigne
     glVertexPointer(2, GL_FLOAT, 0, ring);
     color(c, a); use_tex(0, 0, 0);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * (n + 1));
+    count(1, 2 * (n + 1), 2 * n, (double)(Wd + Hd) * 2 * L);
 }
 void gx_rect(float x, float y, float w, float h, const gx_box *b) {
     float X = x * S, Y = y * S, Wd = w * S, Hd = h * S, r = b->radius * S, L = b->line * S, a = b->alpha ? b->alpha : 1;
@@ -496,10 +534,11 @@ static float run[6 * 5 * 128];
 /* draws s (n characters) with atlas a, model placing its left middle at the origin */
 static void glyph_run(const tx_atlas *a, const char *s, int n, unsigned c, float alpha) {
     int i, k = 0;
+    double qpx = 0;
     float pen = 0, half = a->cell_h / 2.0f;
     while (n > 0) {
         int m = n > 128 ? 128 : n;
-        k = 0;
+        k = 0; qpx = 0;
         for (i = 0; i < m; i++) {
             const tx_glyph *g = tx_glyph_of(a, (unsigned char)s[i]);
             float x0 = pen - 2, x1 = x0 + g->cw, u0 = (float)g->x / a->w, u1 = (float)(g->x + g->cw) / a->w;
@@ -513,6 +552,7 @@ static void glyph_run(const tx_atlas *a, const char *s, int n, unsigned c, float
                 q[3][0] = x1; q[3][1] = -half; q[3][2] = u1; q[3][3] = v0;
                 q[4][0] = x1; q[4][1] = half; q[4][2] = u1; q[4][3] = v1;
                 q[5][0] = x0; q[5][1] = half; q[5][2] = u0; q[5][3] = v1;
+                qpx += (double)g->cw * a->cell_h * run_k * run_k;
                 for (j = 0; j < 6; j++) { run[k++] = q[j][0]; run[k++] = q[j][1]; run[k++] = 0; run[k++] = q[j][2]; run[k++] = q[j][3]; }
             }
             pen += g->adv;
@@ -524,6 +564,7 @@ static void glyph_run(const tx_atlas *a, const char *s, int n, unsigned c, float
             color(c, alpha); use_tex(a->tex, 0, 0);
             glDisable(GL_LIGHTING);
             glDrawArrays(GL_TRIANGLES, 0, k / 5);
+            count(1, k / 5, k / 15, qpx);
         }
         /* the next part goes on where this one ended */
         glTranslatef(pen, 0, 0);
@@ -547,6 +588,7 @@ float gx_text(const char *s, float x, float y, float size, int weight, unsigned 
     if (!a) return 0;
     flat();
     k = size * S / a->px;
+    run_k = k;
     w = tx_width(a, s, n) * k;
     left = align == GX_CENTER ? x * S - w / 2 : align == GX_RIGHT ? x * S - w : x * S;
     glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
@@ -682,6 +724,7 @@ static void flat_quad(const tex *t, float X0, float Y0, float X1, float Y1, unsi
     glEnableClientState(GL_TEXTURE_COORD_ARRAY); glTexCoordPointer(2, GL_FLOAT, 20, v + 3);
     color(c, alpha ? alpha : 1); use_tex(t->id, 0, t);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+    count(1, 4, 2, (double)(X1 - X0) * (Y1 - Y0));
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 }
 
@@ -760,6 +803,27 @@ static void draw(const mesh *m, const float *model, unsigned a, unsigned b, int 
     } else {
         if (m->n0) { color(has_b ? b : a, alpha); use_tex(0, 0, 0); glDrawElements(GL_TRIANGLES, m->n0, GL_UNSIGNED_SHORT, m->i); }
         if (m->n1) { color(a, alpha); use_tex(t ? t->id : 0, 1, t); glDrawElements(GL_TRIANGLES, m->n1, GL_UNSIGNED_SHORT, m->i + m->n0); }
+    }
+    {
+        /* the pixels: the box that the mesh's unit-cube corners cover on the screen, at 55% */
+        float mv[16], c8[3], bx0 = 1e9f, bx1 = -1e9f, by0 = 1e9f, by1 = -1e9f;
+        int i;
+        mul(vp, model, mv);
+        for (i = 0; i < 8; i++) {
+            float p[3];
+            p[0] = (i & 1) ? 0.5f : -0.5f; p[1] = (i & 2) ? 0.5f : -0.5f; p[2] = (i & 4) ? 0.5f : -0.5f;
+            xform(mv, p, c8);
+            if (c8[0] < bx0) bx0 = c8[0];
+            if (c8[0] > bx1) bx1 = c8[0];
+            if (c8[1] < by0) by0 = c8[1];
+            if (c8[1] > by1) by1 = c8[1];
+        }
+        if (bx0 < -1) bx0 = -1;
+        if (bx1 > 1) bx1 = 1;
+        if (by0 < -1) by0 = -1;
+        if (by1 > 1) by1 = 1;
+        count((m->n0 && m->n1 && !(tex_where == 2 || (!has_b && !t))) ? 2 : 1, m->n0 + m->n1, (m->n0 + m->n1) / 3,
+              bx1 > bx0 && by1 > by0 ? (double)(bx1 - bx0) * (by1 - by0) * 0.25 * W * H * (sr[2] > 0 ? (double)sr[2] * sr[3] / ((double)W * H) : 1) * 0.55 : 0);
     }
     glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glPopMatrix();
@@ -894,6 +958,7 @@ static void board_top(const gx_item *it, float ppu) {
             }
             t = tex_slot(k2);
             t->id = upload(&part);
+            t->bytes = last_up; t->w = last_w; t->h = last_h;
             t->su = (float)w / part.w; t->sv = (float)h / part.h; t->ou = 1.0f / part.w; t->ov = 1.0f / part.h;
             pn_image_free(&part);
         }
