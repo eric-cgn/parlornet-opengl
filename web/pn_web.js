@@ -409,11 +409,12 @@ var PnWeb = {
   pf_cursor: function (k) {
     PNW.cv.style.cursor = ["default", "pointer", "grab", "grabbing", "crosshair", "text"][k] || "default";
   },
-  // ---- what the page was told: the classic pages' address (meta pn-classic), and less motion ----
+  // ---- what the page was told: the classic pages' address (meta pn-classic), the terms page's (pn-terms), and less motion ----
   pf_param__deps: ['$PNW'],
   pf_param: function (n, out, size) {
     var name = UTF8ToString(n), v = null;
     if (name === "classic") v = PNW.meta("pn-classic") || null;
+    else if (name === "terms") v = PNW.meta("pn-terms") || null;
     else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;
     if (v === null) return -1;
     PNW.put(v, out, size);

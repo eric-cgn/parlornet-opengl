@@ -336,6 +336,11 @@ void signin_draw(app_area a) {
         top += ui_rich(seg, 3, ix, top, iw, 13 * s, 1, &pressed);
         if (pressed == 1) { char u[200]; s_fmt(u, sizeof u, "%swelcome.htm", A.classic); pf_open_url(u); }
     }
+    if (A.terms[0]) {
+        top += 8 * s;
+        if (ui_link(ui_id("signin", 13), ix, top + 10 * s, "Terms and privacy", 13 * s)) pf_open_url(A.terms);
+        top += 24 * s;
+    }
     card_end(id, top);
     if (!ui_focused() && S.stage == 0 && !(web && pw)) ui_focus(ui_id("signin", 3));
 }

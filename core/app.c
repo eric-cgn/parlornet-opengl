@@ -368,7 +368,8 @@ void pn_start(void) {
     if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
     if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
-    if (!pf_has(PF_LINKS)) A.classic[0] = 0;
+    if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
+    if (!pf_has(PF_LINKS)) { A.classic[0] = 0; A.terms[0] = 0; }
     pal_start();
     connect_now();
 }

@@ -3,7 +3,7 @@ serves it. Every other path under /play/ goes to the parlor's Play extension as 
 the session cookie (/play/session), notifications (/play/push) and the color presets. The browser opens this
 server, which keeps the Host and Origin it was sent, so the Play extension sees one site.
     python3 tools/serve.py --parlor 127.0.0.1:6513 --port 8000
-then open http://127.0.0.1:8000/play/. --classic gives the classic pages' address for the page's links."""
+then open http://127.0.0.1:8000/play/. --classic gives the classic pages' address for the page's links, and --terms the address of the terms and privacy page."""
 import argparse
 import os
 import socket
@@ -46,7 +46,7 @@ def pump(a, b):
             pass
 
 
-def serve_file(conn, name, classic):
+def serve_file(conn, name, classic, terms=""):
     path = os.path.join(WEB, name or "index.html")
     try:
         with open(path, "rb") as f:
@@ -54,14 +54,17 @@ def serve_file(conn, name, classic):
     except OSError:
         conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         return
-    if (name or "index.html") == "index.html" and classic:
-        body = body.replace(b'<meta name="pn-classic" content="">', b'<meta name="pn-classic" content="%s">' % classic.encode())
+    if (name or "index.html") == "index.html" and (classic or terms):
+        meta = b'<meta name="pn-classic" content="%s">' % classic.encode()
+        if terms:
+            meta += b'\n<meta name="pn-terms" content="%s">' % terms.encode()
+        body = body.replace(b'<meta name="pn-classic" content="">', meta)
     kind = TYPES.get((name or "index.html").rsplit(".", 1)[-1], "application/octet-stream")
     conn.sendall(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-cache\r\n"
                   "Connection: close\r\n\r\n" % (kind, len(body))).encode() + body)
 
 
-def handle(conn, parlor, classic):
+def handle(conn, parlor, classic, terms=""):
     try:
         head, rest = read_head(conn)
         if not head:
@@ -74,7 +77,7 @@ def handle(conn, parlor, classic):
             return
         name = path[len("/play/"):] if path.startswith("/play/") else None
         if parts[0] in ("GET", "HEAD") and name in OURS:
-            serve_file(conn, name, classic)
+            serve_file(conn, name, classic, terms)
             return
         up = socket.create_connection(parlor, timeout=10)
         up.settimeout(None)
@@ -95,6 +98,7 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--classic", default="", help="the classic pages' address, such as http://127.0.0.1:6500/")
+    ap.add_argument("--terms", default="", help="the address of the site's terms and privacy page")
     a = ap.parse_args()
     host, _, port = a.parlor.rpartition(":")
     s = socket.socket()
@@ -104,7 +108,7 @@ def main():
     print("Play on http://%s:%d/play/, with the parlor at %s" % (a.host, a.port, a.parlor), flush=True)
     while True:
         c, _ = s.accept()
-        threading.Thread(target=handle, args=(c, (host, int(port)), a.classic), daemon=True).start()
+        threading.Thread(target=handle, args=(c, (host, int(port)), a.classic, a.terms), daemon=True).start()
 
 
 if __name__ == "__main__":

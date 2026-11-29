@@ -32,6 +32,7 @@ typedef struct {
     int ngam;
     char motd[1700];
     char classic[160];          /* the classic pages' address, or "" */
+    char terms[160];            /* the address of the site's terms and privacy page, or "" while it has none */
     /* this machine's settings */
     int sound, less_motion;
     /* the account's */

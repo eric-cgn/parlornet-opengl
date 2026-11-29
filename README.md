@@ -4,7 +4,7 @@ parlornet-opengl is ParlorNet Play written once in C. One core holds the protoco
 
 It plays at any ParlorNet parlor. The server is [eric-cgn/parlornet](https://github.com/eric-cgn/parlornet), and its protocol is described in docs/protocol.md there. A ParlorNet server serves this program at `/play/`, and the program talks to the server's Play extension over a WebSocket.
 
-The first thing the keyboard reaches, and the first thing a screen reader hears, is a link to the server's plain web pages. The page for browsers without WebGL has the same link.
+The first thing the keyboard reaches, and the first thing a screen reader hears, is a link to the server's plain web pages. The page for browsers without WebGL has the same link. While the site has a terms and privacy page, the sign-in screen and Settings link it.
 
 It signs in, with Stay signed in, and has the lobby, the activity, the leaderboard, profiles, the message of the day and Settings, with notifications on the web. At a table the board takes the screen, with the players, the game's actions and a chat window around it, and the layout follows the screen as it turns.
 
