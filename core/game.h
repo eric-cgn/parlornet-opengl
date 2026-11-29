@@ -85,6 +85,7 @@ int tb_my_turn(void);
 int tb_over(void);
 int tb_started(void);           /* the game is under way (not waiting for players) */
 const tb_common *tb_common_of(void);
+const char *tb_chat_note(void); /* the private message shown in the chat window, for the tests */
 int tb_events_waiting(void);    /* events of the table waiting to be played back, for the tests */
 int bg_event_ms(const char *text, int backlog);
 /* a move: MOV table tokens; the reply's events and the next view are taken, and done (which may be 0) gets the

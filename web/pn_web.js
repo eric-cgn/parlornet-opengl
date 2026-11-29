@@ -440,6 +440,7 @@ var PnWeb = {
     var name = UTF8ToString(n), v = null;
     if (name === "classic") v = PNW.meta("pn-classic") || null;
     else if (name === "terms") v = PNW.meta("pn-terms") || null;
+    else if (name === "stats") v = /[?&]stats\b/.test(location.search) ? "1" : null;
     else if (name === "homescreen") v = PNW.fsInfo().note ? "1" : null;
     else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;
     if (v === null) return -1;

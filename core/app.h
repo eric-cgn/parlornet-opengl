@@ -45,10 +45,13 @@ typedef struct {
     double srv_secs, srv_at;
     int narrow;                 /* a phone held upright or a narrow window */
     int hidden;                 /* the program is out of sight: polling waits */
+    int stats;                  /* the debug line of what a frame costs is drawn (the web: ?stats in the address) */
 } app_t;
 #define APP_CHAT_OPEN 0
 #define APP_CHAT_PRESET 1
 #define APP_CHAT_OFF 2
+/* what the last frame cost, as one line of text, for the budget in docs/platform.md and the debug line */
+int pn_stats(char *out, int size);
 extern app_t A;
 /* asks the server for the chat mode and, in preset mode, the phrases (CHL): at a table, in case the server changed it */
 void app_ask_chat(void);
@@ -103,6 +106,24 @@ void app_motd(void);
 /* a game Play has no board for yet: its buttons say so, and pressing one opens this window */
 #define APP_NOT_HERE "This game isn't in ParlorNet Play yet. You can play it on the classic web pages, by telnet, or with one of its own programs."
 void app_not_here(const char *game);
+/* the window of text that scrolls: open it with a title, then add its lines (an empty line is a gap) */
+void app_text_open(const char *title);
+void app_text_add(const char *line);
+int app_text_is_open(void);
+/* the server's terms and privacy statement, as text, in that window */
+void app_show_terms(void);
+/* the report window: name may be "" and tid is the table, or "-" for the one the player was at last */
+void app_report_open(const char *name, const char *tid);
+int app_report_is_open(void);
+/* the players this player ignores (IGN), and the privacy options (PRV) */
+void app_ignores_ask(void);
+int app_ignored(const char *name);
+void app_ignore_set(const char *name, int on);
+void safety_settings_ask(void);
+float safety_settings(float x, float y, float w, int draw);
+int safety_is_open(void);
+void safety_draw(void);
+const char *auth_info(void);
 int app_modal_open(void);       /* a window is up over the screen */
 void profile_open(const char *name, const char *saved);
 void profile_draw(void);

@@ -19,7 +19,7 @@
 
 typedef struct {
     char field[24], label[64], info[480];
-    int secret, yn, cred, isnew;
+    int secret, yn, cred, isnew, show;      /* show: the answer "show" reads the terms */
 } ask_t;
 
 static struct {
@@ -59,6 +59,7 @@ static void cred_want(int kind, const char *name, const char *label, const char 
 void auth_frame_begin(void) { cred_wanted = 0; }
 /* a new question: the form opens again, empty */
 static void cred_reset(void) { if (cred_kind) pf_cred_close(); cred_kind = 0; cred_name[0] = 0; }
+const char *auth_info(void) { return S.ask.info; }      /* the explanation shown with the question, for the tests */
 void auth_frame_end(void) { if (cred_kind && !cred_wanted) { pf_cred_close(); cred_kind = 0; cred_name[0] = 0; } }
 static int web_form(void) { return pf_has(PF_CREDENTIALS); }
 
@@ -71,6 +72,7 @@ static void parse_ask(const char *line, ask_t *a) {
     s_cpy(a->field, s_word(&w, 1), sizeof a->field);
     s_cpy(a->label, w.n > 2 ? w.w[2] : w.w[1], sizeof a->label);
     for (i = 0; a->label[i]; i++) if (a->label[i] == '_') a->label[i] = ' ';
+    a->show = s_eq(a->field, "agree") && strstr(a->label, "or show") != 0;
     for (i = 3; i < w.n; i++) {
         if (s_eq(w.w[i], "secret")) a->secret = 1;
         else if (s_eq(w.w[i], "yn")) a->yn = 1;
@@ -78,17 +80,26 @@ static void parse_ask(const char *line, ask_t *a) {
         else if (s_eq(w.w[i], "new")) a->isnew = 1;
     }
 }
-/* The INF lines as paragraphs: the server wraps them to fit its lines, so they are joined again, and an empty
- * one starts a new paragraph. */
-static void info_of(const pn_reply *r, char *out, int size) {
+/* The INF lines as paragraphs: the server wraps them to fit its lines, so they are joined again, and an empty one starts
+ * a new paragraph. The lines of the agreement are short on purpose, each is a line of its own (the address of the terms is
+ * one), so they stay as they came. */
+static void info_of(const pn_reply *r, char *out, int size, int keep_lines) {
     int i, gap = 0;
     out[0] = 0;
     for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "INF")) {
         const char *t = r->lines[i][3] ? r->lines[i] + 4 : "";
         if (!t[0]) { gap = 1; continue; }
-        if (out[0]) s_cat(out, gap ? "\n" : " ", size);
+        if (out[0]) s_cat(out, keep_lines || gap ? "\n" : " ", size);
         s_cat(out, t, size);
         gap = 0;
+    }
+}
+/* the terms, when the reply to "show" carries them as TXT lines, in a window that scrolls */
+static void show_text_of(const pn_reply *r) {
+    int i, any = 0;
+    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "TXT")) {
+        if (!any) { app_text_open("Terms and privacy"); any = 1; }
+        app_text_add(r->lines[i][3] ? r->lines[i] + 4 : "");
     }
 }
 static const char *handle_of(const pn_reply *r) {
@@ -142,9 +153,17 @@ static void on_step(void *ctx, const pn_reply *r) {
             pn_req(line, on_step, GEN(S.gen));
             return;
         }
-        S.ask = a;
-        cred_reset();
-        info_of(r, S.ask.info, sizeof S.ask.info);
+        {
+            /* a question asked again keeps its explanation, when the server's reply brought none */
+            char kept[480];
+            int same = S.stage == 1 && s_eq(S.ask.field, a.field);
+            s_cpy(kept, S.ask.info, sizeof kept);
+            S.ask = a;
+            cred_reset();
+            info_of(r, S.ask.info, sizeof S.ask.info, s_eq(a.field, "agree"));
+            if (!S.ask.info[0] && same) s_cpy(S.ask.info, kept, sizeof S.ask.info);
+            show_text_of(r);
+        }
         S.stage = 1;
         S.msg[0] = 0;
         ui_field_set(&S.step, "");
@@ -324,6 +343,12 @@ void signin_draw(app_area a) {
         }
         if (ui_button(ui_id("signin", 11), ix + (q->yn ? 0 : iw / 2 + 4 * s), top, q->yn ? iw : iw / 2 - 4 * s, 44 * s, "Cancel", UI_PLAIN, 1)) cancel();
         top += 44 * s;
+        if (q->show) {
+            /* the server offers the terms to read before they are agreed to */
+            top += 8 * s;
+            if (ui_button(ui_id("signin", 14), ix, top, iw, 40 * s, "Read the terms", UI_PLAIN, !S.busy)) answer("show");
+            top += 40 * s;
+        }
     }
     if (S.msg[0]) top += 10 * s + ui_para(S.msg, ix, top + 10 * s, iw, 15 * s, 400, S.good ? UI_OK : UI_DANGER, 1);
     top += 12 * s;
@@ -338,7 +363,9 @@ void signin_draw(app_area a) {
     }
     if (A.terms[0]) {
         top += 8 * s;
-        if (ui_link(ui_id("signin", 13), ix, top + 10 * s, "Terms and privacy", 13 * s)) pf_open_url(A.terms);
+        /* the terms and privacy statement read here, and the page itself in the browser */
+        if (ui_link(ui_id("signin", 13), ix, top + 10 * s, "Terms and privacy", 13 * s)) app_show_terms();
+        if (ui_link(ui_id("signin", 15), ix + gx_measure("Terms and privacy", 13 * s, 600) + 18 * s, top + 10 * s, "The page on the web", 13 * s)) pf_open_url(A.terms);
         top += 24 * s;
     }
     card_end(id, top);
@@ -359,7 +386,7 @@ static void on_pwd(void *ctx, const pn_reply *r) {
     if (s_starts(r->final, "ASK")) {
         parse_ask(r->final, &P.ask);
         cred_reset();
-        info_of(r, P.ask.info, sizeof P.ask.info);
+        info_of(r, P.ask.info, sizeof P.ask.info, 0);
         P.f.kind = 2; P.f.max = 64;
         ui_field_set(&P.f, "");
         P.msg[0] = 0;

@@ -100,6 +100,7 @@ void settings_open(void) {
     T.edit[0] = T.edit[1] = -1;
     T.msg[0] = 0; T.push_msg[0] = 0; T.kinds_known = 0;
     T.push_state = -1;
+    if (A.me[0]) safety_settings_ask();
     if (A.me[0] && pf_has(PF_PUSH)) {
         s_cpy(line, "PRF GET notify", sizeof line);
         pn_req(line, on_notify, GEN(T.gen));
@@ -290,17 +291,20 @@ static void draw_help(void) {
     float s = ui_scale(), W = gx_w(), H = gx_h(), w = W < 724 * s ? W - 24 * s : 700 * s, y, off;
     int closed = 0;
     static float content;
-    static const char *TEXT =
-        "Play can tell you when it's your turn, when a game you are playing ends and when someone sits down at a table of yours that is waiting for players, even when Play isn't open. You turn them on on each phone, tablet or computer, and you choose in Settings which of the three you want for all your devices.\n"
-        "A notification names the game, the table's number and the other player, such as \"Your turn in Reversi. Against ann. Table 12.\" It never includes a move, a position, a rack, a score or anything said at the table. It travels through your browser's push service, encrypted so that the service can't read it.\n"
-        "On a computer, in Chrome, Edge, Firefox or Safari: choose Turn on for this device, and then Allow when the browser asks. If it doesn't ask, notifications were blocked for this site earlier. Allow them in the site's settings next to the address bar, reload the page and try again. The system's own notification settings must allow the browser too.\n"
-        "On an Android phone or tablet: choose Turn on for this device, and allow the browser and then Play. Android's settings for the browser's notifications must be on as well.\n"
-        "On an iPhone or iPad, with iOS 16.4 or later: notifications come only to Play on the Home Screen. Open Play in Safari, tap Share, then Add to Home Screen. Open Play from its new icon, sign in there, and turn them on in Settings.\n"
-        "To stop them, choose Turn off for this device. Signing out turns them off for that device too.";
+    static const char *PARA[] = {
+        "Play can tell you when it's your turn, when a game you are playing ends and when someone sits down at a table of yours that is waiting for players, even when Play isn't open. You turn them on on each phone, tablet or computer, and you choose in Settings which of the three you want for all your devices.",
+        "A notification names the game, the table's number and the other player, such as \"Your turn in Reversi. Against ann. Table 12.\" It never includes a move, a position, a rack, a score or anything said at the table. It travels through your browser's push service, encrypted so that the service can't read it.",
+        "On a computer, in Chrome, Edge, Firefox or Safari: choose Turn on for this device, and then Allow when the browser asks. If it doesn't ask, notifications were blocked for this site earlier. Allow them in the site's settings next to the address bar, reload the page and try again. The system's own notification settings must allow the browser too.",
+        "On an Android phone or tablet: choose Turn on for this device, and allow the browser and then Play. Android's settings for the browser's notifications must be on as well.",
+        "On an iPhone or iPad, with iOS 16.4 or later: notifications come only to Play on the Home Screen. Open Play in Safari, tap Share, then Add to Home Screen. Open Play from its new icon, sign in there, and turn them on in Settings.",
+        "To stop them, choose Turn off for this device. Signing out turns them off for that device too.",
+        0
+    };
+    int k;
     ui_rect in = ui_modal_begin(ui_id("nhelp", 0), w, H - 48 * s, "How notifications work", &closed);
     off = ui_scroll_begin(ui_id("nhelp", 1), in.x, in.y, in.w, in.h - 56 * s, content);
     y = in.y + off;
-    y += ui_para(TEXT, in.x, y, in.w - 12 * s, 15 * s, 400, UI_INK, 1);
+    for (k = 0; PARA[k]; k++) y += ui_para(PARA[k], in.x, y, in.w - 12 * s, 15 * s, 400, UI_INK, 1) + 10 * s;
     content = y - (in.y + off);
     ui_scroll_end();
     if (ui_button(ui_id("nhelp", 2), in.x + in.w - 100 * s, in.y + in.h - 44 * s, 100 * s, 44 * s, "Close", UI_PLAIN, 1)) closed = 1;
@@ -374,6 +378,7 @@ void settings_draw(void) {
         y += section("Rummy Tile colors", x, y, iw);
         y += ui_para("Kept with your account. Each number is drawn in its tile's color. If the colors are hard to tell apart, try Color-blind safe or High contrast.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
         y += colors(PAL_RT, x, y, iw) + 8 * s;
+        y += safety_settings(x, y, iw, 1) + 8 * s;
         if (!A.auth_none) {
             y += section("Your account", x, y, iw);
             if (ui_button(ui_id("set", 9), x, y, 200 * s, 42 * s, "Change the password", UI_PLAIN, 1)) { T.up = 0; auth_change_password(); }
@@ -381,7 +386,8 @@ void settings_draw(void) {
         }
     }
     if (A.terms[0]) {
-        if (ui_link(ui_id("set", 12), x, y + 12 * s, "Terms and privacy", 14.5f * s)) pf_open_url(A.terms);
+        if (ui_link(ui_id("set", 12), x, y + 12 * s, "Terms and privacy", 14.5f * s)) app_show_terms();
+        if (ui_link(ui_id("set", 13), x + gx_measure("Terms and privacy", 14.5f * s, 600) + 20 * s, y + 12 * s, "The page on the web", 14.5f * s)) pf_open_url(A.terms);
         y += 34 * s;
     }
     if (T.msg[0]) y += ui_para(T.msg, x, y, iw, 14.5f * s, 400, UI_DANGER, 1);

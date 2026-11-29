@@ -392,6 +392,10 @@ ui_rect ui_modal_begin(int id, float w, float h, const char *title, int *closed)
 }
 
 void ui_modal_end(void) { if (layer) layer--; }
+/* the windows drawn after this are over the ones drawn before, as a window over a window is: Escape and the screen reader's
+ * list go to the highest. ui_lower undoes it. */
+void ui_raise(void) { layer++; }
+void ui_lower(void) { if (layer) layer--; }
 
 void ui_board(int id, float x, float y, float w, float h, ui_board_fn fn) {
     hit *t = add(id, K_BOARD, x, y, w, h, "the board");
