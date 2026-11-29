@@ -101,7 +101,7 @@ int tb_store_get(const char *what, char *out, int size);
 void tb_store_set(const char *what, const char *value);
 
 /* the games */
-extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile, g_plain;
+extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile;
 const game_def *game_for(const char *key);      /* the game's own board, or 0 */
 
 #endif

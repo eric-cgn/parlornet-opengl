@@ -422,7 +422,32 @@ static app_letter_fn letter_fn;
 static int letter_up;
 void app_ask_letter(app_letter_fn fn) { letter_fn = fn; letter_up = 1; pf_redraw(); }
 
-int app_modal_open(void) { return motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
+static char soon_game[40];
+static int soon_up;
+void app_not_here(const char *game) { s_cpy(soon_game, game, sizeof soon_game); soon_up = 1; ui_focus(0); pf_redraw(); }
+static void draw_soon(void) {
+    float s = ui_scale(), h = ui_para(APP_NOT_HERE, 0, 0, 476 * s, 15 * s, 400, UI_INK, 0) + 150 * s, bw;
+    int closed = 0;
+    char title[64];
+    ui_rect in;
+    s_fmt(title, sizeof title, "%s is coming soon", soon_game);
+    in = ui_modal_begin(ui_id("soon", 0), 520 * s, h, title, &closed);
+    ui_para(APP_NOT_HERE, in.x, in.y, in.w, 15 * s, 400, UI_INK, 1);
+    if (ui_button(ui_id("soon", 1), in.x + in.w - 100 * s, in.y + in.h - 44 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
+    if (A.classic[0]) {
+        bw = gx_measure("The ways to play", 15 * s, 600) + 32 * s;
+        if (ui_button(ui_id("soon", 2), in.x + in.w - 110 * s - bw, in.y + in.h - 44 * s, bw, 44 * s, "The ways to play", UI_PLAIN, 1)) {
+            char u[200];
+            s_fmt(u, sizeof u, "%swelcome.htm", A.classic);
+            pf_open_url(u);
+        }
+    }
+    ui_modal_end();
+    if (closed) { soon_up = 0; pf_redraw(); }
+    else if (!ui_focused()) ui_focus(ui_id("soon", 1));
+}
+
+int app_modal_open(void) { return soon_up || motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
 
 static void draw_confirm(void) {
     float s = ui_scale(), h, bw = 110 * s;
@@ -676,6 +701,7 @@ void pn_frame(void) {
     if (motd_up) draw_motd();
     if (letter_up) draw_letter();
     if (ask.up) draw_confirm();
+    if (soon_up) draw_soon();
     auth_frame_end();
     ui_end();
     gx_end();

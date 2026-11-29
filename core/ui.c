@@ -18,7 +18,7 @@ typedef struct {
     int id, kind, layer, focusable, check, scroll;
     ui_rect r, clip;
     int clipped;
-    char label[64];
+    char label[96];
     ui_field_t *field;
     ui_board_fn board;
     int *value, min, max;
@@ -50,7 +50,7 @@ static double toast_until;
 static struct { int id; float y, max, top, h; } scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
 
-#define MIRROR (HITS * 48)
+#define MIRROR (HITS * 64)
 static char mirror_a[MIRROR], mirror_b[MIRROR];
 static char *mirror_sent = mirror_a, *mirror_next = mirror_b;     /* the list the platform has, and the next */
 
@@ -156,6 +156,31 @@ int ui_icon_button(int id, float x, float y, float size, int icon, const char *l
         gx_fill(x + size - r * 1.4f, y - r * 0.4f, r * 2, r * 2, UI_DANGER, 1, r);
         gx_text(n, x + size - r * 0.4f, y + r * 0.6f, 11 * s, 700, 0xffffff, 1, GX_CENTER);
     }
+    return took(id);
+}
+
+static char tip_text[200];
+static ui_rect tip_at;
+static int tip_frame;
+void ui_tip(const char *note, float x, float y, float w, float h) {
+    s_cpy(tip_text, note, sizeof tip_text);
+    tip_at.x = x; tip_at.y = y; tip_at.w = w; tip_at.h = h;
+    tip_frame = 1;
+}
+
+int ui_button_off(int id, float x, float y, float w, float h, const char *label, int show, const char *note) {
+    float s = ui_scale();
+    gx_box b;
+    add(id, K_BUTTON, x, y, w, h, label);
+    memset(&b, 0, sizeof b);
+    b.color = UI_CARD2; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE; b.alpha = 0.45f; b.edge_alpha = 0.45f;
+    gx_rect(x, y, w, h, &b);
+    if (show && label[0]) {
+        ui_clip(x + 2, y, w - 4, h);
+        gx_text(label, x + w / 2, y + h / 2, (h >= 40 * s ? 15 : 14) * s, 600, UI_INK, 0.5f, GX_CENTER);
+        ui_unclip();
+    }
+    if (hovered == id && note) ui_tip(note, x, y, w, h);
     return took(id);
 }
 
@@ -392,7 +417,7 @@ static void send_mirror(void) {
     m[0] = 0;
     for (i = 0; i < nhits[cur]; i++) {
         hit *t = &hits[cur][i];
-        char line[96];
+        char line[128];
         size_t len;
         int j, dup = 0;
         if (t->layer != tl || !t->focusable || !t->label[0]) continue;
@@ -418,6 +443,20 @@ void ui_end(void) {
         memset(&b, 0, sizeof b);
         b.radius = 11 * s; b.line = 3 * s; b.edge = UI_FOCUS; b.fill = GX_NOFILL;
         gx_rect(f->r.x - 3 * s, f->r.y - 3 * s, f->r.w + 6 * s, f->r.h + 6 * s, &b);
+    }
+    if (tip_frame) {
+        /* the note under the box, or over it near the bottom, kept on the screen */
+        float W = gx_w(), H = gx_h(), tw = 300 * s, th = ui_para(tip_text, 0, 0, tw - 24 * s, 13.5f * s, 400, UI_INK, 0) + 18 * s;
+        float tx = tip_at.x + tip_at.w / 2 - tw / 2, ty = tip_at.y + tip_at.h + 8 * s;
+        gx_box b;
+        if (tx < 8 * s) tx = 8 * s;
+        if (tx + tw > W - 8 * s) tx = W - 8 * s - tw;
+        if (ty + th > H - 8 * s) ty = tip_at.y - th - 8 * s;
+        memset(&b, 0, sizeof b);
+        b.color = 0x0c0e11; b.alpha = 0.96f; b.radius = 8 * s; b.line = 1 * s; b.edge = UI_LINE;
+        gx_rect(tx, ty, tw, th, &b);
+        ui_para(tip_text, tx + 12 * s, ty + 9 * s, tw - 24 * s, 13.5f * s, 400, UI_INK, 1);
+        tip_frame = 0;
     }
     if (toast_text[0] && pf_now_ms() < toast_until) {
         float W = gx_w(), H = gx_h(), tw = gx_measure(toast_text, 15 * s, 400) + 28 * s;

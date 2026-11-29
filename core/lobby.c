@@ -206,6 +206,7 @@ static void start_table(void) {
     if (!n || L.busy) return;
     if (L.pick >= n) L.pick = 0;
     base = &A.gam[idx[L.pick]];
+    if (!game_for(base->key)) return;
     for (i = 0; i < A.ngam && k < 8; i++) if (s_eq(A.gam[i].key, base->key)) rules[k++] = &A.gam[i];
     g = L.rules < k ? L.rules : 0;
     players = base->min + L.players;
@@ -328,7 +329,10 @@ static float tables_card(float x, float y, float w) {
             my += app_rich(seg, ns, tx, my, nx, 13.5f * s, 1);
             if (via[0]) ui_para(via, tx, my, nx, 13.5f * s, 400, UI_MUTED, 1);
         }
-        if (ui_button(ui_id("tabact", (int)s_num(t->id)), ix + iw - bw - 12 * s, ty + (rh - 40 * s) / 2, bw, 40 * s, act, me ? UI_PRIMARY : UI_PLAIN, 1)) {
+        if (!game_for(t->key)) {
+            if (ui_button_off(ui_id("tabact", (int)s_num(t->id)), ix + iw - bw - 12 * s, ty + (rh - 40 * s) / 2, bw, 40 * s, act, 1, APP_NOT_HERE))
+                app_not_here(app_game_name(t->key));
+        } else if (ui_button(ui_id("tabact", (int)s_num(t->id)), ix + iw - bw - 12 * s, ty + (rh - 40 * s) / 2, bw, 40 * s, act, me ? UI_PRIMARY : UI_PLAIN, 1)) {
             if (me || !s_eq(t->status, "open")) { char r[32]; s_fmt(r, sizeof r, "#/table/%s", t->id); app_go(r); }
             else join(t->id);
         }
@@ -342,7 +346,11 @@ static float new_card(float x, float y, float w) {
     int id = ui_id("card", 2), idx[APP_GAMES], n = distinct(idx), i, per, k = 0;
     const app_game *base = 0, *rules[8];
     top = card_begin(id, x, y, w, "Start a table", 0);
-    if (L.pick >= n) L.pick = 0;
+    if (L.pick >= n || (n && !game_for(A.gam[idx[L.pick]].key))) {
+        /* the first game with a board here */
+        for (L.pick = 0; L.pick < n && !game_for(A.gam[idx[L.pick]].key); L.pick++) {}
+        if (L.pick == n) L.pick = 0;
+    }
     per = (int)((iw + 8 * s) / (150 * s + 8 * s));
     if (per < 1) per = 1;
     gw = (iw - (per - 1) * 8 * s) / per;
@@ -351,18 +359,33 @@ static float new_card(float x, float y, float w) {
         char sub[48];
         cx = ix + (i % per) * (gw + 8 * s); cy = top + (i / per) * (gh + 8 * s);
         if (g->min == g->max) s_fmt(sub, sizeof sub, "%d players", g->min); else s_fmt(sub, sizeof sub, "%d-%d players", g->min, g->max);
-        if (ui_button(ui_id("game", i), cx, cy, gw, gh, "", L.pick == i ? UI_ON : UI_PLAIN, 1)) { L.pick = i; L.rules = 0; L.players = 0; }
-        gx_text(g->name, cx + 12 * s, cy + 20 * s, 15 * s, 600, UI_INK, 1, GX_LEFT);
-        gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+        if (game_for(g->key)) {
+            char lab[80];
+            gx_box b;
+            memset(&b, 0, sizeof b);
+            b.color = L.pick == i ? 0x2b2518 : UI_CARD2; b.radius = 9 * s; b.line = (L.pick == i ? 2 : 1) * s; b.edge = L.pick == i ? UI_ACCENT : UI_LINE;
+            gx_rect(cx, cy, gw, gh, &b);
+            s_fmt(lab, sizeof lab, "%s, %s", g->name, sub);
+            if (ui_button(ui_id("game", i), cx, cy, gw, gh, lab, UI_HIT, 1)) { L.pick = i; L.rules = 0; L.players = 0; }
+            gx_text(g->name, cx + 12 * s, cy + 20 * s, 15 * s, 600, UI_INK, 1, GX_LEFT);
+            gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+        } else {
+            /* a game Play has no board for yet */
+            char lab[80];
+            float bx;
+            s_fmt(lab, sizeof lab, "%s, coming soon", g->name);
+            if (ui_button_off(ui_id("game", i), cx, cy, gw, gh, lab, 0, APP_NOT_HERE)) app_not_here(g->name);
+            ui_clip(cx, cy, gw - 4 * s, gh);
+            gx_text(g->name, cx + 12 * s, cy + 20 * s, 15 * s, 600, UI_INK, 0.55f, GX_LEFT);
+            bx = cx + 12 * s + gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 0.55f, GX_LEFT) + 6 * s;
+            badge("Coming soon", bx, cy + 40 * s, 0x30373f, 0xd9dee4);
+            ui_unclip();
+        }
     }
     top += ((n + per - 1) / per) * (gh + 8 * s) + 6 * s;
     if (n) {
         base = &A.gam[idx[L.pick]];
         for (i = 0; i < A.ngam && k < 8; i++) if (s_eq(A.gam[i].key, base->key)) rules[k++] = &A.gam[i];
-        if (!game_for(base->key))
-            top += ui_para(A.classic[0] ? "Play shows this game as text, with its moves as buttons. Its classic page has the full board."
-                                        : "Play shows this game as text, with its moves as buttons.",
-                           ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 8 * s;
         if (k > 1) {
             const char *names[8];
             static char rn[8][24];
@@ -387,7 +410,7 @@ static float new_card(float x, float y, float w) {
         if (iw > 520 * s) { if (ui_check(ui_id("new", 2), ix + 270 * s, top, 200 * s, "Play the bot", !L.nobot)) L.nobot = !L.nobot; top += 40 * s; }
         else { top += 38 * s; if (ui_check(ui_id("new", 2), ix, top, 200 * s, "Play the bot", !L.nobot)) L.nobot = !L.nobot; top += 40 * s; }
         top += 6 * s;
-        if (ui_button(ui_id("new", 3), ix, top, 200 * s, 44 * s, L.busy ? "Starting" TX_ELLIPSIS : "Start the table", UI_PRIMARY, !L.busy)) start_table();
+        if (ui_button(ui_id("new", 3), ix, top, 200 * s, 44 * s, L.busy ? "Starting" TX_ELLIPSIS : "Start the table", UI_PRIMARY, !L.busy && game_for(base->key))) start_table();
         top += 44 * s;
     }
     if (L.msg[0]) top += 8 * s + ui_para(L.msg, ix, top + 8 * s, iw, 15 * s, 400, UI_DANGER, 1);
@@ -408,7 +431,9 @@ static float side_cards(float x, float y, float w) {
             seg[0].text = t; seg[0].link = 0; seg[0].color = 0; seg[0].weight = 400;
             seg[1].text = L.inv[i].from; seg[1].link = APP_LINK(L.inv[i].from); seg[1].color = 0; seg[1].weight = 600;
             top += 6 * s + app_rich(seg, 2, ix, top + 6 * s, iw, 14.5f * s, 1);
-            if (ui_button(ui_id("ivjoin", i), ix, top + 4 * s, 90 * s, 38 * s, "Join", UI_PRIMARY, 1)) join(L.inv[i].id);
+            if (!game_for(L.inv[i].key)) {
+                if (ui_button_off(ui_id("ivjoin", i), ix, top + 4 * s, 90 * s, 38 * s, "Join", 1, APP_NOT_HERE)) app_not_here(app_game_name(L.inv[i].key));
+            } else if (ui_button(ui_id("ivjoin", i), ix, top + 4 * s, 90 * s, 38 * s, "Join", UI_PRIMARY, 1)) join(L.inv[i].id);
             if (ui_button(ui_id("ivno", i), ix + 98 * s, top + 4 * s, 100 * s, 38 * s, "Decline", UI_PLAIN, 1)) {
                 char line[40];
                 s_fmt(line, sizeof line, "UNV %s %s", L.inv[i].id, A.me);

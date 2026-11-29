@@ -89,6 +89,9 @@ void app_confirm(const char *title, const char *text, const char *yes, int dange
 typedef void (*app_letter_fn)(char letter);     /* 0: none chosen */
 void app_ask_letter(app_letter_fn fn);
 void app_motd(void);
+/* a game Play has no board for yet: its buttons say so, and pressing one opens this window */
+#define APP_NOT_HERE "This game isn't in ParlorNet Play yet. You can play it on the classic web pages, by telnet, or with one of its own programs."
+void app_not_here(const char *game);
 int app_modal_open(void);       /* a window is up over the screen */
 void profile_open(const char *name, const char *saved);
 void profile_draw(void);
@@ -140,8 +143,5 @@ void table_lost(void);
 /* sizes */
 #define APP_BAR 54
 
-/* a request's context: a number, for the replies of a screen that may have closed since */
-#define GEN(g) ((void *)(size_t)(g))
-#define UNGEN(p) ((int)(size_t)(p))
 
 #endif

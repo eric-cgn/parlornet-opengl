@@ -31,7 +31,7 @@ typedef struct {
 
 static struct {
     char tid[12], key[24];
-    int gen, open, seat, seats, over, geo, started, busy, need_view, was_mine, closed;
+    int gen, open, seat, seats, over, geo, started, busy, need_view, was_mine, closed, soon;
     long seq;
     char names[8][16], clients[8][80], pending[8][16];
     int npending;
@@ -482,7 +482,7 @@ static void on_first_view(void *ctx, const pn_reply *r) {
     s_split(&w, r->n ? r->lines[0] : "");
     if (!T.key[0]) s_cpy(T.key, s_word(&w, 1), sizeof T.key);
     T.g = game_for(T.key);
-    if (!T.g) T.g = &g_plain;
+    if (!T.g) { T.soon = 1; return; }       /* a game Play has no board for yet: the table says so */
     if (T.g->open) T.g->open();
     apply_view(r);
     {
@@ -970,6 +970,25 @@ static layout_t choose(float W, float H, float aw, float ah, int n) {
     return out;
 }
 
+/* the table of a game Play has no board for yet */
+static void soon_draw(void) {
+    float s = ui_scale(), W = gx_w(), H = gx_h(), w = W - 32 * s > 480 * s ? 480 * s : W - 32 * s, x = (W - w) / 2, y = H * 0.22f, top;
+    int id = ui_id("card", 41);
+    char t[64];
+    title(10 * s, 10 * s, W - 20 * s);
+    s_fmt(t, sizeof t, "%s is coming soon", app_game_name(T.key));
+    top = card_begin(id, x, y, w, t, 0);
+    top += ui_para(APP_NOT_HERE, x + 18 * s, top, w - 36 * s, 15 * s, 400, UI_INK, 1) + 12 * s;
+    if (ui_button(ui_id("soon", 10), x + 18 * s, top, 180 * s, 44 * s, "Back to the lobby", UI_PRIMARY, 1)) app_go("#/lobby");
+    if (A.classic[0] && ui_button(ui_id("soon", 11), x + 206 * s, top, 160 * s, 44 * s, "The ways to play", UI_PLAIN, 1)) {
+        char u[200];
+        s_fmt(u, sizeof u, "%swelcome.htm", A.classic);
+        pf_open_url(u);
+    }
+    top += 44 * s;
+    card_end(id, top);
+}
+
 void table_draw(void) {
     float s = ui_scale(), W = gx_w(), H = gx_h(), pad = 10 * s, ib = 44 * s, aw, ah;
     int i, n = T.seats < 1 ? 2 : T.seats;
@@ -977,6 +996,7 @@ void table_draw(void) {
     ui_rect b;
     layout_t L;
     char lab[300], st[200];
+    if (T.soon) { soon_draw(); return; }
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = ITEMS; sc.bg = 0x121519;
     sc.view.w = 8; sc.view.h = 8; sc.view.tilt = 0; sc.view.pad = 0.2f;

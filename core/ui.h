@@ -50,6 +50,12 @@ float ui_scale(void);           /* how much larger than the base the interface i
 /* Widgets. Each returns 1 when it was clicked, or pressed with Enter or Space while it had the focus. */
 int ui_button(int id, float x, float y, float w, float h, const char *label, int kind, int enabled);
 int ui_icon_button(int id, float x, float y, float size, int icon, const char *label, int badge);
+/* A button for something not available here: it looks disabled, shows note while the pointer rests on it, and
+ * returns 1 when pressed, so the screen can say more. With show 0 it draws only its box, for a screen that draws
+ * what is in it; label is still what a screen reader hears. */
+int ui_button_off(int id, float x, float y, float w, float h, const char *label, int show, const char *note);
+/* a note by the box (x, y, w, h), over everything, for this frame */
+void ui_tip(const char *note, float x, float y, float w, float h);
 int ui_check(int id, float x, float y, float w, const char *label, int on);
 /* a name the player can click (a link) */
 int ui_link(int id, float x, float y, const char *text, float size);
