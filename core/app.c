@@ -172,12 +172,13 @@ static void parse_greeting(const char *g) {
     int i;
     s_split(&w, g);
     s_cpy(A.server, s_word(&w, 1), sizeof A.server);
-    A.auth_none = 0; A.signup_email = 0;
+    A.auth_none = 0; A.signup_email = 0; A.chat_mode = APP_CHAT_OPEN; A.nphr = 0;
     s_cpy(A.cred_label, "Password", sizeof A.cred_label);
     for (i = 2; i < w.n; i++) {
         const char *k = w.w[i];
         if (s_starts(k, "AUTH=")) { A.auth_none = s_eq(k + 5, "none"); if (A.auth_none) A.cred_label[0] = 0; }
         else if (s_starts(k, "SIGNUP=")) A.signup_email = s_eq(k + 7, "email");
+        else if (s_starts(k, "CHAT=")) { A.chat_mode = s_eq(k + 5, "preset") ? APP_CHAT_PRESET : s_eq(k + 5, "off") ? APP_CHAT_OFF : APP_CHAT_OPEN; }
         else if (s_starts(k, "LABEL=")) {
             int j;
             s_cpy(A.cred_label, k + 6, sizeof A.cred_label);
@@ -185,6 +186,27 @@ static void parse_greeting(const char *g) {
         }
     }
 }
+
+/* CHL: the chat mode, and in preset mode the numbered phrases */
+static void on_chl(void *ctx, const pn_reply *r) {
+    int i, mode = A.chat_mode, n = 0;
+    (void)ctx;
+    if (!pn_ok(r)) return;          /* a server that does not know it is the older one: chat is open */
+    for (i = 0; i < r->n; i++) {
+        s_words w;
+        s_split(&w, r->lines[i]);
+        if (!s_eq(s_word(&w, 0), "CHL")) continue;
+        if (s_eq(s_word(&w, 1), "MODE")) mode = s_eq(s_word(&w, 2), "preset") ? APP_CHAT_PRESET : s_eq(s_word(&w, 2), "off") ? APP_CHAT_OFF : APP_CHAT_OPEN;
+        else if (n < 40) {
+            int k = (int)s_num(s_word(&w, 1));
+            if (k == n + 1) { s_rest(&w, 2, A.phr[n], sizeof A.phr[n]); n++; }
+        }
+    }
+    A.chat_mode = mode;
+    A.nphr = mode == APP_CHAT_PRESET ? n : 0;
+    pf_redraw();
+}
+void app_ask_chat(void) { pn_req("CHL", on_chl, 0); }
 
 /* the reply's lines that start with the word w, without it, as one text with a line for each */
 static void lines_of(const pn_reply *r, const char *w, char *out, int size) {

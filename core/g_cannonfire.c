@@ -533,7 +533,7 @@ static void cf_frame(double now, g_scene *sc) {
     }
     anim_now = advance(now);
     H = gy + BOTM;
-    sc->view.w = (float)C.w; sc->view.h = H; sc->view.tilt = -5; sc->view.pad = 0.4f; sc->view.z = TD + 1; sc->bg = 0x0b121a;
+    sc->view.w = (float)C.w; sc->view.h = H; sc->view.tilt = -5; sc->view.pad = 0.4f; sc->view.z = TD + 1; sc->bg = 0x0b121a; sc->top_room = 1;
     s_fmt(key, sizeof key, "cf%dx%d", C.w, (int)H);
     it = g_item(sc, GX_BOARD); it->w = (float)C.w; it->h = H; it->d = 0.4f; it->b = 0x121820; it->key = key; it->paint = paint_sky; it->spec = 0.02f;
     for (i = 0; i < C.w; i++) C.heights[i] = C.disp.h[i];
@@ -622,4 +622,4 @@ static int cf_animating(double now) { return anim_now || advance(now ? now : C.l
 static unsigned cf_seat_color(int s) { return s >= 0 && s < TANKS ? SEAT[s] : 0; }
 
 const game_def g_cannonfire = {"cannonfire/1", "Cannon Fire", cf_open, cf_close, cf_view, cf_event, cf_describe, cf_frame, cf_animating,
-                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0};
+                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0, 0};
