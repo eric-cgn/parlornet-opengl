@@ -46,6 +46,8 @@ extern app_t A;
 
 /* a request whose reply nobody waits for */
 void app_send(const char *line);
+/* the server's text in plain words: the names of requests it may use, END and UND, become Done and Undo */
+void app_plain(char *s, int size);
 const char *app_game_name(const char *key);
 const app_game *app_game_of(const char *key);
 /* moves to a screen by its address: "#/lobby", "#/table/12", "#/activity", "#/scores", "#/player/ann" */
@@ -124,6 +126,7 @@ void table_draw(void);
 void table_timer(int id);
 int table_key(int key, int mods, int intext);
 void table_pointer_any(void);
+int table_wheel(float x, float y, float dx, float dy, int mods);
 const char *table_id(void);
 void table_bghome_changed(void);
 void table_palette_changed(void);

@@ -24,6 +24,25 @@ static char status_text[120];
 /* ---- small things every screen uses ---------------------------------------------------------------------------- */
 void app_send(const char *line) { pn_req(line, 0, 0); }
 
+void app_plain(char *s, int size) {
+    static const char *WORD[][2] = {{"END", "Done"}, {"UND", "Undo"}};
+    int k;
+    for (k = 0; k < 2; k++) {
+        int n = (int)strlen(WORD[k][0]), i;
+        for (i = 0; s[i]; i++) {
+            char before = i ? s[i - 1] : ' ', after = s[i + n];
+            if (strncmp(s + i, WORD[k][0], (size_t)n) || (before >= 'A' && before <= 'Z') || (after >= 'A' && after <= 'Z')) continue;
+            {
+                char rest[256];
+                s_cpy(rest, s + i + n, sizeof rest);
+                s[i] = 0;
+                s_cat(s, WORD[k][1], size);
+                s_cat(s, rest, size);
+            }
+        }
+    }
+}
+
 const app_game *app_game_of(const char *key) {
     int i;
     for (i = 0; i < A.ngam; i++) if (s_eq(A.gam[i].key, key)) return &A.gam[i];
@@ -408,7 +427,10 @@ void pn_pointer(int kind, float x, float y, int id, int touch, int mods) {
     ui_pointer(kind, x, y, id, touch, mods);
     if (A.screen == SC_TABLE) table_pointer_any();
 }
-void pn_wheel(float x, float y, float dx, float dy, int mods) { (void)mods; ui_wheel(x, y, dx, dy); }
+void pn_wheel(float x, float y, float dx, float dy, int mods) {
+    if (A.screen == SC_TABLE && table_wheel(x, y, dx, dy, mods)) return;
+    ui_wheel(x, y, dx, dy);
+}
 
 /* ---- windows over the screen: a question, the blank's letter, the message of the day ---------------------------- */
 static struct { int up, danger; char title[64], text[200], yes[32]; app_answer_fn fn; } ask;

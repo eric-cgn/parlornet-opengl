@@ -702,4 +702,4 @@ static int gw_animating(double now) { (void)now; return G.anim_now; }
 static void gw_palette(void) { tb_redraw(); }
 
 const game_def g_gridwords = {"gridwords/1", "Grid Words", gw_open, gw_close, gw_view, gw_event, gw_describe, gw_frame, gw_animating,
-                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette};
+                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette, 0};

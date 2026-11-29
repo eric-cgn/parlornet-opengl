@@ -136,6 +136,7 @@ static void log_add(const char *text, int say, int chat_seat, long seq, int move
 static void plain_status(const char *in, char *out, int size) {
     if (s_starts(in, "Turn complete")) { s_cpy(out, "The turn is ready: Done to finish it, or Undo to take a step back", size); return; }
     s_cpy(out, in, size);
+    app_plain(out, size);
 }
 
 static void describe_shell(const char *text, char *out, int size) {
@@ -449,7 +450,7 @@ static void on_move(void *ctx, const pn_reply *r) {
     char l[32];
     if (gen != (T.gen & 0xfffffff)) { dones[k].used = 0; return; }
     s_cpy(dones[k].final, r->final, sizeof dones[k].final);
-    if (!pn_ok(r)) { char m[160]; pn_err_text(r->final, m, sizeof m); ui_toast(m, 0); }
+    if (!pn_ok(r)) { char m[160]; pn_err_text(r->final, m, sizeof m); app_plain(m, sizeof m); ui_toast(m, 0); }
     if (take_events(r, 0)) ask_turns();
     /* after a move the board has the keys again, never a button that ends the turn */
     if (ui_focused() != T.board_id && !app_modal_open() && !T.chat_up && !T.menu_up) ui_focus(T.board_id);
@@ -1005,7 +1006,7 @@ void table_draw(void) {
     g_scene sc;
     ui_rect b;
     layout_t L;
-    char lab[300], st[200];
+    char lab[400], st[320];
     if (T.soon) { soon_draw(); return; }
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = ITEMS; sc.bg = 0x121519;
@@ -1075,3 +1076,10 @@ int table_key(int key, int mods, int intext) {
     return 0;
 }
 void table_pointer_any(void) {}
+int table_wheel(float x, float y, float dx, float dy, int mods) {
+    ui_rect b = T.board;
+    if (!T.g || !T.g->wheel || T.chat_up || T.menu_up || app_modal_open()) return 0;
+    if (x < b.x || y < b.y || x >= b.x + b.w || y >= b.y + b.h) return 0;
+    if (T.g->wheel(x, y, dx, dy, mods)) { pf_redraw(); return 1; }
+    return 0;
+}

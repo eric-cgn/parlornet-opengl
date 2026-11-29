@@ -18,7 +18,7 @@ typedef struct {
     int id, kind, layer, focusable, check, scroll;
     ui_rect r, clip;
     int clipped;
-    char label[96];
+    char label[400];
     ui_field_t *field;
     ui_board_fn board;
     int *value, min, max;
@@ -50,7 +50,7 @@ static double toast_until;
 static struct { int id; float y, max, top, h; } scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
 
-#define MIRROR (HITS * 64)
+#define MIRROR (HITS * 80)
 static char mirror_a[MIRROR], mirror_b[MIRROR];
 static char *mirror_sent = mirror_a, *mirror_next = mirror_b;     /* the list the platform has, and the next */
 
@@ -417,7 +417,7 @@ static void send_mirror(void) {
     m[0] = 0;
     for (i = 0; i < nhits[cur]; i++) {
         hit *t = &hits[cur][i];
-        char line[128];
+        char line[440];
         size_t len;
         int j, dup = 0;
         if (t->layer != tl || !t->focusable || !t->label[0]) continue;

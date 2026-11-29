@@ -801,4 +801,4 @@ static unsigned bg_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 static void bg_palette(void) { tb_redraw(); }
 
 const game_def g_backgammon = {"backgammon/1", "Backgammon", bg_open, bg_close, bg_view, bg_event, bg_describe, bg_frame, bg_animating,
-                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette};
+                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0};

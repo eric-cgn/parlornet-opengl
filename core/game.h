@@ -56,6 +56,8 @@ typedef struct {
     unsigned (*seat_color)(int seat);           /* the seat's color for the players' list; 0 for none */
     void (*overlay)(float x, float y, float w, float h);    /* widgets of its own over the board, or 0 */
     void (*palette)(void);                      /* the account's colors or settings changed */
+    /* the scroll wheel over the board, in points on the surface; 1 when used (Rummy Tile zooms and pans with it) */
+    int (*wheel)(float x, float y, float dx, float dy, int mods);
 } game_def;
 
 /* ---- what the table offers a game ---------------------------------------------------------------------------- */
