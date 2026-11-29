@@ -655,12 +655,15 @@ static float player_chip(int i, float x, float y, float w, float h, int draw) {
                 float room = x + w - cx - rw - 4 * s;
                 int n;
                 s_cpy(via, T.clients[i], sizeof via);
-                for (n = (int)strlen(via); n > 1 && gx_measure(via, 11.5f * s, 400) > room; ) {
-                    n--;
-                    via[n] = 0;
-                    s_cat(via, TX_ELLIPSIS, sizeof via);
-                    if (gx_measure(via, 11.5f * s, 400) <= room) break;
-                    via[n] = 0;
+                n = (int)strlen(via);
+                if (gx_measure(via, 11.5f * s, 400) > room) {
+                    while (n > 1) {
+                        n--;
+                        via[n] = 0;
+                        s_cat(via, TX_ELLIPSIS, sizeof via);
+                        if (gx_measure(via, 11.5f * s, 400) <= room) break;
+                        via[n] = 0;
+                    }
                 }
                 gx_text(via, cx, y + h / 2 + 12 * s, 11.5f * s, 400, UI_MUTED, 1, GX_LEFT);
             }

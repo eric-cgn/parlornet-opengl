@@ -15,7 +15,7 @@
 #define K_SLIDER 6
 
 typedef struct {
-    int id, kind, layer, focusable, check, scroll;
+    int id, kind, layer, focusable, check, scroll, link;
     ui_rect r, clip;
     int clipped;
     char label[400];
@@ -200,9 +200,22 @@ int ui_check(int id, float x, float y, float w, const char *label, int on) {
 
 int ui_link(int id, float x, float y, const char *text, float size) {
     float w = gx_measure(text, size, 600), s = ui_scale();
-    add(id, K_BUTTON, x - 2 * s, y - size * 0.75f, w + 4 * s, size * 1.5f, text);
+    hit *t = add(id, K_BUTTON, x - 2 * s, y - size * 0.75f, w + 4 * s, size * 1.5f, text);
+    if (t) t->link = 1;
     gx_text(text, x, y, size, 600, hovered == id ? 0xffffff : UI_INK, 1, GX_LEFT);
     gx_fill(x, y + size * 0.62f, w, 1 * s, UI_ACCENT2, hovered == id ? 1 : 0.45f, 0);
+    return took(id);
+}
+
+/* a link in a quiet style: muted, with a faint underline. Unseen when show is 0, but still in the focus order. */
+int ui_link_quiet(int id, float x, float y, const char *text, float size, int show) {
+    float w = gx_measure(text, size, 400), s = ui_scale();
+    hit *t = add(id, K_BUTTON, x - 2 * s, y - size * 0.75f, w + 4 * s, size * 1.5f, text);
+    if (t) t->link = 1;
+    if (show) {
+        gx_text(text, x, y, size, 400, hovered == id ? 0xffffff : UI_MUTED, 1, GX_LEFT);
+        gx_fill(x, y + size * 0.62f, w, 1 * s, UI_MUTED, hovered == id ? 0.9f : 0.35f, 0);
+    }
     return took(id);
 }
 
@@ -310,7 +323,7 @@ float ui_rich(const ui_seg *segs, int n, float x, float y, float w, float size, 
                     float lw;
                     while (len && word[len - 1] == ' ') len--;
                     lw = gx_measure_n(word, len, size, weight);
-                    add(lid, K_BUTTON, pen - 2 * s, line, lw + 4 * s, lh, segs[i].text);
+                    { hit *lh_ = add(lid, K_BUTTON, pen - 2 * s, line, lw + 4 * s, lh, segs[i].text); if (lh_) lh_->link = 1; }
                     gx_text(word, pen, line + lh / 2, size, weight, hovered == lid ? 0xffffff : color, 1, GX_LEFT);
                     gx_fill(pen, line + lh / 2 + size * 0.62f, lw, 1 * s, UI_ACCENT2, hovered == lid ? 1 : 0.45f, 0);
                     if (pressed_seg && activated == lid) { activated = 0; *pressed_seg = i; }
@@ -424,7 +437,7 @@ static void send_mirror(void) {
         for (j = 0; j < i && !dup; j++) dup = hits[cur][j].id == t->id;
         if (dup) continue;
         s_fmt(line, sizeof line, "%d %c %s\n", t->id, t->kind == K_FIELD ? 'f' : t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' :
-              t->check == 2 ? 'C' : t->check == 1 ? 'c' : 'b', t->label);
+              t->check == 2 ? 'C' : t->check == 1 ? 'c' : t->link ? 'l' : 'b', t->label);
         len = strlen(line);
         if (o + len >= MIRROR) break;
         memcpy(m + o, line, len + 1);

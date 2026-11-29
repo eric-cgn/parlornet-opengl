@@ -58,11 +58,15 @@ int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, un
     }
     return Y + cell_h;
 }
-void pf_open_url(const char *u) { (void)u; }
+char np_classic[64], np_url[200];
+void pf_open_url(const char *u) { strncpy(np_url, u, sizeof np_url - 1); }
 char np_mirror[4096];
 void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
 void pf_cursor(int shape) { (void)shape; }
-int pf_param(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return -1; }
+int pf_param(const char *name, char *out, int size) {
+    if (!strcmp(name, "classic") && np_classic[0] && (int)strlen(np_classic) < size) { strcpy(out, np_classic); return (int)strlen(np_classic); }
+    return -1;
+}
 void pf_fetch(int id, const char *path) { (void)id; (void)path; }
 void pf_cred_open(int k, const char *n, const char *l, const char *b) { (void)k; (void)n; (void)l; (void)b; }
 void pf_cred_place(int f, int x, int y, int w, int h) { (void)f; (void)x; (void)y; (void)w; (void)h; }

@@ -24,6 +24,7 @@ These are the lines marked "Left out", gathered in one place.
 | Sign in and New account as tabs, the server's questions one at a time, and yes or no as buttons. | The same, drawn in GL. |
 | A real form for the name and the password, so password managers work. | The same. The browser's own form lies over the drawn fields for signing in, for a new password and for a password the server sent. |
 | Stay signed in, with a key in a cookie the page never reads. | The same on the web. A platform without cookies keeps the key in its own storage. |
+| The page had a Classic page link at the bottom of the panel. | Changed: a link named Use the plain web pages is the first thing the keyboard reaches and the first thing a screen reader hears. It is in the header, or in a line under the header on a narrow screen, and at a table it shows itself while it has the focus. The page for browsers without WebGL has it too. It goes to the server's web site. |
 | Sign out ends the session, forgets the key and turns off this browser's notifications. | The same. |
 | Losing the connection shows Reconnecting and connects again. | The same. |
 | | Changed: Settings has Change the password, which asks the server's questions in the browser's form. The JavaScript Play had none. |
