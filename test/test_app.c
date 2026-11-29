@@ -624,6 +624,7 @@ static void dirty_rectangles(void) {
     gx_view v;
     gx_stats full, same, moved, again;
     int i;
+    memset(&full, 0, sizeof full); memset(&same, 0, sizeof same); memset(&moved, 0, sizeof moved); memset(&again, 0, sizeof again);
     memset(items, 0, sizeof items);
     memset(&v, 0, sizeof v);
     v.w = 10; v.h = 6; v.tilt = 30;
