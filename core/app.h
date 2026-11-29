@@ -38,6 +38,7 @@ typedef struct {
     char terms[160];            /* the address of the site's terms and privacy page, or "" while it has none */
     /* this machine's settings */
     int sound, less_motion;
+    int detail;                 /* graphics detail: GX_LOW, GX_HIGH or GX_EXTREME (gx_set_detail) */
     /* the account's */
     int bg_left;                /* Backgammon's home board on the left */
     char notify[24];            /* the kinds of notification, PRF notify, or "" when not known */

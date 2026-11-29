@@ -40,7 +40,11 @@ int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, un
 void pf_mirror(const char *items) { (void)items; }
 /* XDefineCursor with the standard cursor font */
 void pf_cursor(int shape) { (void)shape; }
-int pf_param(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return -1; }
+/* The native clients start at the "high" graphics detail (docs/platform.md). A player with an older card picks "low" in Settings. */
+int pf_param(const char *name, char *out, int size) {
+    if (name[0] == 'd' && size > 4) { out[0] = 'h'; out[1] = 'i'; out[2] = 'g'; out[3] = 'h'; out[4] = 0; return 4; }
+    return -1;
+}
 void pf_fetch(int id, const char *path) { (void)id; (void)path; }
 /* fork and exec of xdg-open, or of $BROWSER */
 void pf_open_url(const char *url) { (void)url; }

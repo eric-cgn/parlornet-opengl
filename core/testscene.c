@@ -61,6 +61,23 @@ void test_scene_draw(int n) {
     ui_begin();
     if (n == 1) widgets();
     else if (n == 2) board(gx_w(), gx_h());
+    else if (n >= 3 && n <= 5) {
+        /* the same widgets with a square that is somewhere else in each scene */
+        widgets();
+        gx_fill((60 + 40 * (n - 3)) * ui_scale(), 300 * ui_scale(), 30 * ui_scale(), 30 * ui_scale(), 0xd04030, 1, 4);
+    }
+    else if (n >= 6 && n <= 8) {
+        /* a table with a still piece and a piece that is somewhere else in each scene */
+        static gx_item items[3];
+        gx_view v;
+        memset(items, 0, sizeof items);
+        memset(&v, 0, sizeof v);
+        v.w = 10; v.h = 6; v.tilt = 30;
+        items[0].t = GX_BOX; items[0].x = 5; items[0].y = 3; items[0].w = 10; items[0].h = 6; items[0].d = 0.3f; items[0].a = 0x2a6a3a;
+        items[1].t = GX_DISC; items[1].x = 2; items[1].y = 3; items[1].r = 0.5f; items[1].h = 0.3f; items[1].a = 0xe0e0e0;
+        items[2].t = GX_DISC; items[2].x = 3.0f + 2.0f * (n - 5); items[2].y = 4; items[2].r = 0.5f; items[2].h = 0.3f; items[2].a = 0xd04030;
+        gx_scene(0, 0, gx_w(), gx_h(), &v, items, 3, UI_BG);
+    }
     ui_end();
     gx_end();
 }

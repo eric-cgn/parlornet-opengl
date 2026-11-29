@@ -158,6 +158,8 @@ void pf_client(char *prog, int psize, char *mach, int msize);
 /* ---- the core's entry points, called by the platform -------------------------------------------------------------------- */
 void pn_start(void);                    /* once, after the platform is ready */
 void pn_frame(void);                    /* draw the surface */
+void pn_invalidate(void);               /* the screen no longer shows what the core drew (uncovered, moved, lost): the next frame draws all of it.
+                                           Only a platform whose pf_param("keep") is "1" needs it. */
 void pn_timer(int id);
 void pn_conn_up(void);
 void pn_conn_bytes(const char *bytes, int n);

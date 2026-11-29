@@ -88,10 +88,20 @@ void gx_die_face(int n, float spin, float *q);
 void gx_quat(float ax, float ay, float az, float angle, float *q);
 void gx_qmul(const float *a, const float *b, float *o);
 
-/* what a frame cost, for the budget in docs/platform.md and for the debug line: draw calls, vertices and triangles
+/* the graphics detail, one of GX_LOW, GX_HIGH and GX_EXTREME (docs/platform.md says what each is for). It sets how many segments the rounded shapes and the lit meshes have, how large
+ * the painted textures are, and how many sizes of glyph atlas are made. A change takes effect from the next frame. */
+enum { GX_LOW = 0, GX_HIGH, GX_EXTREME };
+void gx_set_detail(int level);
+/* the screen's picture is no longer what the core drew (the window was uncovered, say): the next frame is drawn whole */
+void gx_invalidate(void);
+/* the card or its drawing context changed (a new window, a test): ask it for its largest texture again, and make every texture and mesh anew */
+void gx_reread_limits(void);
+int gx_detail(void);
+
+/* what a frame cost (verts are the vertices sent to be transformed: a mesh counts its own, once for each draw), for the budget in docs/platform.md and for the debug line: draw calls, vertices and triangles
  * sent, an estimate of the pixels filled with overdraw counted (rectangles and glyphs exactly, a mesh by the box its
  * corners cover, shaded at 55%), and the bytes of textures held. gx_stats_last is the last frame that ended. */
-typedef struct { long calls, verts, tris, px, tex_bytes; int ntex, tex_w, tex_h; } gx_stats;    /* ntex: textures alive; tex_w, tex_h: the largest */
+typedef struct { long calls, verts, tris, px, tex_bytes, lit, sheet_used; int ntex, tex_w, tex_h, text_calls, rect_calls, mesh_calls, sheets_c, sheets_t; } gx_stats;    /* ntex: textures alive; tex_w, tex_h: the largest */
 const gx_stats *gx_stats_last(void);
 
 /* colors */

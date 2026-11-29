@@ -72,6 +72,12 @@ typedef void GLvoid;
 #define GL_MODULATE 0x2100
 #define GL_DECAL 0x2101
 #define GL_RGBA 0x1908
+#define GL_RGBA4 0x8056
+#define GL_MAX_TEXTURE_SIZE 0x0D33
+#define GL_NO_ERROR 0
+#define GL_OUT_OF_MEMORY 0x0505
+#define GL_ALPHA 0x1906
+#define GL_ALPHA4 0x803B
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_WRAP_S 0x2802
@@ -103,6 +109,8 @@ void glEnableClientState(GLenum array);
 void glDisableClientState(GLenum array);
 void glVertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p);
 void glNormalPointer(GLenum type, GLsizei stride, const GLvoid *p);
+void glGetIntegerv(GLenum pname, GLint *params);
+GLenum glGetError(void);
 void glColorPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p);
 void glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *p);
 void glDrawArrays(GLenum mode, GLint first, GLsizei count);
