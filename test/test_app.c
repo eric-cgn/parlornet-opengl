@@ -82,10 +82,12 @@ static void plain_link(void);
 static void connecting(void) {
     np_feats = PF_SESSION | PF_LINKS;
     strcpy(np_classic, "http://example.test:6500/");
+    strcpy(np_terms, "http://example.test:6500/terms.htm");
     np_nsent = 0;
     pn_start();
     feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
     CHECK(sent("CLI PROG ParlorNet Play") && sent("MOTD"));
+    CHECK(!strcmp(A.terms, "http://example.test:6500/terms.htm"));
     CHECK(!sent("SES"));
     feed("OK\nMOTD Hello.\nOK\n");
     CHECK(sent("SES") > sent("MOTD"));
