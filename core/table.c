@@ -630,7 +630,8 @@ static float player_chip(int i, float x, float y, float w, float h, int draw) {
         app_secs((long)left, clk, sizeof clk);
     }
     if (T.c.has_score[i]) s_fmt(right, sizeof right, "%d", T.c.score[i]);
-    if (clk[0]) rw += gx_measure(clk, 12.5f * s, 400) + 8 * s;
+    /* a narrow chip puts the clock on a second line, under the name */
+    if (clk[0] && w >= 210 * s) rw += gx_measure(clk, 12.5f * s, 400) + 8 * s;
     if (right[0]) rw += gx_measure(right, 15 * s, 700) + 8 * s;
     ui_clip(cx, y, x + w - cx - rw - 4 * s, h);
     if (seated) {
@@ -639,13 +640,21 @@ static float player_chip(int i, float x, float y, float w, float h, int draw) {
         seg[n].text = T.names[i]; seg[n].link = APP_LINK(T.names[i]); seg[n].color = turn ? 0xffffff : UI_INK; seg[n].weight = 700; n++;
         if (i == T.seat) { seg[n].text = " (you)"; seg[n].link = 0; seg[n].color = UI_MUTED; seg[n].weight = 400; n++; }
         else if (T.c.bot[i]) { seg[n].text = " (bot)"; seg[n].link = 0; seg[n].color = UI_MUTED; seg[n].weight = 400; n++; }
-        app_rich(seg, n, cx, y + h / 2 - 15 * s * 0.7f - (T.clients[i][0] && h > 50 * s ? 8 * s : 0), 600 * s, 15 * s, 1);
-        if (T.clients[i][0] && h > 50 * s) gx_text(T.clients[i], cx, y + h / 2 + 12 * s, 11.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+        if (w < 210 * s) {
+            app_rich(seg, n, cx, y + h / 2 - 15 * s * 0.7f - (clk[0] ? 8 * s : 0), 600 * s, 15 * s, 1);
+            if (clk[0]) {
+                double left = T.c.clock_left - (pf_now_ms() - T.c.clock_at) / 1000;
+                gx_text(clk, cx, y + h / 2 + 12 * s, 12 * s, 400, left < 60 ? UI_DANGER : UI_MUTED, 1, GX_LEFT);
+            }
+        } else {
+            app_rich(seg, n, cx, y + h / 2 - 15 * s * 0.7f - (T.clients[i][0] && h > 50 * s ? 8 * s : 0), 600 * s, 15 * s, 1);
+            if (T.clients[i][0] && h > 50 * s) gx_text(T.clients[i], cx, y + h / 2 + 12 * s, 11.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+        }
     } else gx_text("(empty seat)", cx, y + h / 2, 14 * s, 400, UI_MUTED, 1, GX_LEFT);
     ui_unclip();
     {
         float rx = x + w - 8 * s;
-        if (clk[0]) {
+        if (clk[0] && w >= 210 * s) {
             double left = T.c.clock_left - (pf_now_ms() - T.c.clock_at) / 1000;
             rx -= gx_text(clk, rx, y + h / 2, 12.5f * s, 400, left < 60 ? UI_DANGER : UI_MUTED, 1, GX_RIGHT) + 8 * s;
         }
@@ -931,7 +940,7 @@ static float title(float x, float y, float maxw) {
 /* The layouts: 0, the players in a rail on the left and the actions in one on the right; 1, the players across the
  * top and the actions on the right; 2, the players across the top and the actions under the board. The one that
  * gives the board the most room is used, so the board stays as large as it can as the screen turns. */
-typedef struct { int kind, cols, rows; float rail, top, actions_h; ui_rect board; } layout_t;
+typedef struct { int kind, cols, rows; float rail, top, actions_h, chip_h; ui_rect board; } layout_t;
 /* the room the line over the board takes: none on a short screen, where it lies over the board's top edge */
 static float pill_room(void) { return gx_h() < 560 * ui_scale() ? 0 : 40 * ui_scale(); }
 static float fit(ui_rect r, float aw, float ah) {
@@ -955,7 +964,8 @@ static layout_t choose(float W, float H, float aw, float ah, int n) {
         if (cols > n) cols = n;
         if (cols > 2 && W < 600 * s) cols = 2;
         L[k].kind = k; L[k].rail = rail; L[k].cols = cols; L[k].rows = (n + cols - 1) / cols;
-        top = pad + 44 * s + 8 * s + L[k].rows * 46 * s;
+        L[k].chip_h = (avail - (cols - 1) * 6 * s) / cols < 210 * s ? 50 * s : 40 * s;
+        top = pad + 44 * s + 8 * s + L[k].rows * (L[k].chip_h + 6 * s);
         L[k].top = top;
         L[k].board.x = pad; L[k].board.y = top; L[k].board.w = avail; L[k].board.h = H - top - pad;
     }
@@ -1012,7 +1022,8 @@ void table_draw(void) {
         gx_fill(W - L.rail, 0, L.rail, H, 0x101317, 0.9f, 0);
         title(pad, y, L.rail - 2 * pad);
         y += ib + 14 * s;
-        for (i = 0; i < n; i++) y += player_chip(i, pad, y, L.rail - 2 * pad, (T.clients[i][0] && L.rail > 200 * s ? 58 : 40) * s, 1) + 6 * s;
+        for (i = 0; i < n; i++)
+            y += player_chip(i, pad, y, L.rail - 2 * pad, (L.rail - 2 * pad < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s, 1) + 6 * s;
         tools(W - pad, pad);
         actions(W - L.rail + 4 * s, pad + ib + 16 * s, L.rail - 14 * s, 1, 1, 0);
     } else {
@@ -1021,7 +1032,7 @@ void table_draw(void) {
         title(pad, pad, right - pad - 3 * (ib + 6 * s) - pad);
         tools(L.kind == 1 ? W - pad : W - pad, pad);
         pw = ((right - 2 * pad) - (L.cols - 1) * 6 * s) / L.cols;
-        for (i = 0; i < n; i++) player_chip(i, pad + (i % L.cols) * (pw + 6 * s), y + (i / L.cols) * 46 * s, pw, 40 * s, 1);
+        for (i = 0; i < n; i++) player_chip(i, pad + (i % L.cols) * (pw + 6 * s), y + (i / L.cols) * (L.chip_h + 6 * s), pw, L.chip_h, 1);
         if (L.kind == 1) actions(W - L.rail + 4 * s, pad + ib + 16 * s, L.rail - 14 * s, 1, 1, 0);
         else {
             float bh = b.h, sc2 = fit(b, aw, ah);
