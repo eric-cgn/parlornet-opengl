@@ -632,7 +632,7 @@ static void gw_frame(double now, g_scene *sc) {
         h ^= p->board ^ (p->tw << 1) ^ (p->dw << 2) ^ (p->tl << 3) ^ (p->dl << 4) ^ (p->grid << 5) ^ (p->label_tw << 6) ^ (p->label_tl << 7);
         s_fmt(key, sizeof key, "gw%dx%d:%d:%d", G.bw, G.bh, (int)(h & 0x7fffffff), G.have_ctr ? G.ctr[0] * 100 + G.ctr[1] : 0);
     }
-    sc->view.w = WB(); sc->view.h = tb_seat() >= 0 && G.have_rack ? HALL() : HB(); sc->view.tilt = 7; sc->view.pad = 0.15f; sc->view.z = 0.3f;
+    sc->view.w = WB(); sc->view.h = tb_seat() >= 0 && G.have_rack ? HALL() : HB(); sc->view.tilt = 7; sc->view.pad = 0.15f; sc->view.z = 0.3f; sc->top_room = 1;
     sc->bg = 0x121519;
     it = g_item(sc, GX_BOARD); it->w = WB(); it->h = HB(); it->d = 0.4f; it->b = gx_shade(p->board, -0.4f); it->key = key; it->paint = paint;
     for (y = 1; y <= G.bh; y++) for (x = 1; x <= G.bw; x++) {
@@ -702,4 +702,4 @@ static int gw_animating(double now) { (void)now; return G.anim_now; }
 static void gw_palette(void) { tb_redraw(); }
 
 const game_def g_gridwords = {"gridwords/1", "Grid Words", gw_open, gw_close, gw_view, gw_event, gw_describe, gw_frame, gw_animating,
-                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette, 0};
+                              gw_pointer, gw_key, gw_status, gw_hint, gw_actions, gw_act, 0, 0, gw_palette, 0, 0};

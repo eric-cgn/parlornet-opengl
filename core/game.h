@@ -19,6 +19,7 @@ typedef struct {
     gx_item *items;
     int n, max;
     unsigned bg;
+    int top_room;               /* 1: the board has something at its top edge, so the line about the move goes above it */
 } g_scene;
 /* a new item at the end of the scene, zeroed (or a spare one when the scene is full) */
 gx_item *g_item(g_scene *sc, int type);
@@ -59,6 +60,10 @@ typedef struct {
     void (*palette)(void);                      /* the account's colors or settings changed */
     /* the scroll wheel over the board, in points on the surface; 1 when used (Rummy Tile zooms and pans with it) */
     int (*wheel)(float x, float y, float dx, float dy, int mods);
+    /* how long the table waits after it plays this event before it plays the next, in ms, given how many events are
+     * waiting behind it, so that a long backlog is played faster or not at all; 0 for none. A game with no such
+     * function has every event played as it comes. */
+    int (*event_ms)(const char *text, int backlog);
 } game_def;
 
 /* ---- what the table offers a game ---------------------------------------------------------------------------- */
@@ -80,6 +85,8 @@ int tb_my_turn(void);
 int tb_over(void);
 int tb_started(void);           /* the game is under way (not waiting for players) */
 const tb_common *tb_common_of(void);
+int tb_events_waiting(void);    /* events of the table waiting to be played back, for the tests */
+int bg_event_ms(const char *text, int backlog);
 /* a move: MOV table tokens; the reply's events and the next view are taken, and done (which may be 0) gets the
  * final line; a refusal is shown as a note */
 typedef void (*tb_done_fn)(const char *final);

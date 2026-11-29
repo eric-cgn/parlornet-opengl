@@ -164,6 +164,9 @@ static void table(void) {
     CHECK(sent("SIN 7 0"));
     feed("OK\n");
     CHECK(sent("NOTE 7") && sent("TRN 7 0"));
+    /* the history is read: the table and its view are asked for again, in case it changed while it opened */
+    feed("TAB 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    feed(VIEW_ROLL);
     feed("OK\nOK\n");                      /* no notes, no turns */
     CHECK(pn_proto_waiting() == 0);
     pn_frame();
@@ -185,6 +188,8 @@ static void table(void) {
     CHECK(sent("MOV 7 13-8"));
     feed("EVT 7 6 STEP 0 13 8\nOK done\n");
     feed(VIEW_DONE);
+    np_now += 2000;                        /* the step's checker lands, and the view that waited for it is taken */
+    pn_frame();
     pn_frame();
     np_nsent = 0;
     pn_key(PN_K_ENTER, 0, 0);
@@ -266,6 +271,85 @@ static void stack_numbers(void) {
     CHECK(bg_stack_number(8, 1) == 0 && bg_stack_number(9, 1) == 2);      /* the bar has a little less room */
 }
 
+/* A table that fills while it opens: the first reading says it is open, and the history that follows says the bot
+ * sat down and the game started. The screen asks the table again, follows it, and never offers the bot to a table
+ * that is not open. */
+static int count_sent(const char *line) { int i, n = 0; for (i = 0; i < np_nsent; i++) if (!strcmp(np_sent[i], line)) n++; return n; }
+static void table_fills_while_opening(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    app_go("#/table/9");
+    feed("TAB 9 backgammon/1 standard 1/2 open ann,- turn=86400 bot=0\nOK\n");
+    CHECK(sent("VUE 9 GMTC"));
+    feed("V 9 3\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Waiting for players\nOK\n");
+    CHECK(sent("SIN 9 0") && !tb_started());
+    np_nsent = 0;
+    feed("EVT 9 1 JOIN 1 bot\nEVT 9 2 START\nOK\n");
+    CHECK(count_sent("LST") == 1 && sent("VUE 9 GMTC"));     /* the history changed the table: it is read again */
+    feed("TAB 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    feed("V 9 4\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\nCA 1 0\nOK\n");
+    np_now += 2000;
+    pn_frame();
+    pn_frame();
+    CHECK(tb_started());
+    /* a refusal of an invitation reads the table again, as a waiting table does every second */
+    np_nsent = 0;
+    pn_timer(T_POLL);
+    CHECK(count_sent("LST") == 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
+/* The other player's turn is played back one event after another, the dice first and then each step, and the view
+ * that follows waits for the last of them, so the turn never jumps to its result. */
+static void opponent_turn(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(bg_event_ms("STEP 1 24 18", 0) == 480 && bg_event_ms("STEP 0 24 18", 0) == 0);    /* the other player's step takes time, our own none */
+    CHECK(bg_event_ms("STEP 1 24 18", 6) < 480 && bg_event_ms("STEP 1 24 18", 12) == 0);    /* a backlog is played faster, then not shown */
+    CHECK(bg_event_ms("ROLL 1 3 1", 0) > 1000 && bg_event_ms("ROLL 1 3 1", 9) == 0);
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("SIN 9"));
+    feed("EVT 9 10 ROLL 1 3 1\nEVT 9 11 STEP 1 1 4\nEVT 9 12 STEP 1 1 2\nEVT 9 13 TURN 0\nOK\n");
+    CHECK(tb_events_waiting() == 4);
+    feed("OK\n");                                         /* the turns, asked for first */
+    feed("V 9 9\nP 1 -1 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\nCA 1 0\nOK\n");
+    pn_frame();                                         /* the roll */
+    CHECK(tb_events_waiting() == 3 && !tb_my_turn());
+    np_now += 600;
+    pn_frame();
+    CHECK(tb_events_waiting() == 3);                    /* the dice are still tumbling */
+    np_now += 700;
+    pn_frame();                                         /* the first step */
+    CHECK(tb_events_waiting() == 2 && !tb_my_turn());
+    np_now += 500;
+    pn_frame();                                         /* the second */
+    CHECK(tb_events_waiting() == 1 && !tb_my_turn());
+    np_now += 500;
+    pn_frame();                                         /* the turn passes, and the view that waited is taken */
+    CHECK(tb_events_waiting() == 0 && tb_my_turn());
+    while (pn_proto_waiting()) feed("OK\n");
+    /* the end of the game is announced after the last step is played and the view that follows it is in */
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    feed("EVT 9 14 STEP 1 1 3\nEVT 9 15 END win 1 1 single\nOK\n");
+    feed("OK\n");                                         /* the turns */
+    feed("TAB 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");    /* the end changes the table */
+    pn_frame();                                         /* the step */
+    CHECK(tb_events_waiting() == 1 && !tb_over());
+    np_now += 500;
+    pn_frame();                                         /* the end is reached, but the view after it is not in yet */
+    CHECK(tb_events_waiting() == 0 && !tb_over());
+    feed("V 9 10\nP 1 0 0 -1 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW -\nQ over\nS Game over: bot wins\nOK\n");
+    pn_frame();
+    pn_frame();
+    CHECK(tb_over());
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
 /* A table of a game Play has no board for: it says so, and asks for no view's moves */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
@@ -286,6 +370,8 @@ int main(void) {
     connecting();
     table();
     chat_commands();
+    table_fills_while_opening();
+    opponent_turn();
     stack_numbers();
     coming_soon();
     if (fails) { printf("%d failed\n", fails); return 1; }

@@ -260,4 +260,4 @@ static int rv_actions(g_action *a, char *line, int size) {
 static unsigned rv_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 
 const game_def g_reversi = {"reversi/1", "Reversi", rv_open, rv_close, rv_view, rv_event, rv_describe, rv_frame, rv_animating,
-                            rv_pointer, rv_key, rv_status, rv_hint, rv_actions, 0, rv_seat_color, 0, 0, 0};
+                            rv_pointer, rv_key, rv_status, rv_hint, rv_actions, 0, rv_seat_color, 0, 0, 0, 0};

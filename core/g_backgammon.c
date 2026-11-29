@@ -62,7 +62,7 @@ static struct {
     float dx, dy, sx, sy;
     char drag_from[8];
     int offer_menu;
-    double next_at;
+    int ev_used[4], nev_used;   /* the pips of the steps played back since the roll, to gray the dice as they are used */
     /* checkers flying in: the stack's key and where the top one comes from */
     struct { char key[8]; float x, y; double start, dur; } fly[8];
     int nfly;
@@ -199,11 +199,47 @@ static void bg_view(int n, const char **lines) {
     B.turn = turn;
     s_cpy(B.phase, phase, sizeof B.phase);
     B.shown = B.m;
-    B.nfly = 0;
+    {
+        /* a checker still in flight keeps flying to a place the view agrees it is in */
+        int f, g = 0;
+        for (f = 0; f < B.nfly; f++) if (count(&B.shown, B.fly[f].key) > 0) B.fly[g++] = B.fly[f];
+        B.nfly = g;
+    }
+    B.nev_used = 0;
     if (new_turn) { B.sel[0] = 0; B.kbd[0] = 0; B.aimed = 0; B.offer_menu = 0; }
     if (!(s_eq(B.phase, "move") && tb_my_turn())) B.done = 0;
     if (s_eq(B.phase, "move") && tb_my_turn() && !B.nmoves && !B.ndice) B.done = 1;
     if (!B.have_dice && B.has_rolled) { B.have_dice = 1; B.dice_seat = B.turn; B.dice_vals[0] = B.rolled[0]; B.dice_vals[1] = B.rolled[1]; B.dice_dur = 0; }
+}
+
+/* the pips a step uses: how far it goes, counting the bar as before the first point and off as past the last */
+static int pos_of(int seat, const char *x) {
+    if (s_eq(x, "bar")) return seat == 0 ? 25 : 0;
+    if (s_eq(x, "off")) return seat == 0 ? 0 : 25;
+    return (int)s_num(x);
+}
+static int step_pips(int seat, const char *from, const char *to) {
+    int d = pos_of(seat, to) - pos_of(seat, from);
+    return seat == 0 ? -d : d;
+}
+/* how long the table waits after an event of a turn before it plays the next: a roll while the dice tumble, a
+ * step while its checker flies, and nothing for what this player did, which is on the screen already. Past a few
+ * events waiting, the steps come faster, and past many they are not shown moving. */
+int bg_event_ms(const char *text, int backlog) {
+    s_words w;
+    const char *k;
+    int s;
+    if (!tb_motion()) return 0;
+    s_split(&w, text);
+    k = s_word(&w, 0);
+    s = s_eq(k, "OPEN") ? -2 : (int)s_num(s_word(&w, 1));
+    if (s == tb_seat()) return 0;
+    if (s_eq(k, "ROLL") || s_eq(k, "OPEN")) return backlog >= 8 ? 0 : backlog >= 4 ? 400 : 1150;
+    if (s_eq(k, "STEP") || s_eq(k, "UNDO")) {
+        int hit = s_eq(s_word(&w, 4), "HIT") ? 250 : 0;
+        return backlog >= 10 ? 0 : backlog >= 5 ? 130 + hit / 2 : 480 + hit;
+    }
+    return 0;
 }
 
 static void bg_event(const char *text, int quiet) {
@@ -218,21 +254,23 @@ static void bg_event(const char *text, int quiet) {
         B.dice_seat = open ? -1 : (int)s_num(s_word(&w, 1));
         B.dice_vals[0] = (int)s_num(s_word(&w, open ? 1 : 2)); B.dice_vals[1] = (int)s_num(s_word(&w, open ? 2 : 3));
         B.dice_start = now; B.dice_dur = quiet || !tb_motion() ? 0 : 950;
+        B.nev_used = 0;
         for (i = 0; i < 2; i++) { B.spin[i] = tumble() * 6; B.axis[i][0] = tumble() - 0.5f; B.axis[i][1] = tumble() - 0.5f; B.axis[i][2] = tumble(); }
         if (!quiet) tb_sound(PF_SND_DICE);
     } else if ((s_eq(k, "STEP") || s_eq(k, "UNDO")) && !quiet) {
-        /* steps that come together are played one after another */
+        /* the table plays the steps of a turn one after another (bg_event_ms), so each flies as it comes */
         int s = (int)s_num(s_word(&w, 1));
-        double delay = B.next_at - now > 0 ? B.next_at - now : 0;
         char a[8], b[8];
-        B.next_at = now + delay + 460;
-        if (s_eq(k, "UNDO")) { key_of(s, s_word(&w, 3), a); key_of(s, s_word(&w, 2), b); fly(s, a, b, delay); }
-        else {
-            if (s_eq(s_word(&w, 4), "HIT")) { key_of(1 - s, s_word(&w, 3), a); s_fmt(b, 8, "bar%d", 1 - s); fly(1 - s, a, b, delay + 250); }
-            key_of(s, s_word(&w, 2), a); key_of(s, s_word(&w, 3), b); fly(s, a, b, delay);
+        if (s_eq(k, "UNDO")) {
+            key_of(s, s_word(&w, 3), a); key_of(s, s_word(&w, 2), b); fly(s, a, b, 0);
+            if (B.nev_used) B.nev_used--;
+        } else {
+            if (s_eq(s_word(&w, 4), "HIT")) { key_of(1 - s, s_word(&w, 3), a); s_fmt(b, 8, "bar%d", 1 - s); fly(1 - s, a, b, 250); }
+            key_of(s, s_word(&w, 2), a); key_of(s, s_word(&w, 3), b); fly(s, a, b, 0);
+            if (B.nev_used < 4) B.ev_used[B.nev_used++] = step_pips(s, s_word(&w, 2), s_word(&w, 3));
         }
         tb_sound(PF_SND_PLACE);
-    }
+    } else if (s_eq(k, "TURN")) B.nev_used = 0;
     tb_redraw();
 }
 
@@ -631,12 +669,19 @@ static int dice_shown(die_t *out) {
     /* the dice still to play (D) matched to the dice rolled by their pips: a die not matched was used */
     same = B.has_rolled && ((dv[0] < dv[1] ? dv[0] : dv[1]) == (B.rolled[0] < B.rolled[1] ? B.rolled[0] : B.rolled[1])) &&
            ((dv[0] > dv[1] ? dv[0] : dv[1]) == (B.rolled[0] > B.rolled[1] ? B.rolled[0] : B.rolled[1]));
-    if (!same || !s_eq(B.phase, "move")) return k;
-    for (i = 0; i < nl; i++) left[i] = B.dice[i];
-    for (i = k - 1; i >= 0; i--) {
-        int j, at = -1;
-        for (j = 0; j < nl; j++) if (left[j] == out[i].n) { at = j; break; }
-        if (at >= 0) { left[at] = left[nl - 1]; nl--; } else out[i].used = 1;
+    if (same && s_eq(B.phase, "move")) {
+        for (i = 0; i < nl; i++) left[i] = B.dice[i];
+        for (i = k - 1; i >= 0; i--) {
+            int j, at = -1;
+            for (j = 0; j < nl; j++) if (left[j] == out[i].n) { at = j; break; }
+            if (at >= 0) { left[at] = left[nl - 1]; nl--; } else out[i].used = 1;
+        }
+    }
+    /* the steps played back since the roll gray their dice one at a time, ahead of the view that says so */
+    for (i = 0; i < B.nev_used; i++) {
+        int j, best = -1;
+        for (j = 0; j < k; j++) if (!out[j].used && out[j].n >= B.ev_used[i] && (best < 0 || out[j].n < out[best].n)) best = j;
+        if (best >= 0) out[best].used = 1;
     }
     return k;
 }
@@ -809,4 +854,4 @@ static unsigned bg_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 static void bg_palette(void) { tb_redraw(); }
 
 const game_def g_backgammon = {"backgammon/1", "Backgammon", bg_open, bg_close, bg_view, bg_event, bg_describe, bg_frame, bg_animating,
-                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0};
+                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0, bg_event_ms};

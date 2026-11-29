@@ -1622,7 +1622,7 @@ static void rt_frame(double now, g_scene *sc) {
     z = cam();
     R.animating = 0;
     sc->bg = BG;
-    sc->view.w = o->W; sc->view.h = o->H > o->Hf ? o->H : o->Hf; sc->view.pad = 0.15f; sc->view.tilt = 3; sc->view.z = 0.3f;
+    sc->view.w = o->W; sc->view.h = o->H > o->Hf ? o->H : o->Hf; sc->view.pad = 0.15f; sc->view.tilt = 3; sc->view.z = 0.3f; sc->top_room = 1;
     sc->view.win = 1; sc->view.wx = z.wx; sc->view.wy = z.wy; sc->view.ww = z.ww; sc->view.wh = z.wh;
     /* the table is a slab in its color with a darker rim, and its edges are shaded */
     {
@@ -1817,4 +1817,4 @@ static void rt_overlay(float x, float y, float w, float h) {
 static void rt_palette(void) { R.have_layout = 0; tb_redraw(); }
 
 const game_def g_rummytile = {"rummytile/1", "Rummy Tile Classic", rt_open, rt_close, rt_view, rt_event, rt_describe, rt_frame, rt_animating,
-                              rt_pointer, rt_key, rt_status, rt_hint, rt_actions, rt_act, 0, rt_overlay, rt_palette, rt_wheel};
+                              rt_pointer, rt_key, rt_status, rt_hint, rt_actions, rt_act, 0, rt_overlay, rt_palette, rt_wheel, 0};
