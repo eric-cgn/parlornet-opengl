@@ -87,6 +87,8 @@ void ui_unclip(void);
  * only it takes input. */
 ui_rect ui_modal_begin(int id, float w, float h, const char *title, int *closed);
 void ui_modal_end(void);
+void ui_raise(void);
+void ui_lower(void);
 
 /* the board's rectangle: pointer events over it go to the handler, in points from the surface's top left */
 typedef void (*ui_board_fn)(int kind, float x, float y, int id, int touch, int mods);

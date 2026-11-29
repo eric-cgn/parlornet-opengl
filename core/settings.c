@@ -100,6 +100,7 @@ void settings_open(void) {
     T.edit[0] = T.edit[1] = -1;
     T.msg[0] = 0; T.push_msg[0] = 0; T.kinds_known = 0;
     T.push_state = -1;
+    if (A.me[0]) safety_settings_ask();
     if (A.me[0] && pf_has(PF_PUSH)) {
         s_cpy(line, "PRF GET notify", sizeof line);
         pn_req(line, on_notify, GEN(T.gen));
@@ -377,6 +378,7 @@ void settings_draw(void) {
         y += section("Rummy Tile colors", x, y, iw);
         y += ui_para("Kept with your account. Each number is drawn in its tile's color. If the colors are hard to tell apart, try Color-blind safe or High contrast.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
         y += colors(PAL_RT, x, y, iw) + 8 * s;
+        y += safety_settings(x, y, iw, 1) + 8 * s;
         if (!A.auth_none) {
             y += section("Your account", x, y, iw);
             if (ui_button(ui_id("set", 9), x, y, 200 * s, 42 * s, "Change the password", UI_PLAIN, 1)) { T.up = 0; auth_change_password(); }
@@ -384,7 +386,8 @@ void settings_draw(void) {
         }
     }
     if (A.terms[0]) {
-        if (ui_link(ui_id("set", 12), x, y + 12 * s, "Terms and privacy", 14.5f * s)) pf_open_url(A.terms);
+        if (ui_link(ui_id("set", 12), x, y + 12 * s, "Terms and privacy", 14.5f * s)) app_show_terms();
+        if (ui_link(ui_id("set", 13), x + gx_measure("Terms and privacy", 14.5f * s, 600) + 20 * s, y + 12 * s, "The page on the web", 14.5f * s)) pf_open_url(A.terms);
         y += 34 * s;
     }
     if (T.msg[0]) y += ui_para(T.msg, x, y, iw, 14.5f * s, 400, UI_DANGER, 1);

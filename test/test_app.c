@@ -17,6 +17,7 @@
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+static int press(const char *label);
 static void feed(const char *s) { pn_conn_bytes(s, (int)strlen(s)); }
 static int sent(const char *line) { int i; for (i = 0; i < np_nsent; i++) if (!strcmp(np_sent[i], line)) return i + 1; return 0; }
 
@@ -88,10 +89,11 @@ static void connecting(void) {
     np_nsent = 0;
     pn_start();
     feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    CHECK(sent("CAN text,secret,yn,info,more") == 1);     /* first: what the sign-in steps may be */
     CHECK(sent("CLI PROG ParlorNet Play") && sent("MOTD"));
     CHECK(!strcmp(A.terms, "http://example.test:6500/terms.htm"));
     CHECK(!sent("SES"));
-    feed("OK\nMOTD Hello.\nOK\n");
+    feed("OK\nOK\nMOTD Hello.\nOK\n");
     CHECK(sent("SES") > sent("MOTD"));
     CHECK(!strcmp(A.motd, "Hello.") && A.server[0] == 't');
     feed("ERR NOSESSION no session to resume\n");
@@ -146,6 +148,45 @@ static void plain_link(void) {
     CHECK(!strcmp(np_url, "http://example.test:6500/welcome.htm"));
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
+}
+
+/* The agreement question at sign-up: a text question with its explanation in lines of their own, kept when the server asks
+ * again, and the terms read through "show" in a window that scrolls. */
+static void agreement(void) {
+    const char *lines = "13 or older and agree\nto the terms and privacy statement.\nYou can read them at:\nhttps://games.example.org/terms.htm";
+    while (pn_proto_waiting()) feed("OK\n");
+    A.me[0] = 0;
+    signin_show("", 0);
+    pn_frame();
+    np_nsent = 0;
+    pn_cred_submit("cy", "Swordfish 1997");
+    CHECK(sent("USER cy"));
+    feed("INF You must be 13 or older and agree\nINF to the terms and privacy statement.\nINF You can read them at:\nINF https://games.example.org/terms.htm\nASK agree Type_yes_to_agree,_or_show\n");
+    pn_frame();
+    CHECK(strstr(auth_info(), lines) != 0);                 /* each INF line stays a line of its own */
+    /* a wrong answer is asked again, and a question that comes with no lines keeps the ones it had */
+    np_nsent = 0;
+    CHECK(press("Type yes to agree, or show"));
+    pn_text("maybe", 5);
+    CHECK(press("Continue"));
+    CHECK(sent("AUT agree maybe"));
+    feed("ASK agree Type_yes_to_agree,_or_show\n");
+    pn_frame();
+    CHECK(strstr(auth_info(), lines) != 0);
+    /* the terms are read through show, in a window that scrolls, and the question is still there after it */
+    np_nsent = 0;
+    CHECK(press("Read the terms"));
+    CHECK(sent("AUT agree show"));
+    feed("TXT Terms of use\nTXT\nTXT This server keeps sign-up emails.\nINF You must be 13 or older and agree\nINF to the terms and privacy statement.\nASK agree Type_yes_to_agree,_or_show\n");
+    pn_frame();
+    CHECK(app_text_is_open());
+    pn_key(PN_K_ESC, 0, 0);                              /* the typing in the question's box, then the window */
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    pn_frame();
+    CHECK(!app_text_is_open());
+    CHECK(strstr(auth_info(), "13 or older and agree\nto the terms and privacy statement.") != 0);
+    CHECK(gl_errors == 0);
 }
 
 /* A Backgammon table: Enter rolls at the start of a turn, never ends a turn while a step is left, and is Done once
@@ -235,7 +276,7 @@ static void chat_commands(void) {
     CHECK(press("Table talk"));
     pn_frame();
     np_nsent = 0;
-    CHECK(press("Report"));
+    CHECK(press("Say something"));
     pn_text("/report he was rude", 19);
     pn_key(PN_K_ENTER, 0, 1);
     pn_frame();
@@ -384,7 +425,7 @@ static void chat_modes(void) {
     pn_frame();
     CHECK(press("Table talk"));
     pn_frame();
-    CHECK(!press("Say something") && !press("Report"));           /* no typing box, no keyboard */
+    CHECK(!press("Say something"));                                  /* no typing box, no keyboard */
     CHECK(press("Say a phrase"));
     pn_frame();
     np_nsent = 0;
@@ -405,6 +446,93 @@ static void chat_modes(void) {
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
     while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
+/* Safety: the report window sends the reason as RPM lines and then RPT, whatever the chat mode, ignoring and the privacy
+ * options are asked for and set, a refusal of a chat line is shown to the player, and a long answer to a command opens
+ * a window that scrolls. */
+static void safety(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    /* the report, from the chat window in preset mode */
+    A.chat_mode = APP_CHAT_PRESET;
+    pn_frame();
+    CHECK(press("Table talk"));
+    pn_frame();
+    CHECK(press("Report"));
+    pn_frame();
+    CHECK(app_report_is_open());
+    CHECK(press("The player this is about"));
+    pn_text("bob", 3);
+    CHECK(press("What happened"));
+    pn_text("he was rude to me all game", 26);
+    np_nsent = 0;
+    CHECK(press("Send"));
+    CHECK(sent("RPM he was rude to me all game") && sent("RPT 9 bob"));
+    feed("OK\nOK\n");
+    pn_frame();
+    pn_key(PN_K_ESC, 0, 0);                              /* ends the typing */
+    pn_key(PN_K_ESC, 0, 0);                              /* closes the report */
+    pn_frame();
+    pn_frame();
+    CHECK(!app_report_is_open());
+    /* a refused chat line, in open mode */
+    A.chat_mode = APP_CHAT_OPEN;
+    app_ask_chat();
+    feed("CHL MODE open\nOK 0\n");
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_frame();
+    if (!press("Say something")) { CHECK(press("Table talk")); pn_frame(); }
+    CHECK(press("Say something"));
+    pn_text("hello", 5);
+    np_nsent = 0;
+    pn_key(PN_K_ENTER, 0, 1);
+    pn_frame();
+    CHECK(sent("CHT 9 hello"));
+    feed("ERR MUTED Your chat is turned off.\n");
+    pn_frame();
+    CHECK(strstr(tb_chat_note(), "chat is turned off") != 0);
+    /* a long answer to a command is read in a window that scrolls */
+    CHECK(press("Say something"));
+    pn_text("/phrases", 8);
+    pn_key(PN_K_ENTER, 0, 1);
+    pn_frame();
+    feed("OK\n");                                         /* what polling asked for first */
+    feed("INF 1 Hello!  2 Good luck!  3 Have fun!\nINF 4 Thanks for the game!  5 Your turn.\nINF 6 Take your time.\nOK\n");
+    pn_frame();
+    CHECK(app_text_is_open());
+    pn_key(PN_K_ESC, 0, 0);                              /* the first Escape ends the typing in the chat line */
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    pn_frame();
+    CHECK(!app_text_is_open());
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    /* ignoring, and the privacy options in Settings */
+    np_nsent = 0;
+    app_ignore_set("bob", 1);
+    CHECK(sent("IGN ADD bob"));
+    feed("OK\n");
+    CHECK(sent("IGN LST"));
+    feed("IGN bob\nOK 1\n");
+    CHECK(app_ignored("bob") && !app_ignored("cy"));
+    np_nsent = 0;
+    settings_open();
+    CHECK(sent("PRV") && sent("IGN LST"));
+    feed("PRV invites.known off\nPRV stats.hidden off\nOK\n");
+    feed("IGN bob\nOK 1\n");
+    pn_frame();
+    pn_frame();
+    np_nsent = 0;
+    CHECK(press("Hide my statistics from other players"));
+    CHECK(sent("PRV SET stats.hidden on"));
+    CHECK(press("Stop ignoring"));
+    CHECK(sent("IGN DEL bob"));
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
     CHECK(gl_errors == 0);
 }
 
@@ -431,8 +559,10 @@ int main(void) {
     table_fills_while_opening();
     opponent_turn();
     chat_modes();
+    safety();
     stack_numbers();
     coming_soon();
+    agreement();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;
