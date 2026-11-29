@@ -51,8 +51,8 @@ static struct { int id; float y, max, top, h; } scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
 
 #define MIRROR (HITS * 48)
-static char mirror[2][MIRROR];
-static int mirror_cur;
+static char mirror_a[MIRROR], mirror_b[MIRROR];
+static char *mirror_sent = mirror_a, *mirror_next = mirror_b;     /* the list the platform has, and the next */
 
 int ui_id(const char *name, int n) {
     unsigned h = 2166136261u;
@@ -386,23 +386,26 @@ static hit *find(int id) {
 /* The focusable widgets of the top layer, as lines for the platform's hidden copy (pf_mirror), sent when they
  * changed. */
 static void send_mirror(void) {
-    int i, tl = top_layer, o = 0;
-    char *m = mirror[mirror_cur ^ 1];
+    int i, tl = top_layer;
+    size_t o = 0;
+    char *m = mirror_next;
     m[0] = 0;
     for (i = 0; i < nhits[cur]; i++) {
         hit *t = &hits[cur][i];
         char line[96];
+        size_t len;
         int j, dup = 0;
         if (t->layer != tl || !t->focusable || !t->label[0]) continue;
         for (j = 0; j < i && !dup; j++) dup = hits[cur][j].id == t->id;
         if (dup) continue;
         s_fmt(line, sizeof line, "%d %c %s\n", t->id, t->kind == K_FIELD ? 'f' : t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' :
               t->check == 2 ? 'C' : t->check == 1 ? 'c' : 'b', t->label);
-        if (o + (int)strlen(line) >= MIRROR - 1) break;
-        strcpy(m + o, line);
-        o += (int)strlen(line);
+        len = strlen(line);
+        if (o + len >= MIRROR) break;
+        memcpy(m + o, line, len + 1);
+        o += len;
     }
-    if (strcmp(m, mirror[mirror_cur])) { mirror_cur ^= 1; pf_mirror(mirror[mirror_cur]); }
+    if (strcmp(m, mirror_sent)) { mirror_next = mirror_sent; mirror_sent = m; pf_mirror(m); }
 }
 
 void ui_end(void) {
