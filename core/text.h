@@ -48,4 +48,9 @@ void tx_reset(void);
 /* on: the atlases come from the bitmap face in testfont.c, the same on every platform (for the pixel references) */
 void tx_test_font(int on);
 
+/* bytes of glyph atlas textures held */
+long tx_bytes(void);
+int tx_count(void);                     /* how many atlases, and the largest one's size */
+void tx_largest(int *w, int *h);
+
 #endif

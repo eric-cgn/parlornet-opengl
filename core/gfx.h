@@ -88,6 +88,12 @@ void gx_die_face(int n, float spin, float *q);
 void gx_quat(float ax, float ay, float az, float angle, float *q);
 void gx_qmul(const float *a, const float *b, float *o);
 
+/* what a frame cost, for the budget in docs/platform.md and for the debug line: draw calls, vertices and triangles
+ * sent, an estimate of the pixels filled with overdraw counted (rectangles and glyphs exactly, a mesh by the box its
+ * corners cover, shaded at 55%), and the bytes of textures held. gx_stats_last is the last frame that ended. */
+typedef struct { long calls, verts, tris, px, tex_bytes; int ntex, tex_w, tex_h; } gx_stats;    /* ntex: textures alive; tex_w, tex_h: the largest */
+const gx_stats *gx_stats_last(void);
+
 /* colors */
 unsigned gx_shade(unsigned rgb, float t);       /* t > 0 lighter, t < 0 darker */
 unsigned gx_mix(unsigned a, unsigned b, float t);
