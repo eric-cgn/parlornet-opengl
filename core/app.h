@@ -40,6 +40,7 @@ typedef struct {
     /* the server's clock: its time (seconds since 1970) when pf_now_ms() was at_ms */
     double srv_secs, srv_at;
     int narrow;                 /* a phone held upright or a narrow window */
+    int hidden;                 /* the program is out of sight: polling waits */
 } app_t;
 extern app_t A;
 

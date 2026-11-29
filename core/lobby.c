@@ -12,6 +12,7 @@
 #include "str.h"
 #include "app.h"
 #include "lists.h"
+#include "game.h"
 
 #define FEED_SECS 45
 
@@ -33,7 +34,7 @@ static struct {
     lst_score top[50];
     int ntop, top_none, top_count;
     /* the form */
-    int pick, rules, players, turn, priv, bot, busy;
+    int pick, rules, players, turn, priv, nobot, busy, ready;    /* nobot: Play the bot unchecked */
     char msg[160];
     int score_game;             /* the leaderboard's game: 0 all, else 1 + its index among the games */
 } L;
@@ -131,6 +132,7 @@ static void ask_lobby(void) {
 
 void lobby_open(int screen) {
     int was = A.screen;
+    if (!L.ready) { L.ready = 1; L.turn = 3; }      /* a day a turn */
     A.screen = screen;
     if (was != screen) { L.gen++; L.feed_at = 0; L.top_at = 0; L.nfeed = 0; L.ntop = 0; L.feed_none = 0; L.top_none = 0; ui_focus(0); }
     if (screen == SC_LOBBY) { ask_lobby(); pf_timer(T_LOBBY, 4000); pf_label("ParlorNet Play. The lobby."); }
@@ -197,7 +199,6 @@ static int distinct(int *out) {
     }
     return n;
 }
-static int has_board(const char *key);
 static void start_table(void) {
     int idx[APP_GAMES], n = distinct(idx), i, k = 0, g, players;
     char line[96];
@@ -212,7 +213,7 @@ static void start_table(void) {
     s_fmt(line, sizeof line, "NEW %s %s turn=%s", base->key, rules[g]->rules, TURN_VAL[L.turn]);
     if (L.priv) s_cat(line, " vis=private", sizeof line);
     if (base->max > base->min) { s_cat(line, " players=", sizeof line); s_cati(line, players, sizeof line); }
-    new_bots = L.bot ? players - 1 : 0;
+    new_bots = !L.nobot ? players - 1 : 0;
     L.busy = 1; L.msg[0] = 0;
     pn_req(line, on_new, GEN(L.gen));
 }
@@ -259,9 +260,6 @@ static float feed_list(float x, float y, float w, int n, float size, int compact
     return y - y0;
 }
 
-static int has_board(const char *key) {
-    return s_eq(key, "reversi/1") || s_eq(key, "backgammon/1") || s_eq(key, "gridwords/1") || s_eq(key, "cannonfire/1") || s_eq(key, "rummytile/1");
-}
 
 /* a row of choices, one of them chosen; returns the new choice, wrapping as it needs */
 static float choices(int base, const char **names, int n, int *chosen, float x, float y, float w) {
@@ -355,18 +353,15 @@ static float new_card(float x, float y, float w) {
         if (g->min == g->max) s_fmt(sub, sizeof sub, "%d players", g->min); else s_fmt(sub, sizeof sub, "%d-%d players", g->min, g->max);
         if (ui_button(ui_id("game", i), cx, cy, gw, gh, "", L.pick == i ? UI_ON : UI_PLAIN, 1)) { L.pick = i; L.rules = 0; L.players = 0; }
         gx_text(g->name, cx + 12 * s, cy + 20 * s, 15 * s, 600, UI_INK, 1, GX_LEFT);
-        {
-            float bx = cx + 12 * s + gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 1, GX_LEFT) + 6 * s;
-            if (!has_board(g->key)) badge("unfinished", bx, cy + 40 * s, 0x3b3324, 0xf0d9a8);
-        }
+        gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 1, GX_LEFT);
     }
     top += ((n + per - 1) / per) * (gh + 8 * s) + 6 * s;
     if (n) {
         base = &A.gam[idx[L.pick]];
         for (i = 0; i < A.ngam && k < 8; i++) if (s_eq(A.gam[i].key, base->key)) rules[k++] = &A.gam[i];
-        if (!has_board(base->key))
-            top += ui_para(A.classic[0] ? "This game is unfinished in Play: its table shows the game's view as text, with its moves as buttons and a link to its classic page, which has the full board."
-                                        : "This game is unfinished in Play: its table shows the game's view as text, with its moves as buttons.",
+        if (!game_for(base->key))
+            top += ui_para(A.classic[0] ? "Play shows this game as text, with its moves as buttons. Its classic page has the full board."
+                                        : "Play shows this game as text, with its moves as buttons.",
                            ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 8 * s;
         if (k > 1) {
             const char *names[8];
@@ -389,8 +384,8 @@ static float new_card(float x, float y, float w) {
         top += 22 * s;
         top += choices(3, TURN_NAME, 6, &L.turn, ix, top, iw) + 10 * s;
         if (ui_check(ui_id("new", 1), ix, top, 260 * s, "Private (by invitation)", L.priv)) L.priv = !L.priv;
-        if (iw > 520 * s) { if (ui_check(ui_id("new", 2), ix + 270 * s, top, 200 * s, "Play the bot", L.bot)) L.bot = !L.bot; top += 40 * s; }
-        else { top += 38 * s; if (ui_check(ui_id("new", 2), ix, top, 200 * s, "Play the bot", L.bot)) L.bot = !L.bot; top += 40 * s; }
+        if (iw > 520 * s) { if (ui_check(ui_id("new", 2), ix + 270 * s, top, 200 * s, "Play the bot", !L.nobot)) L.nobot = !L.nobot; top += 40 * s; }
+        else { top += 38 * s; if (ui_check(ui_id("new", 2), ix, top, 200 * s, "Play the bot", !L.nobot)) L.nobot = !L.nobot; top += 40 * s; }
         top += 6 * s;
         if (ui_button(ui_id("new", 3), ix, top, 200 * s, 44 * s, L.busy ? "Starting" TX_ELLIPSIS : "Start the table", UI_PRIMARY, !L.busy)) start_table();
         top += 44 * s;

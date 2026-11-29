@@ -395,7 +395,7 @@ void pn_conn_down(void) {
 void app_reconnect(void) { quiet = 1; pf_conn_close(); }
 
 void pn_resize(void) { pf_redraw(); }
-void pn_visible(int shown) { if (shown) { lobby_visible(); pf_redraw(); } }
+void pn_visible(int shown) { A.hidden = !shown; if (shown) { lobby_visible(); pf_redraw(); } }
 void pn_text(const char *value, int caret) { ui_text_input(value, caret); }
 void pn_mirror(int id, int press) { ui_mirror(id, press); }
 void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
