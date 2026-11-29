@@ -380,6 +380,10 @@ void settings_draw(void) {
             y += 50 * s;
         }
     }
+    if (A.terms[0]) {
+        if (ui_link(ui_id("set", 12), x, y + 12 * s, "Terms and privacy", 14.5f * s)) pf_open_url(A.terms);
+        y += 34 * s;
+    }
     if (T.msg[0]) y += ui_para(T.msg, x, y, iw, 14.5f * s, 400, UI_DANGER, 1);
     {
         float c = y - (in.y + off);

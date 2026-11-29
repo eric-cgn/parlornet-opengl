@@ -26,6 +26,11 @@ var PnWeb = {
     start: function () {
       var cv = PNW.cv = document.getElementById("pn");
       PNW.live = document.getElementById("pn-live");
+      // the link to the plain web pages goes to the server's web site, whose address the server put in the page
+      Array.prototype.forEach.call(document.getElementsByClassName("pn-plain"), function (a) {
+        var base = PNW.meta("pn-classic");
+        if (base) a.href = base + "welcome.htm"; else a.hidden = true;
+      });
       try { PNGL.init(cv); }
       catch (e) { cv.hidden = true; document.getElementById("pn-nogl").hidden = false; return; }
       cv.addEventListener("contextmenu", function (e) { e.preventDefault(); });
@@ -384,6 +389,7 @@ var PnWeb = {
         e.tabIndex = -1;
         e.setAttribute("data-k", kind);
         if (kind === "g") e.setAttribute("role", "application");
+        else if (kind === "l") e.setAttribute("role", "link");
         else if (kind === "c" || kind === "C") e.setAttribute("role", "checkbox");
         else if (kind === "f") e.setAttribute("role", "textbox");
         else if (kind === "s") e.setAttribute("role", "slider");
@@ -403,11 +409,12 @@ var PnWeb = {
   pf_cursor: function (k) {
     PNW.cv.style.cursor = ["default", "pointer", "grab", "grabbing", "crosshair", "text"][k] || "default";
   },
-  // ---- what the page was told: the classic pages' address (meta pn-classic), and less motion ----
+  // ---- what the page was told: the classic pages' address (meta pn-classic), the terms page's (pn-terms), and less motion ----
   pf_param__deps: ['$PNW'],
   pf_param: function (n, out, size) {
     var name = UTF8ToString(n), v = null;
     if (name === "classic") v = PNW.meta("pn-classic") || null;
+    else if (name === "terms") v = PNW.meta("pn-terms") || null;
     else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;
     if (v === null) return -1;
     PNW.put(v, out, size);
