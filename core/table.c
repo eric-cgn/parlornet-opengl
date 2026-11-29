@@ -1,8 +1,10 @@
-/* ParlorNet Play's core: a table. The board takes the screen, and everything else is drawn around it: the players
- * with their scores and clocks, a line saying whose move it is, and the game's actions, beside the board on a wide
- * screen and under it on a narrow one, so the layout follows a phone as it turns. Table talk and the notes are in
- * a window that opens from the chat button, which counts the messages that came while it was closed. Leaving a
- * table never resigns: the seat waits and the turn clock runs. Resign is small and asks first.
+/* ParlorNet Play's core: a table. The board takes the screen but a small margin, and everything else lies over its
+ * corners: the players with their scores and clocks, a line saying whose move it is at the board's top edge, and
+ * the game's actions. On a wide screen they are in the top left and top right corners, where the perspective leaves
+ * the screen empty, and on a tall screen they are in slim strips over the board's top and bottom edges, so the
+ * layout follows a phone as it turns. Table talk and the notes are in a window that opens from the chat button, which
+ * counts the messages that came while it was closed. Leaving a
+ * table never resigns: the seat waits and the turn clock runs. Resign is in the table's menu and asks first.
  *
  * The table asks for new events (SIN) every second while it shows, and for the view (VUE) when something happened.
  * A move's reply carries its events at once. The table's turns (TRN) say which program and machine each turn was
@@ -757,6 +759,8 @@ static void pill(float cx, float y, float maxw) {
     if (!t[0]) return;
     w = gx_measure(t, 15 * s, mine ? 700 : 400) + 28 * s;
     if (w > maxw) w = maxw;
+    if (cx - w / 2 < 6 * s) cx = 6 * s + w / 2;
+    if (cx + w / 2 > gx_w() - 6 * s) cx = gx_w() - 6 * s - w / 2;
     gx_fill(cx - w / 2, y, w, 32 * s, mine ? UI_ACCENT : 0x0c0e11, mine ? 0.95f : 0.75f, 16 * s);
     ui_clip(cx - w / 2 + 10 * s, y, w - 20 * s, 32 * s);
     gx_text(t, cx, y + 16 * s, 15 * s, mine ? 700 : 400, mine ? UI_ACCENT_INK : 0xf2f2f2, 1, GX_CENTER);
@@ -768,7 +772,7 @@ static float actions(float x, float y, float w, int vertical, int draw, int *cou
     float s = ui_scale(), y0 = y, bh = 44 * s, gap = 8 * s, cx = x;
     g_action acts[GA_ACTIONS];
     char line[200];
-    int n = 0, i, resign = T.seat >= 0 && !T.over && T.started && T.have_tab && s_eq(T.tab.status, "playing");
+    int n = 0, i;
     line[0] = 0;
     if (T.g && T.g->actions) n = T.g->actions(acts, line, sizeof line);
     if (count) *count = n;
@@ -778,7 +782,7 @@ static float actions(float x, float y, float w, int vertical, int draw, int *cou
     }
     for (i = 0; i < n; i++) {
         g_action *a = &acts[i];
-        int kind = a->kind == GA_PRIMARY ? UI_PRIMARY : a->kind == GA_DANGER ? UI_DANGER_B : a->kind == GA_ON ? UI_ON : UI_PLAIN;
+        int kind = a->kind == GA_PRIMARY ? UI_PRIMARY : a->kind == GA_DANGER ? UI_DANGER_B : a->kind == GA_ON ? UI_ON : a->kind == GA_SMALL ? UI_SMALL : UI_PLAIN;
         if (a->kind == GA_SLIDER) {
             float lw = 70 * s, sw = vertical ? w : (w > 420 * s ? 360 * s : w);
             char v[48];
@@ -793,11 +797,11 @@ static float actions(float x, float y, float w, int vertical, int draw, int *cou
         }
         {
             float bw = vertical ? w : gx_measure(a->label, (a->kind == GA_PRIMARY ? 16 : 15) * s, 700) + 32 * s;
-            float h = a->kind == GA_PRIMARY ? 50 * s : bh;
+            float h = a->kind == GA_PRIMARY ? 50 * s : a->kind == GA_SMALL ? 30 * s : bh;
             if (!vertical) {
                 if (bw < 90 * s) bw = 90 * s;
                 if (cx > x && cx + bw > x + w) { cx = x; y += bh + gap; }
-                if (draw && ui_button(ui_id("gact", a->id), cx, y, bw, bh, a->label, kind, a->enabled) && T.g->act) T.g->act(a->id);
+                if (draw && ui_button(ui_id("gact", a->id), cx, y, bw, a->kind == GA_SMALL ? 30 * s : bh, a->label, kind, a->enabled) && T.g->act) T.g->act(a->id);
                 cx += bw + gap;
             } else {
                 if (draw && ui_button(ui_id("gact", a->id), x, y, bw, h, a->label, kind, a->enabled) && T.g->act) T.g->act(a->id);
@@ -806,12 +810,6 @@ static float actions(float x, float y, float w, int vertical, int draw, int *cou
         }
     }
     if (!vertical && n) y += bh + gap;
-    if (resign) {
-        float rw = gx_measure("Resign", 13 * s, 600) + 16 * s;
-        if (draw && ui_button(ui_id("table", 9), vertical ? x : x + w - rw, y, rw, 30 * s, "Resign", UI_SMALL, 1))
-            app_confirm("Resign this game?", "Your opponent wins. Leaving the table does not resign: your seat waits for you.", "Resign", 1, resign_answer);
-        y += 30 * s;
-    }
     return y - y0;
 }
 
@@ -973,6 +971,15 @@ static void menu_window(void) {
         if (ui_button(ui_id("tmenu", 3), in.x, y, in.w, bh, pf_is_fullscreen() ? "Leave full screen" : "Full screen", UI_PLAIN, 1)) { T.menu_up = 0; pf_fullscreen(!pf_is_fullscreen()); }
         y += bh + 8 * s;
     }
+    if (T.seat >= 0 && !T.over && T.started && T.have_tab && s_eq(T.tab.status, "playing")) {
+        /* resigning is out of the way, and asks first */
+        if (ui_button(ui_id("tmenu", 6), in.x, y, in.w, bh, "Resign", UI_SMALL, 1)) {
+            T.menu_up = 0;
+            app_confirm("Resign this game?", "Your opponent wins. Leaving the table does not resign: your seat waits for you.", "Resign", 1, resign_answer);
+            return;
+        }
+        y += bh + 8 * s;
+    }
     if (ui_button(ui_id("tmenu", 4), in.x, y, in.w, bh, "Settings", UI_PLAIN, 1)) { T.menu_up = 0; settings_open(); }
     y += bh + 8 * s;
     if (A.classic[0]) {
@@ -1016,47 +1023,55 @@ static float title(float x, float y, float maxw) {
     return x + ib + 10 * s + gx_measure(app_game_name(T.key), 16 * s, 600 | TX_SERIF) + 16 * s;
 }
 
-/* The layouts: 0, the players in a rail on the left and the actions in one on the right; 1, the players across the
- * top and the actions on the right; 2, the players across the top and the actions under the board. The one that
- * gives the board the most room is used, so the board stays as large as it can as the screen turns. */
-typedef struct { int kind, cols, rows; float rail, top, actions_h, chip_h; ui_rect board; } layout_t;
-/* the room the line over the board takes: none on a short screen, where it lies over the board's top edge */
-static float pill_room(void) { return gx_h() < 560 * ui_scale() ? 0 : 40 * ui_scale(); }
+static ui_rect ui_rect_of(float x, float y, float w, float h) { ui_rect r; r.x = x; r.y = y; r.w = w; r.h = h; return r; }
+/* The layout. The board takes the whole canvas but a small margin, and nothing sits beside it. Everything else lies
+ * over its corners, where the perspective leaves the canvas empty. On a wide screen the way back and the players are
+ * in the top left corner, and the table's tools and the game's actions in the top right. On a tall screen, or where a
+ * corner would not hold what goes in it, a slim strip across the top holds the way back, the tools and the players,
+ * and another under the board holds the actions. */
+typedef struct { int strips, cols; float cw, rw, top, bottom, chip_h, chips; ui_rect board; } layout_t;
 static float fit(ui_rect r, float aw, float ah) {
-    float a = (r.w) / aw, b = (r.h - pill_room()) / ah;
+    float a = r.w / aw, b = r.h / ah;
     return a < b ? a : b;
 }
-static layout_t choose(float W, float H, float aw, float ah, int n) {
-    float s = ui_scale(), pad = 10 * s, rail = W * 0.2f, best = -1, chip = 170 * s;
-    if (rail < 160 * s) rail = 160 * s;
-    if (rail > 300 * s) rail = 300 * s;
-    layout_t L[3], out;
-    int k;
-    memset(L, 0, sizeof L);
-    /* 0: two rails */
-    L[0].kind = 0; L[0].rail = rail;
-    L[0].board.x = rail + pad; L[0].board.y = pad; L[0].board.w = W - 2 * rail - 2 * pad; L[0].board.h = H - 2 * pad;
-    for (k = 1; k <= 2; k++) {
-        float avail = k == 1 ? W - rail - 2 * pad : W - 2 * pad, top;
-        int cols = (int)(avail / chip);
-        if (cols < 1) cols = 1;
-        if (cols > n) cols = n;
-        if (cols > 2 && W < 600 * s) cols = 2;
-        L[k].kind = k; L[k].rail = rail; L[k].cols = cols; L[k].rows = (n + cols - 1) / cols;
-        L[k].chip_h = (avail - (cols - 1) * 6 * s) / cols < 210 * s ? 50 * s : 40 * s;
-        top = pad + 44 * s + 8 * s + L[k].rows * (L[k].chip_h + 6 * s);
-        L[k].top = top;
-        L[k].board.x = pad; L[k].board.y = top; L[k].board.w = avail; L[k].board.h = H - top - pad;
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static float chips_h(int n, float w, int draw_gap) {
+    float s = ui_scale(), h = 0;
+    int i;
+    for (i = 0; i < n; i++) h += (w < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s + (draw_gap ? 6 * s : 0);
+    return h;
+}
+static layout_t choose(float W, float H, float aw, float ah, int n, float tilt) {
+    float s = ui_scale(), m = 6 * s, pad = 10 * s;
+    layout_t L;
+    memset(&L, 0, sizeof L);
+    if (W >= H * 1.15f) {
+        float f = fit(ui_rect_of(m, m, W - 2 * m, H - 2 * m), aw, ah), sx = (W - aw * f) / 2, lh, rh;
+        L.cw = clampf(sx - 4 * s, 150 * s, 210 * s);
+        L.rw = clampf(sx - 4 * s, 156 * s, 230 * s);
+        lh = m + 44 * s + 14 * s + chips_h(n, L.cw, 1);
+        rh = m + 44 * s + 10 * s + actions(0, 0, L.rw, 1, 0, 0);
+        /* a flat board fills its corners, and a tilted one leaves them empty, so only it may have something over them */
+        float over = (L.cw > L.rw ? L.cw : L.rw) + m - sx;
+        if (lh <= H - m && rh <= H - m && (over <= 0 || (tilt >= 15 && over <= 70 * s))) {
+            L.board = ui_rect_of(m, m, W - 2 * m, H - 2 * m);
+            return L;
+        }
     }
-    L[2].actions_h = actions(pad, 0, W - 2 * pad, 0, 0, 0) + pad;
-    L[2].board.h -= L[2].actions_h;
-    out = L[2];
-    for (k = 0; k < 3; k++) {
-        float f = L[k].board.w > 100 * s && L[k].board.h > 100 * s ? fit(L[k].board, aw, ah) : 0;
-        if (k == 0 && W < 700 * s) f = 0;
-        if (f > best * 1.02f) { best = f; out = L[k]; }
+    {
+        float avail = W - 2 * m;
+        L.strips = 1;
+        L.cols = (int)(avail / (170 * s));
+        if (L.cols < 1) L.cols = 1;
+        if (L.cols > n) L.cols = n;
+        if (L.cols > 2 && W < 600 * s) L.cols = 2;
+        L.chip_h = (avail - (L.cols - 1) * 6 * s) / L.cols < 210 * s ? 50 * s : 40 * s;
+        L.chips = ((n + L.cols - 1) / L.cols) * (L.chip_h + 6 * s);
+        L.top = m + 44 * s + 6 * s + L.chips;
+        L.bottom = actions(0, 0, W - 2 * pad, 0, 0, 0) + m;
+        L.board = ui_rect_of(m, L.top, W - 2 * m, H - L.top - L.bottom);
     }
-    return out;
+    return L;
 }
 
 /* the table of a game Play has no board for yet */
@@ -1079,7 +1094,7 @@ static void soon_draw(void) {
 }
 
 void table_draw(void) {
-    float s = ui_scale(), W = gx_w(), H = gx_h(), pad = 10 * s, ib = 44 * s, aw, ah;
+    float s = ui_scale(), W = gx_w(), H = gx_h(), m = 6 * s, ib = 44 * s, aw, ah, px, py, chips_y = -1;
     int i, n = T.seats < 1 ? 2 : T.seats;
     g_scene sc;
     ui_rect b;
@@ -1093,51 +1108,58 @@ void table_draw(void) {
     aw = sc.view.w + 2 * (sc.view.pad ? sc.view.pad : 0.4f);
     ah = sc.view.h + 2 * (sc.view.pad ? sc.view.pad : 0.4f);
     if (n > 8) n = 8;
-    L = choose(W, H, aw, ah, n);
+    L = choose(W, H, aw, ah, n, sc.view.tilt);
     b = L.board;
-    if (L.kind == 0) {
-        float y = pad;
-        gx_fill(0, 0, L.rail, H, 0x101317, 0.9f, 0);
-        gx_fill(W - L.rail, 0, L.rail, H, 0x101317, 0.9f, 0);
-        title(pad, y, L.rail - 2 * pad);
-        y += ib + 14 * s;
-        for (i = 0; i < n; i++)
-            y += player_chip(i, pad, y, L.rail - 2 * pad, (L.rail - 2 * pad < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s, 1) + 6 * s;
-        tools(W - pad, pad);
-        actions(W - L.rail + 4 * s, pad + ib + 16 * s, L.rail - 14 * s, 1, 1, 0);
-    } else {
-        float right = L.kind == 1 ? W - L.rail : W, pw, y = pad + ib + 8 * s;
-        if (L.kind == 1) gx_fill(W - L.rail, 0, L.rail, H, 0x101317, 0.9f, 0);
-        title(pad, pad, right - pad - 3 * (ib + 6 * s) - pad);
-        tools(L.kind == 1 ? W - pad : W - pad, pad);
-        pw = ((right - 2 * pad) - (L.cols - 1) * 6 * s) / L.cols;
-        for (i = 0; i < n; i++) player_chip(i, pad + (i % L.cols) * (pw + 6 * s), y + (i / L.cols) * (L.chip_h + 6 * s), pw, L.chip_h, 1);
-        if (L.kind == 1) actions(W - L.rail + 4 * s, pad + ib + 16 * s, L.rail - 14 * s, 1, 1, 0);
-        else {
-            float bh = b.h, sc2 = fit(b, aw, ah);
-            /* the board takes the height it needs, the actions come right under it, and the two sit in the middle of
-             * the room */
-            if (bh > sc2 * ah + pill_room()) { b.h = sc2 * ah + pill_room(); b.y += (bh - b.h) / 2; }
-            actions(pad, b.y + b.h + pad / 2, W - 2 * pad, 0, 1, 0);
+    if (L.strips) {
+        /* the board takes the height it needs, the actions come right under it, and the two sit in the middle of the room */
+        float need = fit(b, aw, ah) * ah, room = H - (L.top - L.chips) - m, acts = L.bottom - m, start;
+        if (b.h > need) {
+            b.h = need;
+            start = (L.top - L.chips) + (room - L.chips - need - acts) / 2;
+            if (start < L.top - L.chips) start = L.top - L.chips;
+            b.y = start + L.chips;
+            chips_y = start;
         }
     }
     T.board = b;
-    /* the board, with the line over it */
+    /* the board first, so that what lies over it takes the pointer before it */
     if (T.g && b.w > 10 && b.h > 10) {
-        ui_rect sb = b;
-        sb.y += pill_room(); sb.h -= pill_room();
-        gx_scene(sb.x, sb.y, sb.w, sb.h, &sc.view, sc.items, sc.n, sc.bg);
-        ui_board(T.board_id, sb.x, sb.y, sb.w, sb.h, board_fn);
+        gx_scene(b.x, b.y, b.w, b.h, &sc.view, sc.items, sc.n, sc.bg);
+        ui_board(T.board_id, b.x, b.y, b.w, b.h, board_fn);
         st[0] = 0;
         if (T.g->status) T.g->status(st, sizeof st);
         s_fmt(lab, sizeof lab, "%s board. %s %s", app_game_name(T.key), T.c.status, st);
         ui_board_label(T.board_id, lab);
         /* the board has the keys whenever nothing else does */
         if (!ui_focused() && !ui_typing() && !app_modal_open() && !T.chat_up && !T.menu_up) ui_focus_quiet(T.board_id);
-        pill(b.x + b.w / 2, b.y + 4 * s, b.w - 20 * s);
-        if (T.g->overlay) T.g->overlay(sb.x, sb.y, sb.w, sb.h);
+        gx_project(sc.view.w / 2, 0, 0, &px, &py);
+    } else {
+        px = b.x + b.w / 2; py = b.y;
+        if (!T.g) gx_text("Opening the table" TX_ELLIPSIS, b.x + b.w / 2, b.y + b.h / 2, 16 * s, 400, UI_MUTED, 1, GX_CENTER);
+    }
+    if (!L.strips) {
+        float y = m;
+        title(m, y, L.cw + 70 * s);
+        y += ib + 14 * s;
+        for (i = 0; i < n; i++)
+            y += player_chip(i, m, y, L.cw, (L.cw < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s, 1) + 6 * s;
+        tools(W - m, m);
+        actions(W - m - L.rw, m + ib + 10 * s, L.rw, 1, 1, 0);
+    } else {
+        float pw = ((W - 2 * m) - (L.cols - 1) * 6 * s) / L.cols, y = chips_y >= 0 ? chips_y : m + ib + 6 * s;
+        title(m, m, W - 2 * m - 3 * (ib + 6 * s));
+        tools(W - m, m);
+        for (i = 0; i < n; i++) player_chip(i, m + (i % L.cols) * (pw + 6 * s), y + (i / L.cols) * (L.chip_h + 6 * s), pw, L.chip_h, 1);
+        actions(10 * s, b.y + b.h + 4 * s, W - 20 * s, 0, 1, 0);
+    }
+    /* the line about the move, at the board's top edge, with little between */
+    if (T.g) {
+        float py2 = py - 36 * s;
+        if (py2 < (L.strips ? b.y : m)) py2 = L.strips ? b.y : m;
+        pill(px, py2, W - 2 * m);
+        if (T.g->overlay) T.g->overlay(b.x, b.y, b.w, b.h);
         if (T.g->animating && T.g->animating(pf_now_ms())) pf_redraw();
-    } else if (!T.g) gx_text("Opening the table" TX_ELLIPSIS, b.x + b.w / 2, b.y + b.h / 2, 16 * s, 400, UI_MUTED, 1, GX_CENTER);
+    }
     if (T.have_tab && s_eq(T.tab.status, "open") && T.seat >= 0 && !T.started) waiting_card(b);
     if (T.chat_up) chat_window();
     if (T.menu_up) menu_window();
