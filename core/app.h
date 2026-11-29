@@ -145,6 +145,7 @@ void table_lost(void);
 
 /* sizes */
 #define APP_BAR 54
+#define APP_PLAIN_LINK "Use the plain web pages"
 
 
 #endif

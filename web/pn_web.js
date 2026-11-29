@@ -26,6 +26,11 @@ var PnWeb = {
     start: function () {
       var cv = PNW.cv = document.getElementById("pn");
       PNW.live = document.getElementById("pn-live");
+      // the link to the plain web pages goes to the server's web site, whose address the server put in the page
+      Array.prototype.forEach.call(document.getElementsByClassName("pn-plain"), function (a) {
+        var base = PNW.meta("pn-classic");
+        if (base) a.href = base + "welcome.htm"; else a.hidden = true;
+      });
       try { PNGL.init(cv); }
       catch (e) { cv.hidden = true; document.getElementById("pn-nogl").hidden = false; return; }
       cv.addEventListener("contextmenu", function (e) { e.preventDefault(); });
@@ -384,6 +389,7 @@ var PnWeb = {
         e.tabIndex = -1;
         e.setAttribute("data-k", kind);
         if (kind === "g") e.setAttribute("role", "application");
+        else if (kind === "l") e.setAttribute("role", "link");
         else if (kind === "c" || kind === "C") e.setAttribute("role", "checkbox");
         else if (kind === "f") e.setAttribute("role", "textbox");
         else if (kind === "s") e.setAttribute("role", "slider");

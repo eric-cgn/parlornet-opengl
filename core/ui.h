@@ -59,6 +59,7 @@ void ui_tip(const char *note, float x, float y, float w, float h);
 int ui_check(int id, float x, float y, float w, const char *label, int on);
 /* a name the player can click (a link) */
 int ui_link(int id, float x, float y, const char *text, float size);
+int ui_link_quiet(int id, float x, float y, const char *text, float size, int show);
 /* A text field. Returns 1 when Enter was pressed in it. */
 int ui_field(int id, float x, float y, float w, float h, ui_field_t *f, const char *placeholder, const char *label);
 void ui_field_set(ui_field_t *f, const char *text);

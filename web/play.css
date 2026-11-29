@@ -7,6 +7,7 @@ html, body { margin: 0; height: 100%; background: #14171b; overflow: hidden; }
   height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); touch-action: none; outline: none; }
 .pn-sr { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
   opacity: 0; pointer-events: none; white-space: nowrap; }
+.pn-msg a { color: #ffd27a; }
 .pn-msg { color: #eef0f2; font: 1rem/1.5 "Avenir Next", "Segoe UI", Helvetica, Arial, sans-serif; padding: 24px; max-width: 34em; }
 /* the hidden text input: over the field the canvas draws, but not seen */
 .pn-text { position: fixed; opacity: 0; border: 0; padding: 0; margin: 0; font-size: 16px; pointer-events: none; z-index: 1; }

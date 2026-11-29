@@ -582,11 +582,50 @@ static void draw_motd(void) {
 }
 
 /* ---- the bar at the top ----------------------------------------------------------------------------------------- */
+/* ---- the link to the plain web pages ---------------------------------------------------------------------------- */
+/* The server's web site, which the server tells the program. It is the first thing the keyboard reaches and the
+ * first thing a screen reader hears. show: drawn in a quiet style, or only in the focus order. */
+static int plain_link(float x, float y, int show) {
+    float s = ui_scale();
+    if (!A.classic[0]) return 0;
+    if (ui_link_quiet(ui_id("plain", 1), x, y, APP_PLAIN_LINK, 13 * s, show)) {
+        char u[200];
+        s_fmt(u, sizeof u, "%swelcome.htm", A.classic);
+        pf_open_url(u);
+        return 1;
+    }
+    return 0;
+}
+
+/* at a table, where there is no bar: the link is in the focus order, and shows itself while it has the focus */
+static void plain_link_table_begin(void) { plain_link(10 * ui_scale(), 12 * ui_scale(), 0); }
+static void plain_link_table_end(void) {
+    float s = ui_scale(), w;
+    if (!A.classic[0] || ui_focused() != ui_id("plain", 1)) return;
+    w = gx_measure(APP_PLAIN_LINK, 13 * s, 400);
+    gx_fill(4 * s, 0, w + 20 * s, 26 * s, 0x0c0e11, 0.96f, 8 * s);
+    gx_text(APP_PLAIN_LINK, 14 * s, 13 * s, 13 * s, 400, UI_INK, 1, GX_LEFT);
+}
+
 float app_bar(const char *crumb, const char *crumb_route, const char *here) {
-    float s = ui_scale(), W = gx_w(), h = APP_BAR * s, x, r, bs = 40 * s;
+    float s = ui_scale(), W = gx_w(), h = APP_BAR * s, x, r, bs = 40 * s, extra = 0;
+    float lw = A.classic[0] ? gx_measure(APP_PLAIN_LINK, 13 * s, 400) : 0;
+    int strip = lw > 0 && (A.narrow || W < 1100 * s);       /* the link has a line of its own under the bar when the bar is tight */
     char t[64];
-    gx_fill(0, 0, W, h, 0x101317, 0.95f, 0);
-    gx_fill(0, h - 1 * s, W, 1 * s, 0x262c33, 1, 0);
+    if (strip) extra = 26 * s;
+    gx_fill(0, 0, W, h + extra, 0x101317, 0.95f, 0);
+    gx_fill(0, h + extra - 1 * s, W, 1 * s, 0x262c33, 1, 0);
+    /* the link to the plain web pages comes first, so the keyboard and a screen reader reach it before anything else */
+    if (lw > 0) {
+        if (strip) plain_link(14 * s, h + extra / 2 - 1 * s, 1);
+        else {
+            float tl = W - 14 * s, sw = 0;
+            if (A.me[0]) { tl -= gx_measure("Sign out", 15 * s, 600) + 20 * s + 6 * s; sw = gx_measure("Signed in as ", 15 * s, 400) + gx_measure(A.me, 15 * s, 700) + 18 * s; }
+            tl -= bs + bs + 6 * s;
+            if (A.me[0]) tl -= bs + 6 * s;
+            plain_link(tl - sw - 20 * s - lw, h / 2, 1);
+        }
+    }
     /* the brand: a small board with four discs, and the name; it goes to the lobby */
     x = 14 * s;
     gx_icon(GX_I_BRAND, x, (h - 28 * s) / 2, 28 * s, 0xffffff, 1);
@@ -638,7 +677,7 @@ float app_bar(const char *crumb, const char *crumb_route, const char *here) {
         } else gx_text(crumb, cx, h / 2, 15 * s, 400, UI_MUTED, 1, GX_LEFT);
         ui_unclip();
     }
-    return h;
+    return h + extra;
 }
 
 /* ---- cards -------------------------------------------------------------------------------------------------- */
@@ -709,7 +748,7 @@ void pn_frame(void) {
     auth_frame_begin();
     W = gx_w(); H = gx_h(); s = ui_scale();
     A.narrow = W <= 900 * s || W * 5 < H * 4;
-    if (A.screen == SC_TABLE) table_draw();
+    if (A.screen == SC_TABLE) { plain_link_table_begin(); table_draw(); plain_link_table_end(); }
     else {
         gx_glow(W, H);
         a.x = 0; a.w = W;
