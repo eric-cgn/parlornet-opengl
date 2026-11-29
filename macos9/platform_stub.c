@@ -22,7 +22,11 @@ void pf_text_place(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (voi
 void pf_text_end(void) { }
 void pf_say(const char *text) { (void)text; }
 void pf_label(const char *text) { (void)text; }
-int pf_glyphs(int px, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h, int *x, int *y, int *cw, int *adv64) { (void)px; (void)weight; (void)codes; (void)count; (void)mask; (void)w; (void)max_h; (void)cell_h; (void)x; (void)y; (void)cw; (void)adv64; return 0; }
+int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h, int cell_h, int *x, int *y, int *cw, int *adv64) { (void)px; (void)face; (void)weight; (void)codes; (void)count; (void)mask; (void)w; (void)max_h; (void)cell_h; (void)x; (void)y; (void)cw; (void)adv64; return 0; }
+void pf_mirror(const char *items) { (void)items; }
+void pf_cursor(int shape) { (void)shape; }
+int pf_param(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return -1; }
+void pf_fetch(int id, const char *path) { (void)id; (void)path; }
 void pf_open_url(const char *url) { (void)url; }
 void pf_cred_open(int kind, const char *name, const char *label, const char *button) { (void)kind; (void)name; (void)label; (void)button; }
 void pf_cred_place(int field, int x, int y, int w, int h) { (void)field; (void)x; (void)y; (void)w; (void)h; }

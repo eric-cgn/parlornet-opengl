@@ -39,10 +39,14 @@ class Native(unittest.TestCase):
         self.assertIn("ok", self.build_and_run("test_paint", ["test/test_paint.c", "core/paint.c"]))
 
     def test_gfx(self):
-        self.assertIn("ok", self.build_and_run("test_gfx", ["test/test_gfx.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c"] + TESTGL))
+        self.assertIn("ok", self.build_and_run("test_gfx", ["test/test_gfx.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c", "core/str.c"] + TESTGL))
 
     def test_ui(self):
-        self.assertIn("ok", self.build_and_run("test_ui", ["test/test_ui.c", "core/ui.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c"] + TESTGL))
+        self.assertIn("ok", self.build_and_run("test_ui", ["test/test_ui.c", "core/ui.c", "core/gfx.c", "core/text.c", "core/paint.c", "core/testfont.c", "core/str.c"] + TESTGL))
+
+    def test_app(self):
+        sources = [c for c in CORE]
+        self.assertIn("ok", self.build_and_run("test_app", ["test/test_app.c"] + sources + TESTGL))
 
     def test_the_mac_stub_links_with_the_core(self):
         self.build_and_run("macos9", CORE + ["macos9/platform_stub.c", "test/null_gl.c"])

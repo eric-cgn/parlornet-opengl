@@ -22,21 +22,24 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 
 ## Everything else: `platform.h`
 
-- **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN` and `PF_LINKS` (opening an address in a browser).
+- **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN`, `PF_LINKS` (opening an address in a browser) and `PF_FILES` (files the parlor serves beside the program, such as its color presets).
 - **The surface.** `pf_size` gives its size in points and the device pixels to a point. `pf_redraw` asks for `pn_frame()` to be called soon.
 - **The clock.** `pf_now_ms` and `pf_timer`, which calls `pn_timer(id)` once.
 - **The connection.** `pf_conn_open`, `pf_conn_send` (one request line), `pf_conn_close` and `pf_conn_open_now`. The platform calls `pn_conn_up`, `pn_conn_bytes` and `pn_conn_down`.
 - **Storage.** `pf_store_get` and `pf_store_set` keep small values between runs.
 - **Sound.** `pf_sound` plays one of the `PF_SND_` sounds.
 - **Full screen.** `pf_fullscreen` and `pf_is_fullscreen`.
-- **Typing.** `pf_text_begin`, `pf_text_place` and `pf_text_end` give a text field the core draws its keys and its input method, and the platform calls `pn_text` as the text changes.
-- **Screen readers.** `pf_say` speaks politely, and `pf_label` says what the surface shows.
-- **Glyphs.** `pf_glyphs` draws the characters of one size and weight into a coverage image, once.
+- **Typing.** `pf_text_begin`, `pf_text_place` and `pf_text_end` give a text field the core draws its keys and its input method, and the platform calls `pn_text` as the text changes. A password field is of kind 2, and the core shows it as dots.
+- **The pointer.** `pf_cursor` gives the pointer's shape over the surface, where the platform has one.
+- **Screen readers.** `pf_say` speaks politely, and `pf_label` says what the surface shows. After a frame that changed them, `pf_mirror` lists the widgets a reader can reach, one line for each with its id, its kind and its name. A platform with a screen reader keeps a hidden copy of them, and calls `pn_mirror` when the reader reaches one or presses it.
+- **Glyphs.** `pf_glyphs` draws the characters of one size, face and weight into a coverage image, once. The face is `PF_SANS` for the text or `PF_SERIF` for headings.
 - **Links.** `pf_open_url` (with `PF_LINKS`).
-- **The sign-in form.** `pf_cred_open`, `pf_cred_place` and `pf_cred_close` (with `PF_CREDENTIALS`), and the platform calls `pn_cred_submit` or `pn_cred_cancel`.
+- **What the platform was told.** `pf_param` gives a value the platform has, such as the address of the parlor's classic pages, or whether the system asks for less motion.
+- **Files from the parlor.** `pf_fetch` asks for a file the parlor serves beside the program (with `PF_FILES`), and the platform answers with `pn_fetched`.
+- **The sign-in form.** `pf_cred_open`, `pf_cred_place` and `pf_cred_close` (with `PF_CREDENTIALS`), and the platform calls `pn_cred_submit` or `pn_cred_cancel`. The core opens it for signing in, for a new password and for a password the server asks for, as when the password is changed, and draws the rest of the screen around it.
 - **The address.** `pf_route_get` and `pf_route_set` (with `PF_ROUTE`), and the platform calls `pn_route`.
 - **The session.** `pf_session_keep` and `pf_session_forget` (with `PF_SESSION`).
 - **Notifications.** `pf_push_state`, `pf_push_on`, `pf_push_off` and `pf_push_kinds` (with `PF_PUSH`), answered through `pn_push_state` or `pn_push_error`.
 - **What the client is.** `pf_client` gives the program's and the machine's names for `CLI PROG` and `CLI MACH`.
 
-The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls and the notifications' two calls.
+The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.

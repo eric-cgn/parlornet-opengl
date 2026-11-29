@@ -33,12 +33,15 @@ float gx_text(const char *s, float x, float y, float size, int weight, unsigned 
 float gx_measure(const char *s, float size, int weight);
 /* the first n characters' width */
 float gx_measure_n(const char *s, int n, float size, int weight);
+/* the background's soft light, over the whole surface w by h */
+void gx_glow(float w, float h);
 /* only what falls inside the rectangle is drawn, until gx_unclip() */
 void gx_clip(float x, float y, float w, float h);
 void gx_unclip(void);
 
 /* icons, drawn with the painter once for each size */
-enum { GX_I_CHAT = 1, GX_I_FULL, GX_I_UNFULL, GX_I_GEAR, GX_I_CLOSE, GX_I_BACK, GX_I_PULSE, GX_I_MOTD, GX_I_CHECK, GX_I_PLAY };
+enum { GX_I_CHAT = 1, GX_I_FULL, GX_I_UNFULL, GX_I_GEAR, GX_I_CLOSE, GX_I_BACK, GX_I_PULSE, GX_I_MOTD, GX_I_CHECK, GX_I_PLAY,
+       GX_I_BRAND, GX_I_MENU, GX_I_PLUS, GX_I_MINUS, GX_I_FIT, GX_I_LOBBY };
 void gx_icon(int icon, float x, float y, float size, unsigned color, float alpha);
 
 /* ---- a scene: a game's board ----

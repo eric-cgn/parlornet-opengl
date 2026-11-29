@@ -4,21 +4,24 @@
 #include "gfx.h"
 #include "text.h"
 #include "ui.h"
+#include "str.h"
 
-#define HITS 400
+#define HITS 600
 #define K_BUTTON 1
 #define K_FIELD 2
 #define K_SCROLL 3
 #define K_BOARD 4
 #define K_BLOCK 5               /* a modal's backdrop: takes clicks so nothing under it does */
+#define K_SLIDER 6
 
 typedef struct {
-    int id, kind, layer, focusable;
+    int id, kind, layer, focusable, check, scroll;
     ui_rect r, clip;
     int clipped;
-    char label[48];
+    char label[64];
     ui_field_t *field;
     ui_board_fn board;
+    int *value, min, max;
 } hit;
 
 static hit hits[2][HITS];
@@ -35,14 +38,21 @@ static ui_field_t *field_on;    /* the field the platform's text input is feedin
 static int field_id;
 static ui_board_fn board_fn;
 static int board_down;
+static hit *slide;              /* the slider being dragged */
+static int slid;                /* the id of a slider that changed, until it is drawn */
+static int board_cursor, cursor_now = -1;
 
 static char toast_text[160];
 static int toast_good;
 static double toast_until;
 
-#define SCROLLS 16
-static struct { int id; float y, max; } scrolls[SCROLLS];
+#define SCROLLS 24
+static struct { int id; float y, max, top, h; } scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
+
+#define MIRROR (HITS * 48)
+static char mirror_a[MIRROR], mirror_b[MIRROR];
+static char *mirror_sent = mirror_a, *mirror_next = mirror_b;     /* the list the platform has, and the next */
 
 int ui_id(const char *name, int n) {
     unsigned h = 2166136261u;
@@ -57,6 +67,7 @@ void ui_begin(void) {
     cur ^= 1;
     nhits[cur] = 0;
     layer = 0; top_layer = 0; nclip = 0; nscroll = 0;
+    board_cursor = PF_CUR_DEFAULT;
     escaped = escaped == 2 ? 0 : escaped;
 }
 
@@ -67,10 +78,31 @@ static hit *add(int id, int kind, float x, float y, float w, float h, const char
     memset(t, 0, sizeof *t);
     t->id = id; t->kind = kind; t->layer = layer;
     t->r.x = x; t->r.y = y; t->r.w = w; t->r.h = h;
+    t->scroll = nscroll ? scroll_stack[nscroll - 1] + 1 : 0;
     if (nclip) { t->clip = clip_stack[nclip - 1]; t->clipped = 1; }
-    t->focusable = kind == K_BUTTON || kind == K_FIELD || kind == K_BOARD;
-    if (label) { strncpy(t->label, label, sizeof t->label - 1); }
+    t->focusable = kind == K_BUTTON || kind == K_FIELD || kind == K_BOARD || kind == K_SLIDER;
+    if (label) s_cpy(t->label, label, sizeof t->label);
     return t;
+}
+
+/* clips to the box, inside the clip already set; ui_unclip_in() goes back to that */
+void ui_clip(float x, float y, float w, float h) {
+    if (nclip) {
+        ui_rect c = clip_stack[nclip - 1];
+        float x1 = x + w, y1 = y + h;
+        if (x < c.x) x = c.x;
+        if (y < c.y) y = c.y;
+        if (x1 > c.x + c.w) x1 = c.x + c.w;
+        if (y1 > c.y + c.h) y1 = c.y + c.h;
+        w = x1 - x; h = y1 - y;
+        if (w < 0) w = 0;
+        if (h < 0) h = 0;
+    }
+    gx_clip(x, y, w, h);
+}
+void ui_unclip(void) {
+    if (nclip) gx_clip(clip_stack[nclip - 1].x, clip_stack[nclip - 1].y, clip_stack[nclip - 1].w, clip_stack[nclip - 1].h);
+    else gx_unclip();
 }
 
 static int took(int id) {
@@ -82,9 +114,17 @@ int ui_button(int id, float x, float y, float w, float h, const char *label, int
     float s = ui_scale(), size = (h >= 40 * s ? 16 : 14) * s;
     unsigned fill = UI_CARD2, ink = UI_INK, edge = UI_LINE;
     gx_box b;
-    hit *t = enabled ? add(id, K_BUTTON, x, y, w, h, label) : 0;
     int down = pressed == id && enabled;
+    if (enabled) add(id, K_BUTTON, x, y, w, h, label);
     memset(&b, 0, sizeof b);
+    if (kind == UI_HIT) return enabled && took(id);
+    if (kind == UI_SMALL) {
+        size = 13 * s;
+        gx_text(label, x + w / 2, y + h / 2 + (down ? 1 : 0), size, 600, hovered == id ? 0xffd8d3 : 0xd9a29b, enabled ? 1 : 0.5f, GX_CENTER);
+        gx_fill(x + w / 2 - gx_measure(label, size, 600) / 2, y + h / 2 + size * 0.62f, gx_measure(label, size, 600), 1 * s,
+                0xd9a29b, hovered == id ? 0.9f : 0.4f, 0);
+        return enabled && took(id);
+    }
     if (kind == UI_PRIMARY) { fill = UI_ACCENT; ink = UI_ACCENT_INK; edge = 0xb98220; }
     else if (kind == UI_DANGER_B) { fill = 0x3a2321; ink = 0xffd8d3; edge = 0x6d3530; }
     else if (kind == UI_ON) { fill = 0x2b2518; edge = UI_ACCENT; }
@@ -92,9 +132,10 @@ int ui_button(int id, float x, float y, float w, float h, const char *label, int
     b.color = fill; b.radius = 9 * s; b.line = kind == UI_ON ? 2 * s : 1 * s; b.edge = edge;
     b.alpha = enabled ? 1 : 0.45f; b.edge_alpha = b.alpha;
     if (kind != UI_QUIET) gx_rect(x, y + (down ? 1 : 0), w, h, &b);
+    ui_clip(x + 2, y, w - 4, h);
     gx_text(label, x + w / 2, y + h / 2 + (down ? 1 : 0), size, kind == UI_PRIMARY ? 700 : 600,
-            kind == UI_QUIET ? UI_ACCENT2 : ink, enabled ? 1 : 0.5f, GX_CENTER);
-    (void)t;
+            kind == UI_QUIET ? (hovered == id ? 0xffffff : UI_ACCENT2) : ink, enabled ? 1 : 0.5f, GX_CENTER);
+    ui_unclip();
     return enabled && took(id);
 }
 
@@ -104,8 +145,8 @@ int ui_icon_button(int id, float x, float y, float size, int icon, const char *l
     memset(&b, 0, sizeof b);
     add(id, K_BUTTON, x, y, size, size, label);
     b.color = hovered == id ? 0x2f363e : UI_CARD2; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE;
-    gx_rect(x, y, size, size, &b);
-    gx_icon(icon, x + pad, y + pad, size - 2 * pad, UI_INK, 1);
+    gx_rect(x, y + (pressed == id ? 1 : 0), size, size, &b);
+    gx_icon(icon, x + pad, y + pad + (pressed == id ? 1 : 0), size - 2 * pad, UI_INK, 1);
     if (badge) {
         char n[8];
         float r = 9 * s;
@@ -121,9 +162,11 @@ int ui_icon_button(int id, float x, float y, float size, int icon, const char *l
 int ui_check(int id, float x, float y, float w, const char *label, int on) {
     float s = ui_scale(), h = 36 * s, bx = 22 * s;
     gx_box b;
+    hit *t;
     memset(&b, 0, sizeof b);
-    add(id, K_BUTTON, x, y, w, h, label);
-    b.color = on ? UI_ACCENT : 0x12161a; b.radius = 5 * s; b.line = 1.5f * s; b.edge = on ? UI_ACCENT : UI_LINE;
+    t = add(id, K_BUTTON, x, y, w, h, label);
+    if (t) t->check = on ? 2 : 1;
+    b.color = on ? UI_ACCENT : 0x12161a; b.radius = 5 * s; b.line = 1.5f * s; b.edge = on ? UI_ACCENT : hovered == id ? 0x5a6573 : UI_LINE;
     gx_rect(x, y + (h - bx) / 2, bx, bx, &b);
     if (on) gx_icon(GX_I_CHECK, x + 2 * s, y + (h - bx) / 2 + 2 * s, bx - 4 * s, UI_ACCENT_INK, 1);
     gx_text(label, x + bx + 10 * s, y + h / 2, 15 * s, 400, UI_INK, 1, GX_LEFT);
@@ -139,8 +182,7 @@ int ui_link(int id, float x, float y, const char *text, float size) {
 }
 
 void ui_field_set(ui_field_t *f, const char *text) {
-    strncpy(f->text, text, UI_FIELD_MAX - 1);
-    f->text[UI_FIELD_MAX - 1] = 0;
+    s_cpy(f->text, text, UI_FIELD_MAX);
     f->caret = (int)strlen(f->text);
     if (field_on == f) pf_text_begin(f->text, f->kind, f->max ? f->max : UI_FIELD_MAX - 1, "", 0, 0, 1, 1);
 }
@@ -150,25 +192,44 @@ static int field_enter;
 int ui_field(int id, float x, float y, float w, float h, ui_field_t *f, const char *placeholder, const char *label) {
     float s = ui_scale(), size = 16 * s, pad = 12 * s, tw, cx, shift = 0;
     int on = field_on == f && field_id == id;
+    char shown[UI_FIELD_MAX];
     hit *t = add(id, K_FIELD, x, y, w, h, label);
     gx_box b;
     if (t) t->field = f;
     memset(&b, 0, sizeof b);
-    b.color = 0x12161a; b.radius = 9 * s; b.line = (on ? 2 : 1) * s; b.edge = on ? UI_ACCENT : UI_LINE;
+    b.color = 0x12161a; b.radius = 9 * s; b.line = (on ? 2 : 1) * s; b.edge = on ? UI_ACCENT : hovered == id ? 0x4a5461 : UI_LINE;
     gx_rect(x, y, w, h, &b);
-    gx_clip(x + pad / 2, y, w - pad, h);
+    if (f->kind == 2) {
+        int i, n = (int)strlen(f->text);
+        for (i = 0; i < n && i < UI_FIELD_MAX - 1; i++) shown[i] = TX_BULLET[0];
+        shown[i] = 0;
+    } else s_cpy(shown, f->text, sizeof shown);
+    ui_clip(x + pad / 2, y, w - pad, h);
     if (!f->text[0] && placeholder && !on) gx_text(placeholder, x + pad, y + h / 2, size, 400, UI_MUTED, 0.8f, GX_LEFT);
-    tw = gx_measure_n(f->text, f->caret, size, 400);
+    tw = gx_measure_n(shown, f->caret, size, 400);
     if (tw > w - 2 * pad) shift = tw - (w - 2 * pad);
-    gx_text(f->text, x + pad - shift, y + h / 2, size, 400, UI_INK, 1, GX_LEFT);
+    gx_text(shown, x + pad - shift, y + h / 2, size, 400, UI_INK, 1, GX_LEFT);
     if (on) {
         cx = x + pad - shift + tw;
         gx_fill(cx, y + h * 0.22f, 1.5f * s, h * 0.56f, UI_INK, 1, 0);
         pf_text_place((int)x, (int)y, (int)w, (int)h);
     }
-    if (nclip) gx_clip(clip_stack[nclip - 1].x, clip_stack[nclip - 1].y, clip_stack[nclip - 1].w, clip_stack[nclip - 1].h);
-    else gx_unclip();
+    ui_unclip();
     if (on && field_enter) { field_enter = 0; return 1; }
+    return 0;
+}
+
+int ui_slider(int id, float x, float y, float w, float h, const char *label, int *value, int min, int max) {
+    float s = ui_scale(), t = max > min ? (float)(*value - min) / (max - min) : 0, kx, r = 10 * s;
+    hit *ht = add(id, K_SLIDER, x, y, w, h, label);
+    if (ht) { ht->value = value; ht->min = min; ht->max = max; }
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    gx_fill(x + r, y + h / 2 - 3 * s, w - 2 * r, 6 * s, 0x12161a, 1, 3 * s);
+    gx_fill(x + r, y + h / 2 - 3 * s, (w - 2 * r) * t, 6 * s, UI_ACCENT, 0.85f, 3 * s);
+    kx = x + r + (w - 2 * r) * t;
+    gx_fill(kx - r, y + h / 2 - r, 2 * r, 2 * r, hovered == id || slide == ht ? 0xffffff : 0xf0f2f4, 1, r);
+    if (slid == id) { slid = 0; return 1; }
     return 0;
 }
 
@@ -196,6 +257,47 @@ float ui_para(const char *text, float x, float y, float w, float size, int weigh
     return yy - y;
 }
 
+float ui_rich(const ui_seg *segs, int n, float x, float y, float w, float size, int draw, int *pressed_seg) {
+    float lh = size * 1.4f, pen = x, line = y, s = ui_scale();
+    int i;
+    for (i = 0; i < n; i++) {
+        const char *p = segs[i].text;
+        int weight = segs[i].weight ? segs[i].weight : segs[i].link ? 600 : 400;
+        unsigned color = segs[i].color ? segs[i].color : UI_INK;
+        while (*p) {
+            char word[96];
+            int k = 0;
+            float ww;
+            if (*p == '\n') { pen = x; line += lh; p++; continue; }
+            /* a word and the spaces after it */
+            while (p[k] && p[k] != ' ' && p[k] != '\n' && k < 80) k++;
+            while (p[k] == ' ' && k < 90) k++;
+            memcpy(word, p, (size_t)k); word[k] = 0;
+            ww = gx_measure(word, size, weight);
+            if (pen > x && pen + gx_measure_n(word, (int)(strchr(word, ' ') ? strchr(word, ' ') - word : k), size, weight) > x + w) {
+                pen = x; line += lh;
+                if (word[0] == ' ') { p += k; continue; }
+            }
+            if (draw) {
+                int lid = segs[i].link;
+                if (lid) {
+                    int len = k;
+                    float lw;
+                    while (len && word[len - 1] == ' ') len--;
+                    lw = gx_measure_n(word, len, size, weight);
+                    add(lid, K_BUTTON, pen - 2 * s, line, lw + 4 * s, lh, segs[i].text);
+                    gx_text(word, pen, line + lh / 2, size, weight, hovered == lid ? 0xffffff : color, 1, GX_LEFT);
+                    gx_fill(pen, line + lh / 2 + size * 0.62f, lw, 1 * s, UI_ACCENT2, hovered == lid ? 1 : 0.45f, 0);
+                    if (pressed_seg && activated == lid) { activated = 0; *pressed_seg = i; }
+                } else gx_text(word, pen, line + lh / 2, size, weight, color, 1, GX_LEFT);
+            }
+            pen += ww;
+            p += k;
+        }
+    }
+    return line + lh - y;
+}
+
 static int scroll_slot(int id) {
     int i, free_ = -1;
     for (i = 0; i < SCROLLS; i++) { if (scrolls[i].id == id) return i; if (!scrolls[i].id && free_ < 0) free_ = i; }
@@ -208,7 +310,7 @@ float ui_scroll_begin(int id, float x, float y, float w, float h, float content_
     int k = scroll_slot(id);
     float max = content_h - h;
     add(id, K_SCROLL, x, y, w, h, 0);
-    scrolls[k].max = max > 0 ? max : 0;
+    scrolls[k].max = max > 0 ? max : 0; scrolls[k].top = y; scrolls[k].h = h;
     if (scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
     if (scrolls[k].y < 0) scrolls[k].y = 0;
     if (nclip < 8) { clip_stack[nclip].x = x; clip_stack[nclip].y = y; clip_stack[nclip].w = w; clip_stack[nclip].h = h; nclip++; }
@@ -242,7 +344,9 @@ ui_rect ui_modal_begin(int id, float w, float h, const char *title, int *closed)
     memset(&b, 0, sizeof b);
     b.color = UI_CARD; b.radius = 14 * s; b.line = 1 * s; b.edge = UI_LINE;
     gx_rect(x, y, w, h, &b);
-    gx_text(title, x + 22 * s, y + 30 * s, 19 * s, 600, UI_HEAD, 1, GX_LEFT);
+    ui_clip(x + 22 * s, y, w - 80 * s, 58 * s);
+    gx_text(title, x + 22 * s, y + 30 * s, 20 * s, 600 | TX_SERIF, UI_HEAD, 1, GX_LEFT);
+    ui_unclip();
     if (ui_icon_button(id, x + w - 50 * s, y + 10 * s, 38 * s, GX_I_CLOSE, "Close", 0) && closed) *closed = 1;
     if (escaped == 1 && closed && last_top == layer) { *closed = 1; escaped = 2; }
     in.x = x + 22 * s; in.y = y + 58 * s; in.w = w - 44 * s; in.h = h - 76 * s;
@@ -256,8 +360,15 @@ void ui_board(int id, float x, float y, float w, float h, ui_board_fn fn) {
     if (t) t->board = fn;
 }
 
+void ui_board_label(int id, const char *label) {
+    int i;
+    for (i = nhits[cur] - 1; i >= 0; i--) if (hits[cur][i].id == id) { s_cpy(hits[cur][i].label, label, sizeof hits[cur][i].label); return; }
+}
+
+void ui_cursor(int shape) { board_cursor = shape; }
+
 void ui_toast(const char *text, int good) {
-    strncpy(toast_text, text, sizeof toast_text - 1);
+    s_cpy(toast_text, text, sizeof toast_text);
     toast_good = good;
     toast_until = pf_now_ms() + 4200;
     pf_say(text);
@@ -272,9 +383,35 @@ static hit *find(int id) {
     return 0;
 }
 
+/* The focusable widgets of the top layer, as lines for the platform's hidden copy (pf_mirror), sent when they
+ * changed. */
+static void send_mirror(void) {
+    int i, tl = top_layer;
+    size_t o = 0;
+    char *m = mirror_next;
+    m[0] = 0;
+    for (i = 0; i < nhits[cur]; i++) {
+        hit *t = &hits[cur][i];
+        char line[96];
+        size_t len;
+        int j, dup = 0;
+        if (t->layer != tl || !t->focusable || !t->label[0]) continue;
+        for (j = 0; j < i && !dup; j++) dup = hits[cur][j].id == t->id;
+        if (dup) continue;
+        s_fmt(line, sizeof line, "%d %c %s\n", t->id, t->kind == K_FIELD ? 'f' : t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' :
+              t->check == 2 ? 'C' : t->check == 1 ? 'c' : 'b', t->label);
+        len = strlen(line);
+        if (o + len >= MIRROR) break;
+        memcpy(m + o, line, len + 1);
+        o += len;
+    }
+    if (strcmp(m, mirror_sent)) { mirror_next = mirror_sent; mirror_sent = m; pf_mirror(m); }
+}
+
 void ui_end(void) {
     float s = ui_scale();
-    hit *f = focus && kbd_focus ? find(focus) : 0;
+    hit *f = focus && kbd_focus ? find(focus) : 0, *hv = hovered ? find(hovered) : 0;
+    int shape;
     last_top = top_layer;
     if (f && f->kind != K_BOARD) {
         gx_box b;
@@ -289,17 +426,26 @@ void ui_end(void) {
         memset(&b, 0, sizeof b);
         b.color = toast_good ? 0x1f3a2d : 0x3a2321; b.radius = 10 * s; b.line = 1 * s; b.edge = toast_good ? 0x2f6b4f : 0x6d3530;
         gx_rect((W - tw) / 2, H - 64 * s, tw, 40 * s, &b);
+        gx_clip((W - tw) / 2 + 6 * s, H - 64 * s, tw - 12 * s, 40 * s);
         gx_text(toast_text, W / 2, H - 44 * s, 15 * s, 400, toast_good ? 0xd7f7e6 : 0xffe1dc, 1, GX_CENTER);
+        gx_unclip();
     } else toast_text[0] = 0;
+    shape = !hv || hv->layer != top_layer ? PF_CUR_DEFAULT : hv->kind == K_BOARD ? board_cursor :
+            hv->kind == K_FIELD ? PF_CUR_TEXT : hv->kind == K_BUTTON || hv->kind == K_SLIDER ? PF_CUR_POINTER : PF_CUR_DEFAULT;
+    if (board_down) shape = board_cursor;
+    if (shape != cursor_now) { cursor_now = shape; pf_cursor(shape); }
+    send_mirror();
 }
 
 int ui_focused(void) { return focus; }
 int ui_board_has_focus(void) { hit *f = focus ? find(focus) : 0; return f && f->kind == K_BOARD; }
+int ui_typing(void) { return field_on != 0; }
 
 static void field_close(void) {
     if (field_on) pf_text_end();
     field_on = 0; field_id = 0;
 }
+void ui_unfocus_field(void) { field_close(); }
 
 static void field_open(hit *t) {
     ui_field_t *f = t->field;
@@ -308,15 +454,36 @@ static void field_open(hit *t) {
     pf_text_begin(f->text, f->kind, f->max ? f->max : UI_FIELD_MAX - 1, t->label, (int)t->r.x, (int)t->r.y, (int)t->r.w, (int)t->r.h);
 }
 
-static void set_focus(hit *t, int by_key) {
+/* a widget reached with the keys, inside a list that scrolls: the list scrolls to show it */
+static void show(hit *t) {
+    int k;
+    float top, bot;
+    if (!t || !t->scroll) return;
+    k = t->scroll - 1;
+    top = scrolls[k].top; bot = top + scrolls[k].h;
+    if (t->r.y < top) scrolls[k].y -= top - t->r.y + 8;
+    else if (t->r.y + t->r.h > bot) scrolls[k].y += t->r.y + t->r.h - bot + 8;
+    if (scrolls[k].y < 0) scrolls[k].y = 0;
+    if (scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
+}
+
+static void set_focus(hit *t, int by_key, int speak) {
     focus = t ? t->id : 0;
     kbd_focus = by_key;
     if (t && t->kind == K_FIELD) field_open(t); else field_close();
-    if (t && by_key) pf_say(t->label[0] ? t->label : "");
+    if (t && by_key) { show(t); if (speak) pf_say(t->label[0] ? t->label : ""); }
     pf_redraw();
 }
 
-void ui_focus(int id) { set_focus(id ? find(id) : 0, 1); }
+void ui_focus(int id) { set_focus(id ? find(id) : 0, 1, 1); }
+
+void ui_mirror(int id, int press) {
+    hit *t = find(id);
+    if (!t) return;
+    if (!press || t->kind == K_FIELD || t->kind == K_BOARD) { set_focus(t, 1, 0); return; }
+    if (t->kind == K_BUTTON) activated = id;
+    pf_redraw();
+}
 
 /* the topmost box under the point, in the top layer of the last frame drawn */
 static hit *under(float x, float y) {
@@ -333,12 +500,23 @@ static hit *under(float x, float y) {
     return 0;
 }
 static hit *scroll_under(float x, float y) {
-    int i, o = cur;
+    int i, o = cur, tl = 0;
+    for (i = 0; i < nhits[o]; i++) if (hits[o][i].layer > tl) tl = hits[o][i].layer;
     for (i = nhits[o] - 1; i >= 0; i--) {
         hit *t = &hits[o][i];
-        if (t->kind == K_SCROLL && x >= t->r.x && y >= t->r.y && x < t->r.x + t->r.w && y < t->r.y + t->r.h) return t;
+        if (t->layer == tl && t->kind == K_SCROLL && x >= t->r.x && y >= t->r.y && x < t->r.x + t->r.w && y < t->r.y + t->r.h) return t;
     }
     return 0;
+}
+
+static void slide_to(hit *t, float x) {
+    float s = ui_scale(), r = 10 * s, u = (x - t->r.x - r) / (t->r.w - 2 * r);
+    int v;
+    if (u < 0) u = 0;
+    if (u > 1) u = 1;
+    v = t->min + (int)(u * (t->max - t->min) + 0.5f);
+    if (v != *t->value) { *t->value = v; slid = t->id; }
+    pf_redraw();
 }
 
 int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
@@ -346,6 +524,13 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     if (board_down && board_fn) {
         board_fn(kind, x, y, id, touch, mods);
         if (kind == PN_UP || kind == PN_CANCEL) board_down = 0;
+        pf_redraw();
+        return 1;
+    }
+    if (slide) {
+        if (kind == PN_MOVE || kind == PN_UP) slide_to(slide, x);
+        if (kind == PN_UP || kind == PN_CANCEL) slide = 0;
+        pf_redraw();
         return 1;
     }
     if (kind == PN_DOWN) {
@@ -359,6 +544,10 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
             board_fn = t->board; board_down = 1;
             if (focus != t->id) { focus = t->id; kbd_focus = 0; field_close(); }
             t->board(kind, x, y, id, touch, mods);
+        } else if (t && t->kind == K_SLIDER) {
+            slide = t; pressed = 0;
+            if (focus != t->id) { focus = t->id; kbd_focus = 0; field_close(); }
+            slide_to(t, x);
         } else if (!t || t->kind != K_FIELD) { if (field_on) field_close(); kbd_focus = 0; }
         pf_redraw();
         return t != 0;
@@ -366,6 +555,7 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     if (kind == PN_MOVE) {
         int h;
         if (pressed && press_scroll && press_touch && !dragging && (y - press_y > 8 || press_y - y > 8)) dragging = 1;
+        if (!pressed && press_scroll && press_touch && !dragging && (y - press_y > 8 || press_y - y > 8)) dragging = 1;
         if (press_scroll && press_touch && dragging) {
             scrolls[press_scroll - 1].y = press_sy - (y - press_y);
             pf_redraw();
@@ -373,7 +563,11 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
         }
         t = under(x, y);
         h = t ? t->id : 0;
-        if (t && t->kind == K_BOARD && t->board && !pressed) t->board(kind, x, y, id, touch, mods);
+        if (t && t->kind == K_BOARD && t->board && !pressed) { t->board(kind, x, y, id, touch, mods); pf_redraw(); }
+        else if (hovered && (!t || t->id != hovered)) {
+            hit *old = find(hovered);
+            if (old && old->kind == K_BOARD && old->board) old->board(PN_LEAVE, x, y, id, touch, mods);
+        }
         if (h != hovered) { hovered = h; pf_redraw(); }
         return t != 0;
     }
@@ -381,14 +575,18 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
         t = under(x, y);
         if (t && pressed == t->id && !dragging) {
             if (t->kind == K_BUTTON) { activated = t->id; if (focus != t->id) { focus = 0; kbd_focus = 0; } }
-            else if (t->kind == K_FIELD) set_focus(t, 0);
+            else if (t->kind == K_FIELD) set_focus(t, 0, 0);
         }
         pressed = 0; dragging = 0; press_scroll = 0;
         pf_redraw();
         return t != 0;
     }
     if (kind == PN_CANCEL || kind == PN_LEAVE) {
-        if (kind == PN_LEAVE) { hovered = 0; t = under(x, y); (void)t; }
+        if (kind == PN_LEAVE) {
+            hit *old = hovered ? find(hovered) : 0;
+            if (old && old->kind == K_BOARD && old->board) old->board(PN_LEAVE, x, y, id, touch, mods);
+            hovered = 0;
+        }
         if (kind == PN_CANCEL) { pressed = 0; dragging = 0; press_scroll = 0; }
         pf_redraw();
     }
@@ -412,7 +610,7 @@ int ui_key(int key, int mods, int intext) {
         for (i = 0; i < nhits[o]; i++) if (hits[o][i].layer == tl && hits[o][i].focusable) { if (hits[o][i].id == focus) at = n; list[n++] = i; }
         if (!n) return 1;
         at = at < 0 ? (mods & PN_SHIFT ? n - 1 : 0) : (at + (mods & PN_SHIFT ? n - 1 : 1)) % n;
-        set_focus(&hits[o][list[at]], 1);
+        set_focus(&hits[o][list[at]], 1, 1);
         return 1;
     }
     if (key == PN_K_ESC) {
@@ -424,6 +622,19 @@ int ui_key(int key, int mods, int intext) {
         if (key == PN_K_ENTER) { field_enter = 1; pf_redraw(); return 1; }
         return 0;               /* the platform's input takes the rest */
     }
+    if (f && f->kind == K_SLIDER && f->value) {
+        int step = mods & PN_SHIFT ? 5 : 1, v = *f->value;
+        if (key == PN_K_LEFT || key == PN_K_DOWN) v -= step;
+        else if (key == PN_K_RIGHT || key == PN_K_UP) v += step;
+        else if (key == PN_K_HOME) v = f->min;
+        else if (key == PN_K_END) v = f->max;
+        else return 0;
+        if (v < f->min) v = f->min;
+        if (v > f->max) v = f->max;
+        if (v != *f->value) { *f->value = v; slid = f->id; }
+        pf_redraw();
+        return 1;
+    }
     if (f && f->kind == K_BUTTON && kbd_focus && (key == PN_K_ENTER || key == ' ')) { activated = f->id; pf_redraw(); return 1; }
     if (f && f->kind == K_FIELD && !intext && (key == PN_K_ENTER || key == ' ')) { field_open(f); return 1; }
     return 0;
@@ -431,8 +642,8 @@ int ui_key(int key, int mods, int intext) {
 
 void ui_text_input(const char *value, int caret) {
     if (!field_on) return;
-    strncpy(field_on->text, value, UI_FIELD_MAX - 1);
-    field_on->text[UI_FIELD_MAX - 1] = 0;
+    s_cpy(field_on->text, value, UI_FIELD_MAX);
+    if (field_on->max && (int)strlen(field_on->text) > field_on->max) field_on->text[field_on->max] = 0;
     field_on->caret = caret < 0 ? 0 : caret > (int)strlen(field_on->text) ? (int)strlen(field_on->text) : caret;
     pf_redraw();
 }

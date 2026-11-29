@@ -5,7 +5,7 @@ Contributions are welcome: a fix, a test, a game's drawing or a platform of your
 ## The rules of the core
 
 - The core is C99 with no compiler extensions, and it must build with Emscripten, Retro68's GCC for Mac OS 9 and a compiler for Windows. The tests build it with `-std=c99 -pedantic -Wall -Wextra -Werror`.
-- The core includes only its own headers and a few of the C library's (`math.h`, `stdlib.h`, `string.h`). It never prints, opens files or reads the clock itself. It asks the platform through `core/platform.h`.
+- The core includes only its own headers and a few of the C library's (`math.h`, `stdlib.h`, `string.h` and `stdarg.h`). It never prints, opens files or reads the clock itself. It asks the platform through `core/platform.h`.
 - The core draws only with the OpenGL 1.1 calls in `core/pn_gl.h`, within the drawing contract in `docs/platform.md`. A test fails if the web platform's GL does more, or if a texture breaks the rules.
 - A feature only one platform has goes behind `pf_has()`, and the core leaves it out where the platform lacks it.
 

@@ -16,17 +16,26 @@
 #define TX_CHECK "\x85"
 #define TX_PLAY "\x86"          /* a triangle pointing right */
 #define TX_STAR "\x87"
-#define TX_EXTRA 8
+#define TX_LEFT "\x88"          /* a triangle pointing left */
+#define TX_DOWN "\x89"
+#define TX_UP "\x8a"
+#define TX_DEG "\x8b"           /* a degree sign */
+#define TX_DOT "\x8c"           /* a middle dot */
+#define TX_EXTRA 13
+
+/* added to a weight: the face for headings */
+#define TX_SERIF 0x1000
 
 typedef struct { int x, y, cw; float adv; } tx_glyph;
 typedef struct {
-    int px, weight, w, h, cell_h;
+    int px, weight, face, w, h, cell_h;
     GLuint tex;
     unsigned char *mask;        /* w * h coverage */
     tx_glyph g[95 + TX_EXTRA];
 } tx_atlas;
 
-/* the atlas nearest above px device pixels, in weight 400, 600 or 700 (0 if the platform could not make it) */
+/* the atlas nearest above px device pixels, in weight 400, 600 or 700, with TX_SERIF added for the face for
+ * headings (0 if the platform could not make it) */
 const tx_atlas *tx_atlas_for(float px, int weight);
 const tx_glyph *tx_glyph_of(const tx_atlas *a, unsigned char c);
 /* the first n characters' width, in the atlas's pixels */

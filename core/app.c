@@ -1,0 +1,690 @@
+/* ParlorNet Play's core: the program around the games, and the entry points the platform calls. See app.h.
+ *
+ * On each new connection Play says which program and machine it is (CLI), asks for the message of the day (MOTD)
+ * and, where the platform keeps a session, resumes it (SES). After signing in it reads the games the server hosts
+ * (GAM), the account's settings (PRF) and the server's clock (TIM), and opens the screen the address names. */
+#include <string.h>
+#include "platform.h"
+#include "pn_gl.h"
+#include "gfx.h"
+#include "text.h"
+#include "ui.h"
+#include "str.h"
+#include "app.h"
+#include "pal.h"
+#include "testscene.h"
+
+app_t A;
+
+static int greeted;             /* the greeting of this connection was handled */
+static int quiet;               /* the connection is being closed to start again: no word of it */
+static int conn_gen;            /* counts connections, so a late reply of an old one is dropped */
+static char status_text[120];
+
+/* ---- small things every screen uses ---------------------------------------------------------------------------- */
+void app_send(const char *line) { pn_req(line, 0, 0); }
+
+const app_game *app_game_of(const char *key) {
+    int i;
+    for (i = 0; i < A.ngam; i++) if (s_eq(A.gam[i].key, key)) return &A.gam[i];
+    return 0;
+}
+const char *app_game_name(const char *key) {
+    const app_game *g = app_game_of(key);
+    static char name[40];
+    int i;
+    if (g) return g->name;
+    for (i = 0; key[i] && key[i] != '/' && i < 39; i++) name[i] = key[i];
+    name[i] = 0;
+    return name;
+}
+
+void app_sound(int which) { if (A.sound) pf_sound(which); }
+int app_motion(void) { return !A.less_motion; }
+
+int app_link_hash(const char *name) {
+    int h = 7;
+    while (*name) h = h * 31 + s_lower(*name++);
+    return h & 0x3fffffff;
+}
+
+/* ---- the server's clock and times in words ---------------------------------------------------------------------- */
+/* days since 1970-01-01 of a date, for the time in TIM, TRN and FEED */
+static long days_of(long y, long m, long d) {
+    long era, yoe, doy, doe;
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = y - era * 400;
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+static double iso_secs(const char *t) {
+    if (strlen(t) < 19 || t[4] != '-' || t[10] != 'T') return 0;
+    return (double)days_of(s_num(t), s_num(t + 5), s_num(t + 8)) * 86400 + s_num(t + 11) * 3600 + s_num(t + 14) * 60 + s_num(t + 17);
+}
+static long srv_year;
+double app_now(void) { return A.srv_secs ? A.srv_secs + (pf_now_ms() - A.srv_at) / 1000 : 0; }
+
+void app_ago(const char *iso, char *out, int size) {
+    static const char *MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    double t = iso_secs(iso), now = app_now(), s = now - t;
+    out[0] = 0;
+    if (!t) return;
+    if (now && s < 60) s_cpy(out, "just now", size);
+    else if (now && s < 3600) s_fmt(out, size, "%d min ago", (int)(s / 60));
+    else if (now && s < 86400) s_fmt(out, size, "%d h ago", (int)(s / 3600));
+    else if (now && s < 7 * 86400) s_fmt(out, size, "%d d ago", (int)(s / 86400));
+    else {
+        int m = (int)s_num(iso + 5);
+        if (m < 1 || m > 12) return;
+        if (s_num(iso) == srv_year) s_fmt(out, size, "%s %d", MON[m - 1], (int)s_num(iso + 8));
+        else s_fmt(out, size, "%s %d, %d", MON[m - 1], (int)s_num(iso + 8), (int)s_num(iso));
+    }
+}
+
+void app_secs(long s, char *out, int size) {
+    if (s < 0) s = 0;
+    if (s >= 86400) s_fmt(out, size, "%dd %dh", (int)(s / 86400), (int)(s % 86400 / 3600));
+    else if (s >= 3600) s_fmt(out, size, "%dh %dm", (int)(s / 3600), (int)(s % 3600 / 60));
+    else s_fmt(out, size, "%d:%c%c", (int)(s / 60), '0' + (int)(s % 60 / 10), '0' + (int)(s % 10));
+}
+
+/* ---- the address of each screen ------------------------------------------------------------------------------ */
+static char route_now[64];
+
+void app_mark(const char *route, int replace) {
+    s_cpy(route_now, route, sizeof route_now);
+    if (pf_has(PF_ROUTE)) pf_route_set(route, replace);
+}
+
+static int valid_name(const char *n) {
+    int i;
+    for (i = 0; n[i]; i++) {
+        char c = n[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+    }
+    return i >= 1 && i <= 12;
+}
+
+/* opens the screen route names */
+static void apply_route(const char *r) {
+    if (!A.me[0]) return;
+    if (s_starts(r, "#/table/") && s_isnum(r + 8)) { lobby_close(); table_open(r + 8); return; }
+    table_close();
+    if (s_eq(r, "#/activity")) lobby_open(SC_ACTIVITY);
+    else if (s_eq(r, "#/scores")) lobby_open(SC_SCORES);
+    else {
+        lobby_open(SC_LOBBY);
+        if (s_starts(r, "#/player/") && valid_name(r + 9)) profile_open(r + 9, 0);
+    }
+}
+
+void app_go(const char *route) {
+    app_mark(route, 0);
+    apply_route(route);
+    pf_redraw();
+}
+
+void pn_route(void) {
+    char r[64];
+    if (!pf_has(PF_ROUTE)) return;
+    pf_route_get(r, sizeof r);
+    s_cpy(route_now, r, sizeof route_now);
+    apply_route(r);
+    pf_redraw();
+}
+
+/* ---- connecting and the session ------------------------------------------------------------------------------- */
+static void connect_now(void) {
+    A.screen = SC_CONNECT;
+    A.retry = 0;
+    greeted = 0;
+    conn_gen++;
+    s_cpy(status_text, A.lost ? "The connection was lost. Reconnecting" TX_ELLIPSIS : "Connecting to the game server" TX_ELLIPSIS, sizeof status_text);
+    pn_proto_reset();
+    pf_conn_open();
+    pf_label("ParlorNet Play. Connecting.");
+    pf_redraw();
+}
+
+static void parse_greeting(const char *g) {
+    s_words w;
+    int i;
+    s_split(&w, g);
+    s_cpy(A.server, s_word(&w, 1), sizeof A.server);
+    A.auth_none = 0; A.signup_email = 0;
+    s_cpy(A.cred_label, "Password", sizeof A.cred_label);
+    for (i = 2; i < w.n; i++) {
+        const char *k = w.w[i];
+        if (s_starts(k, "AUTH=")) { A.auth_none = s_eq(k + 5, "none"); if (A.auth_none) A.cred_label[0] = 0; }
+        else if (s_starts(k, "SIGNUP=")) A.signup_email = s_eq(k + 7, "email");
+        else if (s_starts(k, "LABEL=")) {
+            int j;
+            s_cpy(A.cred_label, k + 6, sizeof A.cred_label);
+            for (j = 0; A.cred_label[j]; j++) if (A.cred_label[j] == '_') A.cred_label[j] = ' ';
+        }
+    }
+}
+
+/* the reply's lines that start with the word w, without it, as one text with a line for each */
+static void lines_of(const pn_reply *r, const char *w, char *out, int size) {
+    int i, n = (int)strlen(w);
+    out[0] = 0;
+    for (i = 0; i < r->n; i++) {
+        const char *l = r->lines[i];
+        if (!s_starts(l, w) || (l[n] && l[n] != ' ')) continue;
+        if (out[0] || i) s_cat(out, "\n", size);
+        s_cat(out, l[n] ? l + n + 1 : "", size);
+    }
+    /* no blank lines at the end */
+    n = (int)strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == ' ')) out[--n] = 0;
+    while (out[0] == '\n') memmove(out, out + 1, strlen(out));
+}
+
+/* the message of the day opens by itself when it changed since this machine last closed it */
+static unsigned text_hash(const char *t) {
+    unsigned h = 0x811c9dc5u;
+    while (*t) { h ^= (unsigned char)*t++; h *= 0x01000193u; }
+    return h;
+}
+static void hash_text(unsigned h, char *out) {
+    int i;
+    for (i = 7; i >= 0; i--) { out[i] = "0123456789abcdef"[h & 15]; h >>= 4; }
+    out[8] = 0;
+}
+
+static int motd_up;
+void app_motd(void) { motd_up = 1; ui_focus(0); pf_redraw(); }
+static void motd_seen(void) {
+    char h[12];
+    motd_up = 0;
+    if (!A.motd[0]) return;
+    hash_text(text_hash(A.motd), h);
+    pf_store_set("motd", h);
+}
+
+static void on_ses(void *ctx, const pn_reply *r) {
+    int i;
+    if (UNGEN(ctx) != conn_gen) return;
+    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "HND ")) pf_session_keep(r->lines[i] + 4);
+    if (pn_ok(r) && r->final[2] == ' ' && r->final[3] && r->final[3] != '-') { app_signed_in(r->final + 3); return; }
+    if (s_starts(r->final, "ERR NOKEY")) {
+        char m[120];
+        pf_session_forget();
+        pn_err_text(r->final, m, sizeof m);
+        signin_show(m, 0);
+        return;
+    }
+    signin_show("", 0);
+}
+
+/* The message of the day, and then the session. SES waits for every reply before it, because the Play extension
+ * answers it itself, at once, and its reply would pass theirs. */
+static void on_motd(void *ctx, const pn_reply *r) {
+    char h[12], kept[16];
+    if (UNGEN(ctx) != conn_gen) return;
+    if (pn_ok(r)) {
+        lines_of(r, "MOTD", A.motd, sizeof A.motd);
+        hash_text(text_hash(A.motd), h);
+        if (A.motd[0] && (pf_store_get("motd", kept, sizeof kept) < 0 || !s_eq(kept, h)) && !app_modal_open()) app_motd();
+    }
+    if (pf_has(PF_SESSION)) pn_req("SES", on_ses, GEN(conn_gen));
+    else if (!auth_try_key()) signin_show("", 0);
+}
+
+static void on_greeting(void) {
+    char prog[48], mach[48], line[96];
+    greeted = 1;
+    A.up = 1;
+    parse_greeting(pn_proto_greeting());
+    pf_client(prog, sizeof prog, mach, sizeof mach);
+    s_fmt(line, sizeof line, "CLI PROG %s", prog);
+    app_send(line);
+    if (mach[0]) { s_fmt(line, sizeof line, "CLI MACH %s", mach); app_send(line); }
+    pn_req("MOTD", on_motd, GEN(conn_gen));
+}
+
+/* ---- signed in ----------------------------------------------------------------------------------------------- */
+static void on_gam(void *ctx, const pn_reply *r) {
+    int i;
+    if (UNGEN(ctx) != conn_gen) return;
+    A.ngam = 0;
+    for (i = 0; i < r->n && A.ngam < APP_GAMES; i++) {
+        s_words w;
+        app_game *g;
+        int j;
+        s_split(&w, r->lines[i]);
+        if (!s_eq(s_word(&w, 0), "GAM") || w.n < 4) continue;
+        g = &A.gam[A.ngam++];
+        s_cpy(g->key, w.w[1], sizeof g->key); s_cpy(g->rules, w.w[2], sizeof g->rules); s_cpy(g->name, w.w[3], sizeof g->name);
+        for (j = 0; g->name[j]; j++) if (g->name[j] == '_') g->name[j] = ' ';
+        g->min = (int)s_num(s_word(&w, 4)); g->max = (int)s_num(s_word(&w, 5));
+        if (g->min < 1) g->min = 2;
+        if (g->max < g->min) g->max = g->min;
+        g->staged = strstr(s_word(&w, 6), "staged") != 0;
+        g->nomoves = strstr(s_word(&w, 6), "nomoves") != 0;
+    }
+}
+
+static void on_prf(void *ctx, const pn_reply *r) {
+    int i;
+    if (UNGEN(ctx) != conn_gen) return;
+    for (i = 0; i < r->n; i++) {
+        const char *l = r->lines[i];
+        if (s_starts(l, "PRF gwcolors ")) pal_gw_set(l + 13);
+        else if (s_starts(l, "PRF rtcolors ")) pal_rt_set(l + 13);
+        else if (s_starts(l, "PRF bghome ")) A.bg_left = s_starts(l + 11, "left");
+    }
+}
+
+static void on_tim(void *ctx, const pn_reply *r) {
+    int i;
+    if (UNGEN(ctx) != conn_gen) return;
+    for (i = 0; i < r->n; i++) {
+        s_words w;
+        s_split(&w, r->lines[i]);
+        if (s_eq(s_word(&w, 0), "TIM") && iso_secs(s_word(&w, 2))) {
+            A.srv_secs = iso_secs(w.w[2]); A.srv_at = pf_now_ms(); srv_year = s_num(w.w[2]);
+        }
+    }
+}
+
+/* the account's settings came: the screen the address names opens */
+static void on_ready(void *ctx, const pn_reply *r) {
+    char rt[64];
+    (void)r;
+    if (UNGEN(ctx) != conn_gen) return;
+    rt[0] = 0;
+    if (pf_has(PF_ROUTE)) pf_route_get(rt, sizeof rt);
+    else s_cpy(rt, route_now, sizeof rt);
+    if (!rt[0] || s_eq(rt, "#/") || s_eq(rt, "#")) { s_cpy(rt, "#/lobby", sizeof rt); app_mark(rt, 1); }
+    s_cpy(route_now, rt, sizeof route_now);
+    apply_route(rt);
+    pf_redraw();
+}
+
+void app_signed_in(const char *name) {
+    char m[64];
+    s_cpy(A.me, name, sizeof A.me);
+    s_fmt(m, sizeof m, "Signed in as %s", name);
+    pf_say(m);
+    pn_req("GAM", on_gam, GEN(conn_gen));
+    pn_req("PRF GET gwcolors", on_prf, GEN(conn_gen));
+    pn_req("PRF GET bghome", on_prf, GEN(conn_gen));
+    pn_req("PRF GET rtcolors", on_prf, GEN(conn_gen));
+    pn_req("TIM", on_tim, GEN(conn_gen));
+    pn_req("TIM", on_ready, GEN(conn_gen));
+    if (pf_has(PF_PUSH)) pf_push_state();
+}
+
+static void on_out(void *ctx, const pn_reply *r) {
+    (void)ctx; (void)r;
+    if (pf_has(PF_SESSION)) pf_session_forget();
+    app_mark("#/", 1);
+    signin_show("Signed out.", 1);
+}
+static void out_now(void) {
+    table_close();
+    lobby_close();
+    A.me[0] = 0;
+    pn_req("OUT", on_out, 0);
+}
+static int out_pending;
+void settings_push_off_done(void);
+void app_sign_out(void) {
+    /* a browser signed out gets no more notifications for the account: its subscription goes first, while the
+     * session that may remove it is still good */
+    if (pf_has(PF_PUSH)) { out_pending = 1; pf_push_off(); pf_timer(T_RETRY + 1, 3000); return; }
+    out_now();
+}
+void settings_push_off_done(void) { if (out_pending) { out_pending = 0; out_now(); } }
+
+/* ---- the platform's calls ------------------------------------------------------------------------------------ */
+void pn_start(void) {
+    char v[16];
+    memset(&A, 0, sizeof A);
+    A.sound = !(pf_store_get("sound", v, sizeof v) >= 0 && s_eq(v, "off"));
+    if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
+    else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
+    if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
+    if (!pf_has(PF_LINKS)) A.classic[0] = 0;
+    pal_start();
+    connect_now();
+}
+
+void pn_timer(int id) {
+    if (id == T_RETRY && !A.up) connect_now();
+    else if (id == T_RETRY + 1) settings_push_off_done();
+    else if (id >= T_LOBBY && id < T_POLL) lobby_timer(id);
+    else if (id >= T_POLL && id < T_POLL + 10) table_timer(id);
+    pf_redraw();
+}
+
+void pn_conn_up(void) { pf_redraw(); }
+
+void pn_conn_bytes(const char *bytes, int n) {
+    pn_proto_feed(bytes, n);
+    if (!greeted && pn_proto_greeting()) on_greeting();
+    pf_redraw();
+}
+
+void pn_conn_down(void) {
+    int was = A.up || greeted;
+    A.up = 0;
+    pn_proto_closed();
+    pf_cred_close();
+    table_lost();
+    if (quiet) { quiet = 0; A.lost = 0; greeted = 0; A.me[0] = 0; connect_now(); return; }
+    if (was) {
+        A.lost = 1;
+        A.me[0] = 0;
+        A.screen = SC_CONNECT;
+        s_cpy(status_text, "The connection was lost. Reconnecting" TX_ELLIPSIS, sizeof status_text);
+        pf_timer(T_RETRY, 1500);
+    } else {
+        A.screen = SC_CONNECT;
+        A.retry = 1;
+        s_cpy(status_text, "The game server isn't answering.", sizeof status_text);
+    }
+    greeted = 0;
+    pf_redraw();
+}
+
+void app_reconnect(void) { quiet = 1; pf_conn_close(); }
+
+void pn_resize(void) { pf_redraw(); }
+void pn_visible(int shown) { if (shown) { lobby_visible(); pf_redraw(); } }
+void pn_text(const char *value, int caret) { ui_text_input(value, caret); }
+void pn_mirror(int id, int press) { ui_mirror(id, press); }
+void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
+void pn_cred_cancel(void) { signin_cred_cancel(); pf_redraw(); }
+void pn_push_state(int state, const char *kinds) { settings_push_state(state, kinds); pf_redraw(); }
+void pn_push_error(const char *text) { settings_push_error(text); pf_redraw(); }
+void pn_fetched(int id, const char *body, int n) { pal_fetched(id, body, n); pf_redraw(); }
+
+void pn_pointer(int kind, float x, float y, int id, int touch, int mods) {
+    ui_pointer(kind, x, y, id, touch, mods);
+    if (A.screen == SC_TABLE) table_pointer_any();
+}
+void pn_wheel(float x, float y, float dx, float dy, int mods) { (void)mods; ui_wheel(x, y, dx, dy); }
+
+/* ---- windows over the screen: a question, the blank's letter, the message of the day ---------------------------- */
+static struct { int up, danger; char title[64], text[200], yes[32]; app_answer_fn fn; } ask;
+void app_confirm(const char *title, const char *text, const char *yes, int danger, app_answer_fn fn) {
+    s_cpy(ask.title, title, sizeof ask.title); s_cpy(ask.text, text, sizeof ask.text); s_cpy(ask.yes, yes, sizeof ask.yes);
+    ask.danger = danger; ask.fn = fn; ask.up = 1;
+    ui_focus(0);
+    pf_redraw();
+}
+static app_letter_fn letter_fn;
+static int letter_up;
+void app_ask_letter(app_letter_fn fn) { letter_fn = fn; letter_up = 1; pf_redraw(); }
+
+int app_modal_open(void) { return motd_up || ask.up || letter_up || profile_is_open() || settings_is_open() || auth_is_open(); }
+
+static void draw_confirm(void) {
+    float s = ui_scale(), h, bw = 110 * s;
+    int closed = 0, answer = -1;
+    ui_rect in;
+    h = ui_para(ask.text, 0, 0, 500 * s - 44 * s, 15 * s, 400, UI_INK, 0);
+    in = ui_modal_begin(ui_id("ask", 0), 520 * s, h + 150 * s, ask.title, &closed);
+    ui_para(ask.text, in.x, in.y, in.w, 15 * s, 400, UI_INK, 1);
+    if (ui_button(ui_id("ask", 1), in.x + in.w - 2 * bw - 10 * s, in.y + in.h - 44 * s, bw, 44 * s, "No", UI_PLAIN, 1)) answer = 0;
+    if (ui_button(ui_id("ask", 2), in.x + in.w - bw, in.y + in.h - 44 * s, bw, 44 * s, ask.yes, ask.danger ? UI_DANGER_B : UI_PRIMARY, 1)) answer = 1;
+    ui_modal_end();
+    if (closed) answer = 0;
+    if (answer >= 0) { app_answer_fn fn = ask.fn; ask.up = 0; if (fn) fn(answer); pf_redraw(); }
+    else if (!ui_focused()) ui_focus(ui_id("ask", 1));
+}
+
+static void draw_letter(void) {
+    float s = ui_scale(), cell = 46 * s, gap = 6 * s;
+    int closed = 0, i, per, chosen = 0;
+    ui_rect in = ui_modal_begin(ui_id("letter", 0), 560 * s, 330 * s, "Which letter is the blank?", &closed);
+    per = (int)((in.w + gap) / (cell + gap));
+    if (per < 1) per = 1;
+    for (i = 0; i < 26; i++) {
+        char t[2];
+        t[0] = (char)('A' + i); t[1] = 0;
+        if (ui_button(ui_id("letter", 1 + i), in.x + (i % per) * (cell + gap), in.y + (i / per) * (cell + gap), cell, cell, t, UI_PLAIN, 1))
+            chosen = 'A' + i;
+    }
+    if (ui_button(ui_id("letter", 40), in.x + in.w - 110 * s, in.y + in.h - 44 * s, 110 * s, 44 * s, "Cancel", UI_PLAIN, 1)) closed = 1;
+    ui_modal_end();
+    if (chosen || closed) { app_letter_fn fn = letter_fn; letter_up = 0; if (fn) fn((char)chosen); pf_redraw(); }
+    else if (!ui_focused()) ui_focus(ui_id("letter", 1));
+}
+
+/* the message of the day, with the addresses in it as links */
+static void draw_motd(void) {
+    float s = ui_scale(), W = gx_w(), w = W < 720 * s ? W - 24 * s : 680 * s, lh = 14 * s * 1.45f, y, top, th;
+    int closed = 0, lines = 1, i, k = 0;
+    const char *text = A.motd[0] ? A.motd : "There is no message of the day.";
+    ui_rect in;
+    float boxw;
+    for (i = 0; text[i]; i++) if (text[i] == '\n') lines++;
+    boxw = w - 44 * s;
+    th = 0;
+    {
+        /* the height: each line wrapped to the box */
+        const char *p = text;
+        while (*p) {
+            char line[120];
+            int n = 0;
+            while (p[n] && p[n] != '\n' && n < 119) { line[n] = p[n]; n++; }
+            line[n] = 0;
+            th += line[0] ? ui_para(line, 0, 0, boxw - 28 * s, 14 * s, 400, UI_INK, 0) : lh;
+            p += n;
+            if (*p == '\n') p++;
+        }
+    }
+    (void)lines;
+    if (th > gx_h() * 0.6f) th = gx_h() * 0.6f;
+    in = ui_modal_begin(ui_id("motd", 0), w, th + 160 * s, "Message of the day", &closed);
+    {
+        gx_box b;
+        memset(&b, 0, sizeof b);
+        b.color = 0x12161a; b.radius = 10 * s; b.line = 1 * s; b.edge = 0x2b333c;
+        gx_rect(in.x, in.y, in.w, th + 24 * s, &b);
+    }
+    top = in.y + 12 * s;
+    y = top + ui_scroll_begin(ui_id("motd", 1), in.x + 14 * s, top, in.w - 20 * s, th, th);
+    {
+        const char *p = text;
+        while (*p) {
+            char line[120];
+            int n = 0;
+            while (p[n] && p[n] != '\n' && n < 119) { line[n] = p[n]; n++; }
+            line[n] = 0;
+            if (!line[0]) y += lh;
+            else {
+                /* each address in the line is a link */
+                ui_seg seg[8];
+                char parts[8][120];
+                int ns = 0, at = 0, pressed = -1;
+                while (line[at] && ns < 7) {
+                    char *u = strstr(line + at, "http://"), *v = strstr(line + at, "https://");
+                    int st, en;
+                    if (!u || (v && v < u)) u = v;
+                    if (!u) break;
+                    st = (int)(u - line);
+                    en = st;
+                    while (line[en] && line[en] != ' ' && line[en] != '"' && line[en] != '<' && line[en] != '>') en++;
+                    while (en > st && strchr(".,;:!?)", line[en - 1])) en--;
+                    if (st > at) { memcpy(parts[ns], line + at, (size_t)(st - at)); parts[ns][st - at] = 0; seg[ns].text = parts[ns]; seg[ns].link = 0; ns++; }
+                    memcpy(parts[ns], line + st, (size_t)(en - st)); parts[ns][en - st] = 0;
+                    seg[ns].text = parts[ns]; seg[ns].link = A.classic[0] || pf_has(PF_LINKS) ? ui_id("motdlink", k++) : 0; ns++;
+                    at = en;
+                }
+                if (line[at]) { s_cpy(parts[ns], line + at, sizeof parts[ns]); seg[ns].text = parts[ns]; seg[ns].link = 0; ns++; }
+                for (i = 0; i < ns; i++) { seg[i].color = seg[i].link ? UI_ACCENT2 : 0; seg[i].weight = 400; }
+                y += ui_rich(seg, ns, in.x + 14 * s, y, in.w - 28 * s, 14 * s, 1, &pressed);
+                if (pressed >= 0 && pf_has(PF_LINKS)) pf_open_url(seg[pressed].text);
+            }
+            p += n;
+            if (*p == '\n') p++;
+        }
+    }
+    ui_scroll_end();
+    if (ui_button(ui_id("motd", 2), in.x + in.w - 100 * s, in.y + th + 40 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
+    ui_modal_end();
+    if (closed) { motd_seen(); pf_redraw(); }
+    else if (!ui_focused()) ui_focus(ui_id("motd", 2));
+}
+
+/* ---- the bar at the top ----------------------------------------------------------------------------------------- */
+float app_bar(const char *crumb, const char *crumb_route, const char *here) {
+    float s = ui_scale(), W = gx_w(), h = APP_BAR * s, x, r, bs = 40 * s;
+    char t[64];
+    gx_fill(0, 0, W, h, 0x101317, 0.95f, 0);
+    gx_fill(0, h - 1 * s, W, 1 * s, 0x262c33, 1, 0);
+    /* the brand: a small board with four discs, and the name; it goes to the lobby */
+    x = 14 * s;
+    gx_icon(GX_I_BRAND, x, (h - 28 * s) / 2, 28 * s, 0xffffff, 1);
+    {
+        float tw = gx_text("ParlorNet", x + 36 * s, h / 2, 19 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
+        if (!A.narrow) gx_text("Play", x + 36 * s + tw + 6 * s, h / 2, 19 * s, 600 | TX_SERIF, UI_ACCENT, 1, GX_LEFT);
+        if (A.me[0] && ui_button(ui_id("bar", 1), x - 4 * s, 6 * s, 36 * s + tw + (A.narrow ? 4 : 50) * s, h - 12 * s, "ParlorNet Play, the lobby", UI_HIT, 1))
+            app_go("#/lobby");
+        x += 36 * s + tw + (A.narrow ? 14 : 62) * s;
+    }
+    /* the tools at the right */
+    r = W - 14 * s;
+    if (A.me[0]) {
+        float ow = gx_measure("Sign out", 15 * s, 600) + 20 * s;
+        r -= ow;
+        if (ui_button(ui_id("bar", 2), r, (h - bs) / 2, ow, bs, "Sign out", UI_QUIET, 1)) app_sign_out();
+        r -= 6 * s;
+    }
+    r -= bs;
+    if (ui_icon_button(ui_id("bar", 3), r, (h - bs) / 2, bs, GX_I_GEAR, "Settings", 0)) settings_open();
+    r -= bs + 6 * s;
+    if (ui_icon_button(ui_id("bar", 4), r, (h - bs) / 2, bs, GX_I_MOTD, "Message of the day", 0)) app_motd();
+    if (A.me[0]) {
+        r -= bs + 6 * s;
+        if (ui_icon_button(ui_id("bar", 5), r, (h - bs) / 2, bs, GX_I_PULSE, "Activity: the latest turns", 0)) app_go("#/activity");
+        if (!A.narrow) {
+            ui_seg seg[2];
+            float ww;
+            seg[0].text = "Signed in as "; seg[0].link = 0; seg[0].color = UI_MUTED; seg[0].weight = 400;
+            seg[1].text = A.me; seg[1].link = APP_LINK(A.me); seg[1].color = UI_INK; seg[1].weight = 700;
+            ww = gx_measure("Signed in as ", 15 * s, 400) + gx_measure(A.me, 15 * s, 700) + 6 * s;
+            if (r - ww - 12 * s > x + 120 * s) {
+                r -= ww + 12 * s;
+                app_rich(seg, 2, r, h / 2 - 15 * s * 0.7f, ww + 40 * s, 15 * s, 1);
+            }
+        }
+    }
+    /* where you are */
+    if (!A.narrow && crumb) {
+        float cx = x;
+        ui_clip(x, 0, r - x - 10 * s, h);
+        if (crumb_route) {
+            if (ui_link(ui_id("bar", 6), cx, h / 2, crumb, 15 * s)) app_go(crumb_route);
+            cx += gx_measure(crumb, 15 * s, 600);
+            if (here) {
+                s_fmt(t, sizeof t, "  /  %s", here);
+                gx_text(t, cx, h / 2, 15 * s, 400, UI_MUTED, 1, GX_LEFT);
+            }
+        } else gx_text(crumb, cx, h / 2, 15 * s, 400, UI_MUTED, 1, GX_LEFT);
+        ui_unclip();
+    }
+    return h;
+}
+
+/* ---- cards -------------------------------------------------------------------------------------------------- */
+#define CARDS 32
+static struct { int id; float h; } cards[CARDS];
+static struct { int id; float y, x, w; } card_open[4];
+static int ncard_open;
+static float card_h(int id) {
+    int i;
+    for (i = 0; i < CARDS; i++) if (cards[i].id == id) return cards[i].h;
+    return 0;
+}
+float card_begin(int id, float x, float y, float w, const char *title, const char *note) {
+    float s = ui_scale(), h = card_h(id);
+    gx_box b;
+    memset(&b, 0, sizeof b);
+    b.color = 0x232930; b.radius = 12 * s; b.line = 1 * s; b.edge = 0x2f3740;
+    if (h > 0) gx_rect(x, y, w, h, &b);
+    if (ncard_open < 4) { card_open[ncard_open].id = id; card_open[ncard_open].y = y; card_open[ncard_open].x = x; card_open[ncard_open].w = w; ncard_open++; }
+    if (title) {
+        gx_text(title, x + 18 * s, y + 28 * s, 19 * s, 600 | TX_SERIF, UI_HEAD, 1, GX_LEFT);
+        if (note) gx_text(note, x + w - 18 * s, y + 29 * s, 13 * s, 400, UI_MUTED, 1, GX_RIGHT);
+        return y + 50 * s;
+    }
+    return y + 16 * s;
+}
+float card_end(int id, float y) {
+    float s = ui_scale(), top = 0, h;
+    int i, k = -1;
+    if (ncard_open && card_open[ncard_open - 1].id == id) top = card_open[--ncard_open].y;
+    h = y + 16 * s - top;
+    for (i = 0; i < CARDS; i++) if (cards[i].id == id) { k = i; break; }
+    if (k < 0) for (i = 0; i < CARDS; i++) if (!cards[i].id) { k = i; cards[i].id = id; break; }
+    if (k < 0) k = 0;
+    if (cards[k].h != h) { cards[k].h = h; pf_redraw(); }
+    return top + h;
+}
+
+float app_rich(const ui_seg *segs, int n, float x, float y, float w, float size, int draw) {
+    int pressed = -1;
+    float h = ui_rich(segs, n, x, y, w, size, draw, &pressed);
+    if (pressed >= 0 && segs[pressed].link) profile_open(segs[pressed].text, 0);
+    return h;
+}
+
+/* ---- the frame ----------------------------------------------------------------------------------------------- */
+static void draw_connect(app_area a) {
+    float s = ui_scale(), w = a.w < 440 * s + 32 * s ? a.w - 32 * s : 440 * s, x = a.x + (a.w - w) / 2, y = a.y + a.h * 0.28f, top;
+    top = card_begin(ui_id("card", 900), x, y, w, 0, 0);
+    gx_text("ParlorNet Play", x + 18 * s, top + 18 * s, 30 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
+    top += 46 * s;
+    top += ui_para(status_text, x + 18 * s, top, w - 36 * s, 16 * s, 400, UI_INK, 1);
+    if (A.retry) {
+        top += 10 * s;
+        if (ui_button(ui_id("conn", 1), x + 18 * s, top, 130 * s, 42 * s, "Try again", UI_PLAIN, 1)) connect_now();
+        top += 42 * s;
+    }
+    card_end(ui_id("card", 900), top);
+    pf_label(status_text);
+}
+
+void pn_frame(void) {
+    float W, H, s;
+    app_area a;
+    if (pn_test) { test_scene_draw(pn_test); return; }
+    gx_begin(UI_BG);
+    ui_begin();
+    auth_frame_begin();
+    W = gx_w(); H = gx_h(); s = ui_scale();
+    A.narrow = W <= 900 * s || W * 5 < H * 4;
+    if (A.screen == SC_TABLE) table_draw();
+    else {
+        gx_glow(W, H);
+        a.x = 0; a.w = W;
+        if (A.screen == SC_CONNECT) { a.y = app_bar(0, 0, 0); a.h = H - a.y; draw_connect(a); }
+        else if (A.screen == SC_SIGNIN) { a.y = app_bar("Sign in", 0, 0); a.h = H - a.y; signin_draw(a); }
+        else { a.y = 0; a.h = H; lobby_draw(a); }
+    }
+    if (profile_is_open()) profile_draw();
+    if (settings_is_open()) settings_draw();
+    if (auth_is_open()) auth_draw();
+    if (motd_up) draw_motd();
+    if (letter_up) draw_letter();
+    if (ask.up) draw_confirm();
+    auth_frame_end();
+    ui_end();
+    gx_end();
+}
+
+int pn_key(int key, int mods, int intext) {
+    if (ui_key(key, mods, intext)) return 1;
+    if (app_modal_open()) return 0;
+    if (A.screen == SC_SIGNIN) return signin_key(key, mods);
+    if (A.screen == SC_TABLE) return table_key(key, mods, intext);
+    return 0;
+}

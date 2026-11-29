@@ -1,0 +1,415 @@
+/* ParlorNet Play's core: signing in, making an account and changing the password (docs/accounts.md in the
+ * server's repository). The server asks its questions one at a time (ASK), and each is shown as it comes: a
+ * password, an email address, the password the server emailed, a new password, a yes or no.
+ *
+ * Where the platform has a sign-in form of its own (PF_CREDENTIALS, the web), the name and the password are typed
+ * into it, over the fields drawn here, so a password manager can fill them and offer to save them. Elsewhere the
+ * fields are the core's own, and a password shows as dots.
+ *
+ * Stay signed in: right after the password, KEY NEW asks the server for a sign-in key for this machine. On the web
+ * the reply's handle goes to the platform's session (a cookie the page never reads). Elsewhere the key is kept in
+ * the platform's storage and answers the password question the next time. */
+#include <string.h>
+#include "platform.h"
+#include "gfx.h"
+#include "text.h"
+#include "ui.h"
+#include "str.h"
+#include "app.h"
+
+typedef struct {
+    char field[24], label[64], info[480];
+    int secret, yn, cred, isnew;
+} ask_t;
+
+static struct {
+    int mode;                   /* 0 sign in, 1 a new account */
+    int stage;                  /* 0 the name, 1 a question of the server's */
+    int busy, good, stay;
+    char msg[200];
+    ui_field_t name, secret, step;
+    ask_t ask;
+    char flow_name[16];
+    int flow_stay, flow_key;    /* staying signed in after this; signing in with the kept key */
+    char typed[80];             /* the password typed with the name, for the first question that asks for it */
+    int gen;
+} S;
+
+/* the password change, in a window over the screen */
+static struct {
+    int up, busy, done;
+    ask_t ask;
+    ui_field_t f;
+    char msg[160];
+} P;
+
+/* ---- the platform's sign-in form: opened, moved and closed as the screen needs it ---------------------------- */
+static int cred_kind, cred_wanted;
+static char cred_name[16];
+static void cred_want(int kind, const char *name, const char *label, const char *button) {
+    /* a window over the screen has the keys and the pointer: the form waits under it */
+    if (app_modal_open() && A.screen == SC_SIGNIN) return;
+    cred_wanted = kind;
+    if (kind == cred_kind && s_eq(name, cred_name)) return;
+    if (cred_kind) pf_cred_close();
+    cred_kind = kind;
+    s_cpy(cred_name, name, sizeof cred_name);
+    pf_cred_open(kind, name, label, button);
+}
+void auth_frame_begin(void) { cred_wanted = 0; }
+/* a new question: the form opens again, empty */
+static void cred_reset(void) { if (cred_kind) pf_cred_close(); cred_kind = 0; cred_name[0] = 0; }
+void auth_frame_end(void) { if (cred_kind && !cred_wanted) { pf_cred_close(); cred_kind = 0; cred_name[0] = 0; } }
+static int web_form(void) { return pf_has(PF_CREDENTIALS); }
+
+/* ---- the replies ---------------------------------------------------------------------------------------------- */
+static void parse_ask(const char *line, ask_t *a) {
+    s_words w;
+    int i;
+    s_split(&w, line);
+    memset(a, 0, sizeof *a);
+    s_cpy(a->field, s_word(&w, 1), sizeof a->field);
+    s_cpy(a->label, w.n > 2 ? w.w[2] : w.w[1], sizeof a->label);
+    for (i = 0; a->label[i]; i++) if (a->label[i] == '_') a->label[i] = ' ';
+    for (i = 3; i < w.n; i++) {
+        if (s_eq(w.w[i], "secret")) a->secret = 1;
+        else if (s_eq(w.w[i], "yn")) a->yn = 1;
+        else if (s_eq(w.w[i], "cred")) a->cred = 1;
+        else if (s_eq(w.w[i], "new")) a->isnew = 1;
+    }
+}
+/* The INF lines as paragraphs: the server wraps them to fit its lines, so they are joined again, and an empty
+ * one starts a new paragraph. */
+static void info_of(const pn_reply *r, char *out, int size) {
+    int i, gap = 0;
+    out[0] = 0;
+    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "INF")) {
+        const char *t = r->lines[i][3] ? r->lines[i] + 4 : "";
+        if (!t[0]) { gap = 1; continue; }
+        if (out[0]) s_cat(out, gap ? "\n" : " ", size);
+        s_cat(out, t, size);
+        gap = 0;
+    }
+}
+static const char *handle_of(const pn_reply *r) {
+    int i;
+    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "HND ")) return r->lines[i] + 4;
+    return 0;
+}
+
+void signin_show(const char *msg, int good) {
+    A.screen = SC_SIGNIN;
+    S.stage = 0; S.busy = 0;
+    s_cpy(S.msg, msg, sizeof S.msg);
+    S.good = good;
+    S.name.max = 12; S.secret.max = 64; S.secret.kind = 2; S.step.max = 64;
+    if (S.flow_name[0] && !S.name.text[0]) ui_field_set(&S.name, S.flow_name);
+    S.gen++;
+    ui_focus(0);
+    pf_label("ParlorNet Play. Sign in.");
+    pf_redraw();
+}
+
+static void on_key(void *ctx, const pn_reply *r) {
+    const char *h = handle_of(r);
+    if (UNGEN(ctx) != S.gen) return;
+    if (pn_ok(r)) {
+        if (h && pf_has(PF_SESSION)) pf_session_keep(h);
+        else if (!pf_has(PF_SESSION) && r->final[2] == ' ' && strlen(r->final + 3) == 22) {
+            char kept[48];
+            s_fmt(kept, sizeof kept, "%s.%s", S.flow_name, r->final + 3);
+            pf_store_set("key", kept);
+        }
+    }
+    app_signed_in(S.flow_name);
+}
+
+static void on_step(void *ctx, const pn_reply *r) {
+    const char *h;
+    if (UNGEN(ctx) != S.gen) return;
+    S.busy = 0;
+    if (s_starts(r->final, "ASK")) {
+        ask_t a;
+        parse_ask(r->final, &a);
+        /* the password typed with the name, or the key kept for this machine, answers the question for it */
+        if (a.cred && !a.isnew && (S.flow_key || S.typed[0])) {
+            char line[96], kept[48];
+            if (S.flow_key && pf_store_get("key", kept, sizeof kept) > 0 && strchr(kept, '.'))
+                s_fmt(line, sizeof line, "AUT key %s", strchr(kept, '.') + 1);
+            else s_fmt(line, sizeof line, "AUT %s %s", a.field, S.typed);
+            S.typed[0] = 0;
+            S.busy = 1;
+            pn_req(line, on_step, GEN(S.gen));
+            return;
+        }
+        S.ask = a;
+        cred_reset();
+        info_of(r, S.ask.info, sizeof S.ask.info);
+        S.stage = 1;
+        S.msg[0] = 0;
+        ui_field_set(&S.step, "");
+        S.step.kind = a.secret ? 2 : s_eq(a.field, "email") ? 1 : 0;
+        pf_say(a.label);
+        ui_focus(0);
+        pf_redraw();
+        return;
+    }
+    if (pn_ok(r)) {
+        h = handle_of(r);
+        if (h && pf_has(PF_SESSION)) pf_session_keep(h);
+        S.typed[0] = 0;
+        if (S.flow_stay) { S.flow_stay = 0; pn_req("KEY NEW Play", on_key, GEN(S.gen)); return; }
+        S.flow_key = 0;
+        app_signed_in(S.flow_name);
+        return;
+    }
+    /* refused: the server's words, or plainer ones for the two that are common */
+    {
+        char m[200];
+        pn_err_text(r->final, m, sizeof m);
+        if (s_starts(r->final, "ERR NOPLAYER")) s_fmt(m, sizeof m, "There is no account named %s. Choose New account to make one.", S.flow_name);
+        if (s_starts(r->final, "ERR NAMEINUSE")) s_fmt(m, sizeof m, "The name %s is taken. Sign in if it is yours.", S.flow_name);
+        if (s_starts(r->final, "ERR NOKEY")) { pf_store_set("key", 0); S.flow_key = 0; }
+        S.typed[0] = 0;
+        signin_show(m, 0);
+        ui_field_set(&S.name, S.flow_name);
+    }
+}
+
+static void pwd_answer(const char *v);
+
+static int name_ok(const char *n) {
+    int i;
+    for (i = 0; n[i]; i++) {
+        char c = n[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+    }
+    return i >= 1 && i <= 12;
+}
+
+static void submit(const char *name, const char *secret) {
+    char line[48], n[16];
+    int i = 0;
+    while (*name == ' ') name++;
+    s_cpy(n, name, sizeof n);
+    i = (int)strlen(n);
+    while (i && n[i - 1] == ' ') n[--i] = 0;
+    if (!name_ok(n)) { s_cpy(S.msg, "Names are letters, digits, - and _, up to 12.", sizeof S.msg); S.good = 0; pf_redraw(); return; }
+    if (S.busy) return;
+    s_cpy(S.flow_name, n, sizeof S.flow_name);
+    S.flow_stay = S.mode == 0 && S.stay && !A.auth_none;
+    S.flow_key = 0;
+    s_cpy(S.typed, S.mode == 0 ? secret : "", sizeof S.typed);
+    S.busy = 1;
+    S.msg[0] = 0;
+    s_fmt(line, sizeof line, "%s %s", S.mode == 1 ? "REG" : A.auth_none ? "HELO" : "USER", n);
+    pn_req(line, on_step, GEN(S.gen));
+    pf_redraw();
+}
+
+static void answer(const char *value) {
+    char line[96];
+    if (!value[0] || S.stage != 1 || S.busy) return;
+    S.busy = 1;
+    s_fmt(line, sizeof line, "AUT %s %s", S.ask.field, value);
+    pn_req(line, on_step, GEN(S.gen));
+    ui_field_set(&S.step, "");
+    pf_redraw();
+}
+
+/* a question cancelled: the server's dialog on this connection ends with it, so the connection starts again */
+static void cancel(void) {
+    S.stage = 0; S.busy = 0; S.gen++;
+    app_reconnect();
+}
+
+void signin_cred(const char *name, const char *secret) {
+    if (A.screen == SC_SIGNIN && S.stage == 0) submit(name, secret);
+    else if (A.screen == SC_SIGNIN && S.stage == 1) answer(secret);
+    else if (P.up) pwd_answer(secret);
+}
+void signin_cred_cancel(void) { if (A.screen == SC_SIGNIN && S.stage == 1) cancel(); else if (P.up) P.up = 0; }
+
+/* A kept key signs in by itself after the greeting, on a platform that keeps no session. */
+int auth_try_key(void) {
+    char kept[48], line[48];
+    char *dot;
+    if (pf_has(PF_SESSION) || pf_store_get("key", kept, sizeof kept) <= 0 || !(dot = strchr(kept, '.'))) return 0;
+    *dot = 0;
+    if (!name_ok(kept)) return 0;
+    S.gen++;
+    s_cpy(S.flow_name, kept, sizeof S.flow_name);
+    S.flow_key = 1; S.flow_stay = 0; S.typed[0] = 0; S.busy = 1;
+    s_fmt(line, sizeof line, "USER %s", kept);
+    pn_req(line, on_step, GEN(S.gen));
+    return 1;
+}
+
+/* ---- the screen ------------------------------------------------------------------------------------------------- */
+static float label(const char *t, float x, float y) {
+    float s = ui_scale();
+    gx_text(t, x, y + 10 * s, 14.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+    return 24 * s;
+}
+
+void signin_draw(app_area a) {
+    float s = ui_scale(), w = a.w < 440 * s + 32 * s ? a.w - 32 * s : 440 * s, x = a.x + (a.w - w) / 2, top, y, ix, iw, fh = 42 * s;
+    int id = ui_id("signin", 0), web = web_form(), pw = S.mode == 0 && !A.auth_none;
+    float est = 520 * s;
+    char line[160];
+    y = a.y + (a.h - est) / 2;
+    if (y < a.y + 20 * s) y = a.y + 20 * s;
+    top = card_begin(id, x, y, w, 0, 0);
+    ix = x + 18 * s; iw = w - 36 * s;
+    gx_text(S.mode == 0 ? "Sign in" : "New account", ix, top + 16 * s, 30 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
+    top += 44 * s;
+    s_fmt(line, sizeof line, "Server %s%s", A.server, A.signup_email ? ": new accounts get a password by email." : "");
+    top += ui_para(line, ix, top, iw, 14.5f * s, 400, UI_MUTED, 1) + 8 * s;
+    if (S.stage == 0) {
+        /* the two tabs */
+        gx_fill(ix, top, iw, 44 * s, 0x14181c, 1, 10 * s);
+        if (ui_button(ui_id("signin", 1), ix + 4 * s, top + 4 * s, iw / 2 - 6 * s, 36 * s, "Sign in", S.mode == 0 ? UI_PLAIN : UI_QUIET, 1)) { S.mode = 0; S.msg[0] = 0; }
+        if (ui_button(ui_id("signin", 2), ix + iw / 2 + 2 * s, top + 4 * s, iw / 2 - 6 * s, 36 * s, "New account", S.mode == 1 ? UI_PLAIN : UI_QUIET, 1)) { S.mode = 1; S.msg[0] = 0; }
+        top += 58 * s;
+        top += label("Your name", ix, top);
+        if (web && pw) {
+            gx_box b;
+            memset(&b, 0, sizeof b);
+            b.color = 0x12161a; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE;
+            cred_want(PF_CRED_SIGNIN, S.flow_name, A.cred_label, "Sign in");
+            gx_rect(ix, top, iw, fh, &b);
+            pf_cred_place(0, (int)ix, (int)top, (int)iw, (int)fh);
+        } else if (ui_field(ui_id("signin", 3), ix, top, iw, fh, &S.name, "", "Your name") && !pw) submit(S.name.text, "");
+        top += fh + 4 * s;
+        top += ui_para("Letters, digits, - and _, up to 12.", ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 6 * s;
+        if (pw) {
+            top += label(A.cred_label, ix, top);
+            if (web) {
+                gx_box b;
+                memset(&b, 0, sizeof b);
+                b.color = 0x12161a; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE;
+                gx_rect(ix, top, iw, fh, &b);
+                pf_cred_place(1, (int)ix, (int)top, (int)iw, (int)fh);
+            } else if (ui_field(ui_id("signin", 4), ix, top, iw, fh, &S.secret, "", A.cred_label)) submit(S.name.text, S.secret.text);
+            top += fh + 10 * s;
+            if (ui_check(ui_id("signin", 5), ix, top, iw, "Stay signed in", S.stay)) S.stay = !S.stay;
+            top += 42 * s;
+        }
+        if (ui_button(ui_id("signin", 6), ix, top, iw, 44 * s, S.busy ? "Signing in" TX_ELLIPSIS : S.mode == 0 ? "Sign in" : "Make the account", UI_PRIMARY, !S.busy || (web && pw)) && !(web && pw))
+            submit(S.name.text, S.secret.text);
+        if (web && pw) pf_cred_place(2, (int)ix, (int)top, (int)iw, (int)(44 * s));
+        top += 44 * s;
+    } else {
+        ask_t *q = &S.ask;
+        if (q->info[0]) top += ui_para(q->info, ix, top, iw, 15 * s, 400, UI_INK, 1) + 10 * s;
+        top += label(q->label, ix, top);
+        if (q->yn) {
+            if (ui_button(ui_id("signin", 7), ix, top, iw / 2 - 4 * s, 44 * s, "Yes", UI_PRIMARY, !S.busy)) answer("y");
+            if (ui_button(ui_id("signin", 8), ix + iw / 2 + 4 * s, top, iw / 2 - 4 * s, 44 * s, "No", UI_PLAIN, !S.busy)) answer("n");
+            top += 54 * s;
+        } else {
+            if (q->secret && web) {
+                gx_box b;
+                memset(&b, 0, sizeof b);
+                b.color = 0x12161a; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE;
+                cred_want(q->isnew ? PF_CRED_NEW : q->cred ? PF_CRED_CURRENT : PF_CRED_SECRET, S.flow_name, q->label, "Continue");
+                gx_rect(ix, top, iw, fh, &b);
+                pf_cred_place(1, (int)ix, (int)top, (int)iw, (int)fh);
+            } else if (ui_field(ui_id("signin", 9), ix, top, iw, fh, &S.step, "", q->label)) answer(S.step.text);
+            if (!ui_focused() && !(q->secret && web)) ui_focus(ui_id("signin", 9));
+            top += fh + 12 * s;
+            if (ui_button(ui_id("signin", 10), ix, top, iw / 2 - 4 * s, 44 * s, "Continue", UI_PRIMARY, !S.busy || (q->secret && web)) && !(q->secret && web))
+                answer(S.step.text);
+            if (q->secret && web) pf_cred_place(2, (int)ix, (int)top, (int)(iw / 2 - 4 * s), (int)(44 * s));
+        }
+        if (ui_button(ui_id("signin", 11), ix + (q->yn ? 0 : iw / 2 + 4 * s), top, q->yn ? iw : iw / 2 - 4 * s, 44 * s, "Cancel", UI_PLAIN, 1)) cancel();
+        top += 44 * s;
+    }
+    if (S.msg[0]) top += 10 * s + ui_para(S.msg, ix, top + 10 * s, iw, 15 * s, 400, S.good ? UI_OK : UI_DANGER, 1);
+    top += 12 * s;
+    if (A.classic[0]) {
+        ui_seg seg[3];
+        int pressed = -1;
+        seg[0].text = "Every way in reaches the same players and tables. The "; seg[0].link = 0; seg[0].color = UI_MUTED; seg[0].weight = 400;
+        seg[1].text = "classic pages"; seg[1].link = ui_id("signin", 12); seg[1].color = UI_ACCENT2; seg[1].weight = 400;
+        seg[2].text = " work in any browser."; seg[2].link = 0; seg[2].color = UI_MUTED; seg[2].weight = 400;
+        top += ui_rich(seg, 3, ix, top, iw, 13 * s, 1, &pressed);
+        if (pressed == 1) { char u[200]; s_fmt(u, sizeof u, "%swelcome.htm", A.classic); pf_open_url(u); }
+    }
+    card_end(id, top);
+    if (!ui_focused() && S.stage == 0 && !(web && pw)) ui_focus(ui_id("signin", 3));
+}
+
+int signin_key(int key, int mods) {
+    (void)mods;
+    if (key == PN_K_ESC && S.stage == 1) { cancel(); return 1; }
+    return 0;
+}
+
+/* ---- the password change ---------------------------------------------------------------------------------------- */
+static void on_pwd(void *ctx, const pn_reply *r) {
+    (void)ctx;
+    P.busy = 0;
+    if (!P.up) return;
+    if (s_starts(r->final, "ASK")) {
+        parse_ask(r->final, &P.ask);
+        cred_reset();
+        info_of(r, P.ask.info, sizeof P.ask.info);
+        P.f.kind = 2; P.f.max = 64;
+        ui_field_set(&P.f, "");
+        P.msg[0] = 0;
+        pf_say(P.ask.label);
+        ui_focus(0);
+        return;
+    }
+    if (pn_ok(r)) { P.done = 1; s_cpy(P.msg, "Your password is changed. Your other sessions have ended.", sizeof P.msg); return; }
+    pn_err_text(r->final, P.msg, sizeof P.msg);
+    P.done = 1;
+}
+static void pwd_answer(const char *v) {
+    char line[96];
+    if (!v[0] || P.busy) return;
+    P.busy = 1;
+    s_fmt(line, sizeof line, "AUT %s %s", P.ask.field, v);
+    pn_req(line, on_pwd, 0);
+    ui_field_set(&P.f, "");
+}
+void auth_change_password(void) {
+    memset(&P, 0, sizeof P);
+    P.up = 1; P.busy = 1;
+    pn_req("PWD", on_pwd, 0);
+    pf_redraw();
+}
+int auth_is_open(void) { return P.up; }
+
+void auth_draw(void) {
+    float s = ui_scale(), fh = 42 * s, h;
+    int closed = 0, web = web_form();
+    ui_rect in;
+    h = (P.ask.info[0] ? ui_para(P.ask.info, 0, 0, 476 * s, 15 * s, 400, UI_INK, 0) + 10 * s : 0) + 220 * s;
+    in = ui_modal_begin(ui_id("pwd", 0), 520 * s, h, "Change your password", &closed);
+    if (P.done || (!P.ask.field[0] && !P.busy)) {
+        ui_para(P.msg[0] ? P.msg : "", in.x, in.y, in.w, 15 * s, 400, UI_INK, 1);
+        if (ui_button(ui_id("pwd", 1), in.x + in.w - 110 * s, in.y + in.h - 44 * s, 110 * s, 44 * s, "Close", UI_PRIMARY, 1)) closed = 1;
+    } else if (P.ask.field[0]) {
+        float y = in.y;
+        if (P.ask.info[0]) y += ui_para(P.ask.info, in.x, y, in.w, 15 * s, 400, UI_INK, 1) + 10 * s;
+        y += label(P.ask.label, in.x, y);
+        if (web) {
+            gx_box b;
+            memset(&b, 0, sizeof b);
+            b.color = 0x12161a; b.radius = 9 * s; b.line = 1 * s; b.edge = UI_LINE;
+            cred_want(P.ask.isnew ? PF_CRED_NEW : PF_CRED_CURRENT, A.me, P.ask.label, "Continue");
+            gx_rect(in.x, y, in.w, fh, &b);
+            pf_cred_place(1, (int)in.x, (int)y, (int)in.w, (int)fh);
+        } else if (ui_field(ui_id("pwd", 2), in.x, y, in.w, fh, &P.f, "", P.ask.label)) pwd_answer(P.f.text);
+        if (!web && !ui_focused()) ui_focus(ui_id("pwd", 2));
+        y += fh + 12 * s;
+        if (ui_button(ui_id("pwd", 3), in.x + in.w - 230 * s, y, 110 * s, 44 * s, "Cancel", UI_PLAIN, 1)) closed = 1;
+        if (ui_button(ui_id("pwd", 4), in.x + in.w - 110 * s, y, 110 * s, 44 * s, "Continue", UI_PRIMARY, !P.busy) && !web) pwd_answer(P.f.text);
+        if (web) pf_cred_place(2, (int)(in.x + in.w - 110 * s), (int)y, (int)(110 * s), (int)(44 * s));
+        if (P.msg[0]) ui_para(P.msg, in.x, y + 54 * s, in.w, 15 * s, 400, UI_DANGER, 1);
+    } else gx_text("Asking the server" TX_ELLIPSIS, in.x, in.y + 12 * s, 15 * s, 400, UI_MUTED, 1, GX_LEFT);
+    ui_modal_end();
+    if (closed) { P.up = 0; pf_redraw(); }
+}

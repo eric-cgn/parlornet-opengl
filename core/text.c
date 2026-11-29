@@ -8,8 +8,9 @@
 /* the sizes of atlas made; text larger than the largest is drawn from it, scaled */
 static const int SIZES[] = {9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64};
 #define NSIZES ((int)(sizeof SIZES / sizeof SIZES[0]))
-static const unsigned EXTRA[TX_EXTRA] = {0x2026, 0x2013, 0x2022, 0x00D7, 0x2212, 0x2713, 0x25B6, 0x2605};
-#define ATLASES 24
+static const unsigned EXTRA[TX_EXTRA] = {0x2026, 0x2013, 0x2022, 0x00D7, 0x2212, 0x2713, 0x25B6, 0x2605, 0x25C0, 0x25BC,
+                                         0x25B2, 0x00B0, 0x00B7};
+#define ATLASES 40
 static tx_atlas *atlases[ATLASES];
 static int natlases;
 
@@ -35,7 +36,7 @@ static int pot(int n) { int p = 1; while (p < n && p < 1024) p *= 2; return p; }
 
 /* The platform draws the glyphs; here each is copied into the atlas with a one-pixel gutter round its cell that
  * copies the cell's edge, so neighbors never bleed into each other through the filter. */
-static tx_atlas *make(int px, int weight) {
+static tx_atlas *make(int px, int face, int weight) {
     unsigned codes[95 + TX_EXTRA];
     int x[95 + TX_EXTRA], y[95 + TX_EXTRA], cw[95 + TX_EXTRA], adv[95 + TX_EXTRA], i, used, cell = px * 145 / 100 + 1;
     int X = 0, Y = 0, rows;
@@ -48,7 +49,7 @@ static tx_atlas *make(int px, int weight) {
     a = (tx_atlas *)calloc(1, sizeof *a);
     if (!raw || !mask || !a) { free(raw); free(mask); free(a); return 0; }
     used = test_font ? test_glyphs(95 + TX_EXTRA, raw, 1024, 1024, cell, x, y, cw, adv)
-                     : pf_glyphs(px, weight, codes, 95 + TX_EXTRA, raw, 1024, 1024, cell, x, y, cw, adv);
+                     : pf_glyphs(px, face, weight, codes, 95 + TX_EXTRA, raw, 1024, 1024, cell, x, y, cw, adv);
     if (used <= 0) { free(raw); free(mask); free(a); return 0; }
     for (i = 0; i < 95 + TX_EXTRA; i++) {
         int r, c;
@@ -63,7 +64,7 @@ static tx_atlas *make(int px, int weight) {
     }
     free(raw);
     rows = Y + cell + 2;
-    a->px = px; a->weight = weight; a->w = 1024; a->h = pot(rows); a->cell_h = cell; a->mask = mask;
+    a->px = px; a->weight = weight; a->face = face; a->w = 1024; a->h = pot(rows); a->cell_h = cell; a->mask = mask;
     {
         /* the texture: white, with the coverage as its alpha */
         unsigned char *rgba = (unsigned char *)malloc((size_t)a->w * a->h * 4);
@@ -83,12 +84,13 @@ static tx_atlas *make(int px, int weight) {
 }
 
 const tx_atlas *tx_atlas_for(float want, int weight) {
-    int i, px = SIZES[NSIZES - 1];
+    int i, px = SIZES[NSIZES - 1], face = weight & TX_SERIF ? PF_SERIF : PF_SANS;
+    weight &= ~TX_SERIF;
     weight = weight >= 650 ? 700 : weight >= 550 ? 600 : 400;
     for (i = 0; i < NSIZES; i++) if (SIZES[i] >= want - 0.25f) { px = SIZES[i]; break; }
-    for (i = 0; i < natlases; i++) if (atlases[i]->px == px && atlases[i]->weight == weight) return atlases[i];
+    for (i = 0; i < natlases; i++) if (atlases[i]->px == px && atlases[i]->weight == weight && atlases[i]->face == face) return atlases[i];
     if (natlases == ATLASES) return natlases ? atlases[0] : 0;
-    atlases[natlases] = make(px, weight);
+    atlases[natlases] = make(px, face, weight);
     return atlases[natlases] ? atlases[natlases++] : 0;
 }
 

@@ -27,6 +27,8 @@
 #define UI_DANGER_B 2
 #define UI_QUIET 3              /* text only, no box */
 #define UI_ON 4                 /* a choice that is chosen */
+#define UI_SMALL 5              /* small and quiet, for what is seldom wanted, such as Resign */
+#define UI_HIT 6                /* draws nothing: a place to press over something drawn already */
 
 typedef struct { float x, y, w, h; } ui_rect;
 
@@ -36,7 +38,7 @@ typedef struct {
     char text[UI_FIELD_MAX];
     int caret;
     int max;                    /* the longest text, at most UI_FIELD_MAX - 1 */
-    int kind;                   /* 0 text, 1 an email address */
+    int kind;                   /* 0 text, 1 an email address, 2 a password (shown as dots) */
 } ui_field_t;
 
 int ui_id(const char *name, int n);     /* an id from a name and a number */
@@ -55,13 +57,23 @@ int ui_link(int id, float x, float y, const char *text, float size);
 int ui_field(int id, float x, float y, float w, float h, ui_field_t *f, const char *placeholder, const char *label);
 void ui_field_set(ui_field_t *f, const char *text);
 
+/* A slider from min to max: the pointer or the arrow keys set *value. Returns 1 when it changed. */
+int ui_slider(int id, float x, float y, float w, float h, const char *label, int *value, int min, int max);
+
 /* text that wraps: draws it from (x, y) as lines of at most w points and returns its height; draw 0 only measures */
 float ui_para(const char *text, float x, float y, float w, float size, int weight, unsigned color, int draw);
+/* Text that wraps, in segments: a segment with a link id is a name the player can press. Returns the height, and
+ * sets *pressed to the segment pressed (or leaves it). */
+typedef struct { const char *text; int link; unsigned color; int weight; } ui_seg;
+float ui_rich(const ui_seg *segs, int n, float x, float y, float w, float size, int draw, int *pressed);
 
 /* A list that scrolls: returns the offset to add to its contents' y; between begin and end its contents are drawn
  * clipped. content_h is the contents' height. */
 float ui_scroll_begin(int id, float x, float y, float w, float h, float content_h);
 void ui_scroll_end(void);
+/* clips what is drawn to the box, inside the clip already set (a list that scrolls), until ui_unclip() */
+void ui_clip(float x, float y, float w, float h);
+void ui_unclip(void);
 
 /* A modal: the screen dims and a card w by h comes up in the middle, with its title and a close button. Returns
  * the card's inside. Escape or the close button sets *closed. Everything drawn until ui_modal_end() is on it, and
@@ -75,11 +87,19 @@ void ui_board(int id, float x, float y, float w, float h, ui_board_fn fn);
 
 /* a note at the bottom of the screen for a few seconds, also spoken */
 void ui_toast(const char *text, int good);
+/* the pointer's shape over the board, for this frame (PF_CUR_) */
+void ui_cursor(int shape);
+/* what the board says it is, for a screen reader */
+void ui_board_label(int id, const char *label);
 
 /* focus */
 int ui_focused(void);           /* the id with the keyboard focus, or 0 */
 void ui_focus(int id);          /* gives the focus to id (0: none), as if Tab reached it */
 int ui_board_has_focus(void);
+int ui_typing(void);            /* a text field has the platform's text input */
+void ui_unfocus_field(void);    /* the text field lets the platform's input go */
+/* a screen reader reached the widget id (press 0) or pressed it (press 1) */
+void ui_mirror(int id, int press);
 
 /* input, from the platform's events through pn_main.c; each returns 1 if the interface used it */
 int ui_pointer(int kind, float x, float y, int id, int touch, int mods);

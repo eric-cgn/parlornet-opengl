@@ -1,0 +1,146 @@
+/* ParlorNet Play's core: the program around the games. The connection and the session, the screens (sign-in, the
+ * lobby, activity, the leaderboard and a table), the windows over them (the message of the day, a profile,
+ * settings, a question), the address of each screen and what every screen shares: the bar at the top, the cards,
+ * the colors and the sizes. */
+#ifndef PN_APP_H
+#define PN_APP_H
+
+#include "pn_proto.h"
+#include "ui.h"
+
+#define SC_CONNECT 0
+#define SC_SIGNIN 1
+#define SC_LOBBY 2
+#define SC_ACTIVITY 3
+#define SC_SCORES 4
+#define SC_TABLE 5
+
+/* a game the server hosts, one line of GAM: its type, a ruleset, its name and how many play */
+#define APP_GAMES 48
+typedef struct { char key[24], rules[24], name[40]; int min, max, staged, nomoves; } app_game;
+
+typedef struct {
+    int screen;
+    int up;                     /* the connection is open and greeted */
+    int lost;                   /* it closed: trying again */
+    int retry;                  /* the server did not answer: a button to try again */
+    char server[24];            /* the server's name, from the greeting */
+    int auth_none, signup_email;
+    char cred_label[32];        /* what the server calls the password */
+    char me[16];                /* the player signed in, or "" */
+    app_game gam[APP_GAMES];
+    int ngam;
+    char motd[1700];
+    char classic[160];          /* the classic pages' address, or "" */
+    /* this machine's settings */
+    int sound, less_motion;
+    /* the account's */
+    int bg_left;                /* Backgammon's home board on the left */
+    char notify[24];            /* the kinds of notification, PRF notify, or "" when not known */
+    /* the server's clock: its time (seconds since 1970) when pf_now_ms() was at_ms */
+    double srv_secs, srv_at;
+    int narrow;                 /* a phone held upright or a narrow window */
+} app_t;
+extern app_t A;
+
+/* a request whose reply nobody waits for */
+void app_send(const char *line);
+const char *app_game_name(const char *key);
+const app_game *app_game_of(const char *key);
+/* moves to a screen by its address: "#/lobby", "#/table/12", "#/activity", "#/scores", "#/player/ann" */
+void app_go(const char *route);
+/* a screen's address changed to this (for a reload), without moving */
+void app_mark(const char *route, int replace);
+void app_signed_in(const char *name);
+void app_reconnect(void);       /* a new connection, quietly, as after a sign-in that was cancelled */
+int auth_try_key(void);         /* signs in with the key kept on this machine; 0 when there is none */
+void auth_frame_begin(void);
+void auth_frame_end(void);
+void app_sign_out(void);
+/* the server's time now, in seconds since 1970, or 0 when not known */
+double app_now(void);
+/* "2026-11-23T14:05:09Z" as "just now", "5 min ago", "3 h ago", "2 d ago" or "Nov 23" */
+void app_ago(const char *iso, char *out, int size);
+void app_secs(long s, char *out, int size);    /* "4:05", "2h 10m", "1d 3h" */
+/* sounds, when the player has them on */
+void app_sound(int which);
+int app_motion(void);           /* animations are wanted */
+
+/* the bar at the top of every screen but a table; returns where the screen's content starts */
+float app_bar(const char *crumb, const char *crumb_route, const char *here);
+/* the screen's content area under the bar */
+typedef struct { float x, y, w, h; } app_area;
+
+/* a card: a box with a title, as tall as what was drawn in it the last time. card_begin returns where its contents
+ * start; card_end, given where they ended, keeps the height for the next frame. */
+float card_begin(int id, float x, float y, float w, const char *title, const char *note);
+float card_end(int id, float y);
+
+/* a player's name that opens their profile, in text that wraps */
+#define APP_LINK(name) ui_id("player", app_link_hash(name))
+int app_link_hash(const char *name);
+/* draws segments with ui_rich; a name pressed opens its profile */
+float app_rich(const ui_seg *segs, int n, float x, float y, float w, float size, int draw);
+
+/* windows over the screen */
+typedef void (*app_answer_fn)(int yes);
+void app_confirm(const char *title, const char *text, const char *yes, int danger, app_answer_fn fn);
+typedef void (*app_letter_fn)(char letter);     /* 0: none chosen */
+void app_ask_letter(app_letter_fn fn);
+void app_motd(void);
+int app_modal_open(void);       /* a window is up over the screen */
+void profile_open(const char *name, const char *saved);
+void profile_draw(void);
+int profile_is_open(void);
+void settings_open(void);
+void settings_draw(void);
+int settings_is_open(void);
+void settings_push_state(int state, const char *kinds);
+void settings_push_error(const char *text);
+
+/* the screens */
+void signin_show(const char *msg, int good);
+void signin_draw(app_area a);
+int signin_key(int key, int mods);
+void signin_cred(const char *name, const char *secret);
+void signin_cred_cancel(void);
+void auth_change_password(void);
+void auth_draw(void);
+int auth_is_open(void);
+
+void lobby_open(int screen);
+void lobby_close(void);
+void lobby_draw(app_area a);
+void lobby_timer(int id);
+void lobby_visible(void);
+
+void table_open(const char *tid);
+void table_close(void);
+void table_draw(void);
+void table_timer(int id);
+int table_key(int key, int mods, int intext);
+void table_pointer_any(void);
+const char *table_id(void);
+void table_bghome_changed(void);
+void table_palette_changed(void);
+void table_lost(void);
+
+/* the timers' ids (pf_timer) */
+#define T_RETRY 2
+#define T_LOBBY 10
+#define T_FEED 11
+#define T_POLL 20
+#define T_CLOCK 21
+#define T_TURNS 22
+#define T_CHK 23
+#define T_GAME 24
+#define T_ANIM 25
+
+/* sizes */
+#define APP_BAR 54
+
+/* a request's context: a number, for the replies of a screen that may have closed since */
+#define GEN(g) ((void *)(size_t)(g))
+#define UNGEN(p) ((int)(size_t)(p))
+
+#endif
