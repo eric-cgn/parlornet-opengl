@@ -132,6 +132,7 @@ int profile_is_open(void);
 void settings_open(void);
 void settings_draw(void);
 int settings_is_open(void);
+void app_slow_forget(void);             /* for the tests (the window about a slow computer) */
 void settings_push_state(int state, const char *kinds);
 void settings_push_error(const char *text);
 

@@ -526,6 +526,7 @@ static void safety(void) {
     pn_frame();
     pn_frame();
     np_nsent = 0;
+    CHECK(!press("Email me when someone invites me to a table"));     /* this server does not mail invitations: no such option */
     CHECK(press("Hide my statistics from other players"));
     CHECK(sent("PRV SET stats.hidden on"));
     CHECK(press("Stop ignoring"));
@@ -673,6 +674,91 @@ static void card_limits(void) {
     CHECK(gl_errors == 0);
 }
 
+/* the invitation mail option: listed by PRV only while the server mails, on until the player turns it off */
+static void invitation_mail(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    np_nsent = 0;
+    settings_open();
+    CHECK(sent("PRV"));
+    feed("PRV invites.known off\nPRV stats.hidden off\nPRV mail.invites on\nOK\n");
+    feed("IGN bob\nOK 1\n");
+    pn_frame();
+    pn_frame();
+    np_nsent = 0;
+    CHECK(press("Email me when someone invites me to a table"));
+    CHECK(sent("PRV SET mail.invites off"));
+    feed("OK\n");
+    CHECK(sent("PRV"));
+    feed("PRV invites.known off\nPRV stats.hidden off\nPRV mail.invites off\nOK\n");
+    pn_frame();
+    pn_frame();
+    np_nsent = 0;
+    CHECK(press("Email me when someone invites me to a table"));       /* it is off now, so this turns it on */
+    CHECK(sent("PRV SET mail.invites on"));
+    /* the server stops mailing: the next reading leaves the option out */
+    feed("OK\n");
+    feed("PRV invites.known off\nPRV stats.hidden off\nOK\n");
+    pn_frame();
+    pn_frame();
+    CHECK(!press("Email me when someone invites me to a table"));
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
+/* the window about a slow computer */
+static void slow_frames(void) {
+    int i, shown;
+    char v[8];
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    app_slow_forget();
+    /* the lowest detail never says it */
+    A.detail = GX_LOW;
+    for (i = 0; i < 60; i++) { np_now += 200; pn_frame(); }
+    CHECK(!app_modal_open());
+    /* quick frames say nothing */
+    A.detail = GX_HIGH;
+    np_now += 1000;
+    for (i = 0; i < 200; i++) { np_now += 16; pn_frame(); }
+    CHECK(!app_modal_open());
+    /* slow ones, a few seconds of them, do */
+    for (i = 0; i < 20; i++) { np_now += 200; pn_frame(); }
+    CHECK(!app_modal_open());                        /* four seconds is not enough */
+    for (i = 0; i < 10; i++) { np_now += 200; pn_frame(); }
+    CHECK(app_modal_open());
+    pn_frame();
+    pn_frame();
+    CHECK(strstr(np_mirror, "Drawing slowly") != 0 || strstr(np_mirror, "Don't show this again") != 0);
+    /* OK closes it, and it does not come again in this session */
+    CHECK(press("OK"));
+    pn_frame();
+    CHECK(!app_modal_open());
+    for (i = 0; i < 60; i++) { np_now += 200; pn_frame(); }
+    CHECK(!app_modal_open());
+    CHECK(pf_store_get("slowmsg", v, sizeof v) < 0 || strcmp(v, "off") != 0);     /* it was not asked to stop */
+    /* a new session, and this time the player asks not to be told again */
+    app_slow_forget();
+    np_now += 1000;
+    for (i = 0; i < 30; i++) { np_now += 200; pn_frame(); }
+    CHECK(app_modal_open());
+    pn_frame();
+    pn_frame();
+    CHECK(press("Don't show this again"));
+    pn_frame();
+    CHECK(press("OK"));
+    pn_frame();
+    CHECK(!app_modal_open());
+    CHECK(pf_store_get("slowmsg", v, sizeof v) >= 0 && !strcmp(v, "off"));
+    for (i = 0; i < 60; i++) { np_now += 200; pn_frame(); }
+    CHECK(!app_modal_open());
+    shown = 0;
+    (void)shown;
+    A.detail = GX_EXTREME;
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -684,9 +770,11 @@ int main(void) {
     opponent_turn();
     chat_modes();
     safety();
+    invitation_mail();
     stack_numbers();
     coming_soon();
     agreement();
+    slow_frames();
     budgets();
     dirty_rectangles();
     card_limits();
