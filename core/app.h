@@ -33,7 +33,7 @@ typedef struct {
     char me[16];                /* the player signed in, or "" */
     app_game gam[APP_GAMES];
     int ngam;
-    char motd[1700];
+    char motd[30000];        /* the message of the day: at most 73 characters to a line, and as many lines as the operator wants */
     char classic[160];          /* the classic pages' address, or "" */
     char terms[160];            /* the address of the site's terms and privacy page, or "" while it has none */
     /* this machine's settings */

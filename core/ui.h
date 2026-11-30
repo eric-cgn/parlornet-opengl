@@ -78,6 +78,11 @@ float ui_rich(const ui_seg *segs, int n, float x, float y, float w, float size, 
  * clipped. content_h is the contents' height. */
 float ui_scroll_begin(int id, float x, float y, float w, float h, float content_h);
 void ui_scroll_end(void);
+void ui_scroll_info(int id, float *y, float *max, float *h);
+void ui_scroll_to(int id, float y);
+int ui_scroll_key(int id, int key, float step);
+void ui_scroll_label(int id, const char *label);
+float ui_mono(const ui_seg *segs, int n, float x, float y, float size, int draw, int *pressed);
 /* clips what is drawn to the box, inside the clip already set (a list that scrolls), until ui_unclip() */
 void ui_clip(float x, float y, float w, float h);
 void ui_unclip(void);

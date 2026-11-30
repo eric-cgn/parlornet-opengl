@@ -361,6 +361,70 @@ float ui_scroll_begin(int id, float x, float y, float w, float h, float content_
     return -scrolls[k].y;
 }
 
+/* The scroll area with this id: where it is scrolled to, the most it can scroll, and its height. */
+void ui_scroll_info(int id, float *y, float *max, float *h) {
+    int k = scroll_slot(id);
+    if (y) *y = scrolls[k].y;
+    if (max) *max = scrolls[k].max;
+    if (h) *h = scrolls[k].h;
+}
+void ui_scroll_to(int id, float y) {
+    int k = scroll_slot(id);
+    scrolls[k].y = y < 0 ? 0 : y;
+    if (scrolls[k].max > 0 && scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
+    pf_redraw();
+}
+/* The keys of a window that scrolls: the arrows a line (step) at a time, Page Up and Page Down a page less a line, Home and End. 1 when used. */
+int ui_scroll_key(int id, int key, float step) {
+    int k = scroll_slot(id);
+    float d = 0, to = scrolls[k].y;
+    if (key == PN_K_UP) d = -step;
+    else if (key == PN_K_DOWN) d = step;
+    else if (key == PN_K_PGUP) d = -(scrolls[k].h - step);
+    else if (key == PN_K_PGDN) d = scrolls[k].h - step;
+    else if (key == PN_K_HOME) to = 0;
+    else if (key == PN_K_END) to = scrolls[k].max;
+    else return 0;
+    if (d != 0) to += d;
+    if (to < 0) to = 0;
+    if (to > scrolls[k].max) to = scrolls[k].max;
+    scrolls[k].y = to;
+    pf_redraw();
+    return 1;
+}
+/* A scroll area a screen reader can reach: it is in the focus order, and the reader gets the label. Call after ui_scroll_begin. */
+void ui_scroll_label(int id, const char *label) {
+    int i;
+    for (i = nhits[cur] - 1; i >= 0; i--) if (hits[cur][i].id == id && hits[cur][i].kind == K_SCROLL) {
+        hits[cur][i].focusable = 1;
+        s_cpy(hits[cur][i].label, label, sizeof hits[cur][i].label);
+        return;
+    }
+}
+/* One line of fixed-pitch text in segments, some of them links, never wrapped: each segment follows the one before it, so a column
+ * is the same place on every line. Returns the line's height. A link pressed gives its segment's number in *pressed. */
+float ui_mono(const ui_seg *segs, int n, float x, float y, float size, int draw, int *pressed_seg) {
+    float lh = size * 1.4f, pen = x, s = ui_scale();
+    int i;
+    for (i = 0; i < n; i++) {
+        int weight = TX_MONO | 400, len = (int)strlen(segs[i].text);
+        unsigned color = segs[i].color ? segs[i].color : UI_INK;
+        float ww = gx_measure_n(segs[i].text, len, size, weight);
+        if (draw && len) {
+            int lid = segs[i].link;
+            if (lid) {
+                hit *h_ = add(lid, K_BUTTON, pen - 2 * s, y, ww + 4 * s, lh, segs[i].text);
+                if (h_) h_->link = 1;
+                gx_text(segs[i].text, pen, y + lh / 2, size, weight, hovered == lid ? 0xffffff : color, 1, GX_LEFT);
+                gx_fill(pen, y + lh / 2 + size * 0.62f, ww, 1 * s, UI_ACCENT2, hovered == lid ? 1 : 0.45f, 0);
+                if (pressed_seg && activated == lid) { activated = 0; *pressed_seg = i; }
+            } else gx_text(segs[i].text, pen, y + lh / 2, size, weight, color, 1, GX_LEFT);
+        }
+        pen += ww;
+    }
+    return lh;
+}
+
 void ui_scroll_end(void) {
     if (nscroll) nscroll--;
     if (nclip) nclip--;
@@ -440,7 +504,7 @@ static void send_mirror(void) {
         if (t->layer != tl || !t->focusable || !t->label[0]) continue;
         for (j = 0; j < i && !dup; j++) dup = hits[cur][j].id == t->id;
         if (dup) continue;
-        s_fmt(line, sizeof line, "%d %c %s\n", t->id, t->kind == K_FIELD ? 'f' : t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' :
+        s_fmt(line, sizeof line, "%d %c %s\n", t->id, t->kind == K_SCROLL ? 't' : t->kind == K_FIELD ? 'f' : t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' :
               t->check == 2 ? 'C' : t->check == 1 ? 'c' : t->link ? 'l' : 'b', t->label);
         len = strlen(line);
         if (o + len >= MIRROR) break;

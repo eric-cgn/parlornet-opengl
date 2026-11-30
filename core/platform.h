@@ -94,18 +94,19 @@ void pf_text_end(void);
 void pf_say(const char *text);          /* spoken politely, after what is being said */
 void pf_label(const char *text);        /* what the surface shows, for a reader that asks */
 /* The widgets a reader can reach on the surface, after each frame that changed them: one line for each, "id kind
- * label", kind b a button, f a text field, c a check box that is off and C one that is on. A platform with a
+ * label", kind b a button, l a link, f a text field, c a check box that is off and C one that is on, and t a region of text that scrolls, whose label is the start of the text. A platform with a
  * reader of its own keeps a hidden copy of them and calls pn_mirror(id, 0) when the reader reaches one and
  * pn_mirror(id, 1) when it presses one. */
 void pf_mirror(const char *items);
 
 /* ---- text: the glyphs of one size and weight, rasterized once by the platform -----------------------------------------
  * The platform draws the count characters codes[] (Unicode) at px device pixels high, in the face (PF_SANS for the
- * text, PF_SERIF for headings) and weight (400, 600 or 700) into mask, an 8-bit coverage image w pixels wide, laid
+ * text, PF_SERIF for headings, PF_MONO for the message of the day) and weight (400, 600 or 700) into mask, an 8-bit coverage image w pixels wide, laid
  * out in rows of cells cell_h high from the top. For each it gives the cell's place (x, y) and width cw in pixels,
  * and its advance in pixels * 64. Returns how many rows of pixels it used, or -1 if they don't fit in max_h. */
 #define PF_SANS 0
 #define PF_SERIF 1
+#define PF_MONO 2               /* a fixed-pitch face: every glyph has the same advance. The message of the day is drawn in it, in columns. */
 int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, unsigned char *mask, int w, int max_h,
               int cell_h, int *x, int *y, int *cw, int *adv64);
 
