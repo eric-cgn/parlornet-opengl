@@ -9,7 +9,7 @@ int lst_parse_table(const char *line, lst_table *t) {
     const char *p;
     s_split(&w, line);
     memset(t, 0, sizeof *t);
-    if (!s_eq(s_word(&w, 0), "TAB") || w.n < 7) return 0;
+    if (!s_eq(s_word(&w, 0), "TABLE") || w.n < 7) return 0;
     s_cpy(t->id, w.w[1], sizeof t->id); s_cpy(t->key, w.w[2], sizeof t->key); s_cpy(t->rules, w.w[3], sizeof t->rules);
     t->filled = (int)s_num(w.w[4]);
     p = strchr(w.w[4], '/');
@@ -45,15 +45,12 @@ int lst_parse_table(const char *line, lst_table *t) {
 }
 
 int lst_client(const char *line, char *text, int size) {
-    const char *p;
+    s_words w;
     int seat, n;
-    if (!s_starts(line, "CLIENT ")) return -1;
-    p = line + 7;
-    if (*p < '0' || *p > '9') return -1;
-    seat = (int)s_num(p);
-    while (*p >= '0' && *p <= '9') p++;
-    while (*p == ' ') p++;
-    s_cpy(text, p, size);
+    s_split(&w, line);
+    if (!s_eq(s_word(&w, 0), "CLIENT") || !s_isnum(s_word(&w, 1))) return -1;
+    seat = (int)s_num(w.w[1]);
+    s_cpy(text, s_word(&w, 2), size);
     n = (int)strlen(text);
     while (n && text[n - 1] == ' ') text[--n] = 0;
     return n ? seat : -1;
@@ -66,31 +63,39 @@ int lst_parse_tables(const pn_reply *r, lst_table *out, int max, int *more) {
         const char *l = r->lines[i];
         char text[80];
         int seat;
-        if (s_starts(l, "TAB ")) { if (n < max && lst_parse_table(l, &out[n])) n++; }
-        else if (s_starts(l, "MORE ") && more) *more = (int)s_num(l + 5);
+        if (pn_is(l, "TABLE")) { if (n < max && lst_parse_table(l, &out[n])) n++; }
         else if (n && (seat = lst_client(l, text, sizeof text)) >= 0 && seat < LST_SEATS) s_cpy(out[n - 1].client[seat], text, 80);
     }
+    if (more && pn_is(r->final, "MORE")) { char m[16]; pn_field(r->final, 1, m, sizeof m); *more = (int)s_num(m); }
     return n;
 }
 
+/* The TURN events of a reply (FEED, or EVENTS with kinds=TURN): EVENT table seq TURN seat name stamp count, then
+ * count lines that say MOVE, PROG or MACH. The reply names no game. */
 int lst_parse_turns(const pn_reply *r, lst_turn *out, int max) {
     int i, n = 0;
-    lst_turn *t = 0;
     for (i = 0; i < r->n; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (s_eq(s_word(&w, 0), "TRN") && w.n >= 7) {
-            if (n >= max) { t = 0; continue; }
-            t = &out[n++];
-            memset(t, 0, sizeof *t);
-            s_cpy(t->tid, w.w[1], sizeof t->tid); t->seq = s_num(w.w[2]); s_cpy(t->at, w.w[3], sizeof t->at);
-            t->seat = (int)s_num(w.w[4]); s_cpy(t->name, w.w[5], sizeof t->name); s_cpy(t->key, w.w[6], sizeof t->key);
-        } else if (s_eq(s_word(&w, 0), "TRX") && t && w.n >= 3) {
-            char v[96];
-            s_rest(&w, 2, v, sizeof v);
-            if (s_eq(w.w[1], "MOVE")) s_cpy(t->move, v, sizeof t->move);
-            else if (s_eq(w.w[1], "PROG")) s_cpy(t->prog, v, sizeof t->prog);
-            else if (s_eq(w.w[1], "MACH")) s_cpy(t->mach, v, sizeof t->mach);
+        if (s_eq(s_word(&w, 0), "EVENT") && s_eq(s_word(&w, 3), "TURN") && w.n >= 8) {
+            int body = (int)s_num(w.w[7]), k;
+            lst_turn *t = 0;
+            if (n < max) {
+                t = &out[n++];
+                memset(t, 0, sizeof *t);
+                s_cpy(t->tid, w.w[1], sizeof t->tid); t->seq = s_num(w.w[2]); s_cpy(t->at, w.w[6], sizeof t->at);
+                t->seat = (int)s_num(w.w[4]); s_cpy(t->name, w.w[5], sizeof t->name);
+            }
+            for (k = 0; k < body && i + 1 < r->n; k++) {
+                s_words b;
+                i++;
+                if (!t) continue;
+                s_split(&b, r->lines[i]);
+                if (b.n < 2) continue;
+                if (s_eq(b.w[0], "MOVE")) s_cpy(t->move, b.w[1], sizeof t->move);
+                else if (s_eq(b.w[0], "PROG")) s_cpy(t->prog, b.w[1], sizeof t->prog);
+                else if (s_eq(b.w[0], "MACH")) s_cpy(t->mach, b.w[1], sizeof t->mach);
+            }
         }
     }
     return n;
@@ -109,7 +114,7 @@ int lst_parse_top(const pn_reply *r, lst_score *out, int max) {
     for (i = 0; i < r->n && n < max; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "TOP") || w.n != 8 || !s_isnum(w.w[1])) continue;
+        if (!s_eq(s_word(&w, 0), "RANK") || w.n < 8 || !s_isnum(w.w[1])) continue;
         if (!score_of(&w, 3, &out[n])) continue;
         out[n].rank = (int)s_num(w.w[1]);
         s_cpy(out[n].name, w.w[2], sizeof out[n].name);
@@ -125,20 +130,21 @@ void lst_parse_profile(const pn_reply *r, lst_profile *p) {
         s_words w;
         const char *k;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "PFL") || w.n < 3) continue;
+        if (!s_eq(s_word(&w, 0), "PROFILE") || w.n < 3) continue;
         k = w.w[1];
         if (s_eq(k, "NAME")) s_cpy(p->name, w.w[2], sizeof p->name);
         else if (s_eq(k, "SCORE") && w.n >= 7) p->has_score = score_of(&w, 2, &p->score);
-        else if (s_eq(k, "PREF")) s_rest(&w, 2, p->pref, sizeof p->pref);
+        else if (s_eq(k, "PREFERRED")) s_cpy(p->pref, w.w[2], sizeof p->pref);
         else if (s_eq(k, "GAME") && w.n >= 4 && p->ngames < LST_COUNTS) {
             s_cpy(p->games[p->ngames].text, w.w[2], sizeof p->games[0].text);
             p->games[p->ngames++].n = (int)s_num(w.w[3]);
-        } else if ((s_eq(k, "PROG") || s_eq(k, "MACH")) && w.n >= 4) {
-            lst_count *c = s_eq(k, "PROG") ? p->progs : p->machs;
-            int *n = s_eq(k, "PROG") ? &p->nprogs : &p->nmachs;
+        } else if ((s_eq(k, "PROGRAM") || s_eq(k, "MACHINE")) && w.n >= 4) {
+            int prog = s_eq(k, "PROGRAM");
+            lst_count *c = prog ? p->progs : p->machs;
+            int *n = prog ? &p->nprogs : &p->nmachs;
             if (*n >= LST_COUNTS) continue;
             c[*n].n = (int)s_num(w.w[2]);
-            s_rest(&w, 3, c[*n].text, sizeof c[0].text);
+            s_cpy(c[*n].text, w.w[3], sizeof c[0].text);
             (*n)++;
         }
     }

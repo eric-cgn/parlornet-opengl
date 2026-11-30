@@ -13,7 +13,7 @@
 #define PF_CREDENTIALS   0x01   /* a sign-in form of the platform's own, for password managers (the web) */
 #define PF_PUSH          0x02   /* notifications while the program is closed (the web) */
 #define PF_ROUTE         0x04   /* an address for each screen, such as #/table/12 (the web) */
-#define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SES (the web) */
+#define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SESSION (the web) */
 #define PF_FULLSCREEN    0x10   /* a full-screen mode to turn on and off */
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
 #define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
@@ -153,7 +153,7 @@ void pf_push_on(const char *kinds);
 void pf_push_off(void);
 void pf_push_kinds(const char *kinds);
 
-/* ---- what this client says it is (CLI PROG and CLI MACH) ---------------------------------------------------------------- */
+/* ---- what this client says it is (IDENTIFY PROGRAM and IDENTIFY MACHINE) ---------------------------------------------------------------- */
 void pf_client(char *prog, int psize, char *mach, int msize);
 
 /* ---- the core's entry points, called by the platform -------------------------------------------------------------------- */

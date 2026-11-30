@@ -44,8 +44,8 @@ typedef struct {
     const char *key, *name;
     void (*open)(void);                         /* a new table: everything forgotten */
     void (*close)(void);
-    void (*view)(int n, const char **lines);    /* a view, VUE's lines */
-    void (*event)(const char *text, int quiet); /* an event, the text after "EVT table seq"; quiet: the history */
+    void (*view)(int n, const char **lines);    /* a board: the lines of a BOARD body (the static data lines of RULES come first when they are new) */
+    void (*event)(const char *text, int quiet); /* an event: its kind and fields joined by TAB; quiet: the history */
     int (*describe)(const char *text, char *out, int size);    /* the event in words; 0 when the game has none */
     void (*frame)(double now, g_scene *sc);
     int (*animating)(double now);
@@ -88,11 +88,12 @@ const tb_common *tb_common_of(void);
 const char *tb_chat_note(void); /* the private message shown in the chat window, for the tests */
 int tb_events_waiting(void);    /* events of the table waiting to be played back, for the tests */
 int bg_event_ms(const char *text, int backlog);
-/* a move: MOV table tokens; the reply's events and the next view are taken, and done (which may be 0) gets the
- * final line; a refusal is shown as a note */
+/* a move: MOVE table, then each token as a field of its own (the tokens are given with spaces between them). The
+ * reply's events and the board after them are taken, and done (which may be 0) gets the final line as "OK", "OK more",
+ * "OK done" or "ERROR". A refusal is shown as a note. */
 typedef void (*tb_done_fn)(const char *final);
 void tb_mov(const char *tokens, tb_done_fn done);
-/* CHK table tokens: what a move would do, without making it */
+/* CHECK table tokens: what a move would do, without making it. The reply's OK has the answer as its second field. */
 void tb_chk(const char *tokens, pn_reply_fn fn, void *ctx);
 void tb_und(void);
 void tb_end(void);
