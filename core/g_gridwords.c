@@ -122,15 +122,17 @@ static int build(char *tok, int size, char *why, int wsize) {
 }
 static void on_chk(void *ctx, const pn_reply *r) {
     s_words w;
-    char words[100];
+    char info[120], words[100];
     int i;
     if (UNGEN(ctx) != G.chk_seq) return;
     G.has_preview = 1;
     if (pn_ok(r)) {
-        s_split(&w, r->final);
-        s_rest(&w, 2, words, sizeof words);
+        /* OK, then the points and the words as one field */
+        pn_field(r->final, 1, info, sizeof info);
+        s_split_sp(&w, info);
+        s_rest(&w, 1, words, sizeof words);
         for (i = 0; words[i]; i++) { words[i] = s_upper(words[i]); if (words[i] == ' ') words[i] = ','; }
-        G.preview_good = 1; G.preview_pts = (int)s_num(s_word(&w, 1));
+        G.preview_good = 1; G.preview_pts = (int)s_num(s_word(&w, 0));
         s_fmt(G.preview, sizeof G.preview, "%d point%s: %s", G.preview_pts, G.preview_pts == 1 ? "" : "s", words);
         /* the words with a space after each comma */
         {

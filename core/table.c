@@ -2,13 +2,14 @@
  * corners: the players with their scores and clocks, a line saying whose move it is at the board's top edge, and
  * the game's actions. On a wide screen they are in the top left and top right corners, where the perspective leaves
  * the screen empty, and on a tall screen they are in slim strips over the board's top and bottom edges, so the
- * layout follows a phone as it turns. Table talk and the notes are in a window that opens from the chat button, which
+ * layout follows a phone as it turns. The table talk is in a window that opens from the chat button, which
  * counts the messages that came while it was closed. Leaving a
  * table never resigns: the seat waits and the turn clock runs. Resign is in the table's menu and asks first.
  *
- * The table asks for new events (SIN) every second while it shows, and for the view (VUE) when something happened.
- * A move's reply carries its events at once. The table's turns (TRN) say which program and machine each turn was
- * played with, and those go under the move's line in the table talk. */
+ * The table asks for new events (EVENTS) every second while it shows, and the reply carries the board when
+ * something happened. The table keeps its own number, the last event it has. A move's reply carries its events and
+ * the board at once. The turn records (the TURN events) say which program and machine each turn was played with,
+ * and those go under the move's line in the table talk. */
 #include <string.h>
 #include "platform.h"
 #include "gfx.h"
@@ -28,12 +29,11 @@ typedef struct {
     long seq;
 } log_line;
 
-#define NOTES 40
 #define ITEMS 4000
 
 static struct {
     char tid[12], key[24];
-    int gen, open, seat, seats, over, geo, started, busy, need_view, was_mine, closed, soon;
+    int gen, open, seat, seats, over, started, busy, was_mine, closed, soon, tab_changed;
     int over_pending, end_view, view_seq;     /* the end of the game waits for the last move to be seen */
     long seq;
     char names[8][16], clients[8][80], pending[8][16];
@@ -46,14 +46,10 @@ static struct {
     int nlog, unread, said;
     int last_join;              /* the log line of the JOIN just logged, for the CLIENT after it, or -1 */
     int last_join_seat;
-    struct { char when[24], who[16], text[64]; } notes[NOTES];
-    int nnotes, notes_loaded;
     long turn_seq;
-    int no_turns, turns_busy;
-    double turns_at;
     /* windows */
-    int chat_up, chat_tab, menu_up;
-    ui_field_t say_f, note_f, invite_f;
+    int chat_up, menu_up;
+    ui_field_t say_f, invite_f;
     float chat_h, log_scrolled;
     int phr_open;               /* in preset mode, the list of phrases is open */
     char cmd_msg[300];          /* what the server said to this player alone about a typed command */
@@ -166,9 +162,9 @@ static void describe_shell(const char *text, char *out, int size) {
     } else if (s_eq(k, "INVITE")) s_fmt(out, size, "%s is invited", s_word(&w, 2));
     else if (s_eq(k, "UNINVITE")) s_fmt(out, size, w.n > 3 ? "%s's invitation ended (%s)" : "%s's invitation ended", s_word(&w, 2), s_word(&w, 3));
     else if (s_eq(k, "GONE")) s_fmt(out, size, "%s is out of the game (%s)", NM(1), s_word(&w, 2));
-    else if (s_eq(k, "INT") && s_eq(s_word(&w, 1), "false")) {
+    else if (s_eq(k, "INTEGRITY") && s_eq(s_word(&w, 1), "false")) {
         int n;
-        s_rest(&w, 2, rest, sizeof rest);
+        s_cpy(rest, s_word(&w, 2), sizeof rest);
         n = (int)strlen(rest);
         if (n && rest[n - 1] == '.') rest[n - 1] = 0;
         s_fmt(out, size, "Integrity: %s.", rest);
@@ -177,7 +173,7 @@ static void describe_shell(const char *text, char *out, int size) {
 }
 
 static int is_shell_event(const char *k) {
-    static const char *E[] = {"JOIN", "CLIENT", "LEAVE", "START", "END", "CHT", "INVITE", "UNINVITE", "GONE", "TURN", "INT", 0};
+    static const char *E[] = {"JOIN", "CLIENT", "LEAVE", "START", "END", "CHAT", "INVITE", "UNINVITE", "GONE", "INTEGRITY", 0};
     int i;
     for (i = 0; E[i]; i++) if (s_eq(E[i], k)) return 1;
     return 0;
@@ -188,6 +184,38 @@ static void remove_pending(const char *name) {
     for (i = 0; i < T.npending; i++) if (s_ieq(T.pending[i], name)) { memmove(T.pending[i], T.pending[i + 1], 16 * (T.npending - i - 1)); T.npending--; i--; }
 }
 
+/* ---- the turns' programs and machines (the TURN events) --------------------------------------------------------- */
+static void annotate(const lst_turn *t) {
+    char via[100];
+    int i, pick = -1, picked_named = 0;
+    lst_via(t->prog, t->mach, via, sizeof via);
+    if (!via[0]) return;
+    for (i = 0; i < T.nlog; i++) {
+        log_line *l = &T.log[i];
+        char hay[200], needle[24];
+        int named;
+        if (!l->move || l->seq <= T.turn_seq || l->seq > t->seq || l->via[0]) continue;
+        s_fmt(hay, sizeof hay, " %s ", l->text);
+        s_fmt(needle, sizeof needle, " %s ", t->name);
+        named = strstr(hay, needle) != 0;
+        if (pick < 0 || (named && !picked_named)) { pick = i; picked_named = named; }
+    }
+    if (pick >= 0) s_cpy(T.log[pick].via, via, sizeof T.log[pick].via);
+}
+/* a turn record, as the table makes its text: TURN seat name stamp move program machine */
+static void take_turn(const s_words *w, long seq) {
+    lst_turn t;
+    memset(&t, 0, sizeof t);
+    t.seq = seq;
+    t.seat = (int)s_num(s_word(w, 1));
+    s_cpy(t.name, s_word(w, 2), sizeof t.name);
+    s_cpy(t.move, s_word(w, 4), sizeof t.move);
+    s_cpy(t.prog, s_word(w, 5), sizeof t.prog);
+    s_cpy(t.mach, s_word(w, 6), sizeof t.mach);
+    annotate(&t);
+    T.turn_seq = seq;
+}
+
 static void event(const char *text, int quiet, long seq) {
     s_words w;
     const char *k;
@@ -196,6 +224,7 @@ static void event(const char *text, int quiet, long seq) {
     s_split(&w, text);
     k = s_word(&w, 0);
     T.last_join = -1;
+    if (s_eq(k, "TURN")) { take_turn(&w, seq); return; }
     if (s_eq(k, "CLIENT")) {
         /* what a player plays with: right after their JOIN it finishes that line; later, they came back with
          * another program */
@@ -223,14 +252,14 @@ static void event(const char *text, int quiet, long seq) {
     if (s_eq(k, "INVITE") && w.n >= 3 && T.npending < 8) { remove_pending(w.w[2]); s_cpy(T.pending[T.npending++], w.w[2], 16); }
     if (s_eq(k, "UNINVITE") && w.n >= 3) remove_pending(w.w[2]);
     if (s_eq(k, "END")) {
-        /* the end of the game is announced once the last move has been played back and the view after it is in */
+        /* the end of the game is announced once the last move has been played back and the board after it is in */
         if (quiet) T.over = 1; else { T.over_pending = 1; T.end_view = T.view_seq; }
     }
     if (T.g && T.g->event) T.g->event(text, quiet);
-    if (s_eq(k, "CHT")) {
+    if (s_eq(k, "CHAT")) {
         char said[120];
         int seat = s_eq(s_word(&w, 1), "-") ? -1 : (int)s_num(s_word(&w, 1));
-        s_rest(&w, 2, said, sizeof said);
+        s_cpy(said, s_word(&w, 2), sizeof said);
         log_add(said, 1, seat, seq, 0);
         if (!quiet) {
             int mine = (seat >= 0 && seat == T.seat) || (seat < 0 && T.seat < 0 && T.said > 0);
@@ -256,95 +285,20 @@ static void event(const char *text, int quiet, long seq) {
 
 /* the events waiting to be played back (see below) */
 #define EQN 96
-static struct { char text[160]; long seq; } eq[EQN];
+static struct { char text[240]; long seq; } eq[EQN];
 static int eq_n;
 static double eq_due;
 
-/* EVT lines of this table, new ones only; returns how many */
-static int take_events(const pn_reply *r, int quiet) {
-    int i, any = 0;
-    for (i = 0; i < r->n; i++) {
-        s_words w;
-        long seq;
-        char rest[160];
-        s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "EVT") || !s_eq(s_word(&w, 1), T.tid)) continue;
-        seq = s_num(s_word(&w, 2));
-        if (seq <= T.seq) continue;
-        T.seq = seq;
-        any++;
-        s_rest(&w, 3, rest, sizeof rest);
-        if (!quiet && T.g && T.g->event_ms && eq_n < EQN) {
-            s_cpy(eq[eq_n].text, rest, sizeof eq[eq_n].text);
-            eq[eq_n++].seq = seq;
-        } else event(rest, quiet, seq);
-    }
-    return any;
+/* an event of the table, or a turn record: played at once, or when its turn comes */
+static void take_event(const char *text, int quiet, long seq) {
+    if (!quiet && T.g && T.g->event_ms && eq_n < EQN) {
+        s_cpy(eq[eq_n].text, text, sizeof eq[eq_n].text);
+        eq[eq_n++].seq = seq;
+    } else event(text, quiet, seq);
 }
 
-/* ---- the turns' programs and machines (TRN) -------------------------------------------------------------------- */
-static void ask_turns(void);
-static void annotate(const lst_turn *t) {
-    char via[100];
-    int i, pick = -1, picked_named = 0;
-    lst_via(t->prog, t->mach, via, sizeof via);
-    if (!via[0]) return;
-    for (i = 0; i < T.nlog; i++) {
-        log_line *l = &T.log[i];
-        char hay[200], needle[24];
-        int named;
-        if (!l->move || l->seq <= T.turn_seq || l->seq > t->seq || l->via[0]) continue;
-        s_fmt(hay, sizeof hay, " %s ", l->text);
-        s_fmt(needle, sizeof needle, " %s ", t->name);
-        named = strstr(hay, needle) != 0;
-        if (pick < 0 || (named && !picked_named)) { pick = i; picked_named = named; }
-    }
-    if (pick >= 0) s_cpy(T.log[pick].via, via, sizeof T.log[pick].via);
-}
-static void on_turns(void *ctx, const pn_reply *r) {
-    static lst_turn turns[60];
-    int n, i, first;
-    if (UNGEN(ctx) != T.gen) return;
-    T.turns_busy = 0;
-    if (!pn_ok(r)) { T.no_turns = 1; return; }
-    n = lst_parse_turns(r, turns, 60);
-    first = !T.turn_seq;
-    for (i = 0; i < n; i++) {
-        if (turns[i].seq > T.seq) break;            /* its events are not here yet: next time */
-        /* the first of a cut list (the latest 50) has no known start: it only marks where the next begins */
-        if (!(first && i == 0 && n >= 50)) annotate(&turns[i]);
-        T.turn_seq = turns[i].seq;
-    }
-}
-static void ask_turns(void) {
-    char line[40];
-    double wait = T.turns_at + 3000 - pf_now_ms();
-    if (T.no_turns || !T.open) return;
-    if (T.turns_busy || wait > 0) { pf_timer(T_TURNS, wait > 500 ? (int)wait : 500); return; }
-    T.turns_at = pf_now_ms(); T.turns_busy = 1;
-    s_fmt(line, sizeof line, "TRN %s %d", T.tid, (int)T.turn_seq);
-    pn_req(line, on_turns, GEN(T.gen));
-}
-
-/* ---- notes (NOTE) ---------------------------------------------------------------------------------------------- */
-static void on_notes(void *ctx, const pn_reply *r) {
-    int i;
-    if (UNGEN(ctx) != T.gen || !pn_ok(r)) return;
-    T.nnotes = 0; T.notes_loaded = 1;
-    for (i = 0; i < r->n && T.nnotes < NOTES; i++) {
-        s_words w;
-        s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "NOTE") || w.n < 4) continue;
-        s_cpy(T.notes[T.nnotes].when, w.w[1], 24);
-        s_cpy(T.notes[T.nnotes].who, s_eq(w.w[2], "-") ? "" : w.w[2], 16);
-        s_rest(&w, 3, T.notes[T.nnotes].text, 64);
-        T.nnotes++;
-    }
-}
-static void ask_notes(void) { char l[24]; s_fmt(l, sizeof l, "NOTE %s", T.tid); pn_req(l, on_notes, GEN(T.gen)); }
-
-/* ---- the view ---------------------------------------------------------------------------------------------- */
-static void apply_view_now(int nl, const char **lines) {
+/* ---- the board --------------------------------------------------------------------------------------------- */
+static void apply_view_now(int nl, const char **lines, int board) {
     tb_common c;
     int i, mine, waiting;
     char via[90];
@@ -357,7 +311,7 @@ static void apply_view_now(int nl, const char **lines) {
         int seat = lst_client(l, via, sizeof via);
         if (seat >= 0) { if (seat < 8) s_cpy(T.clients[seat], via, sizeof T.clients[seat]); continue; }
         s_split(&w, l);
-        if (s_eq(s_word(&w, 0), "S")) plain_status(l + 2, c.status, sizeof c.status);
+        if (s_eq(s_word(&w, 0), "S")) plain_status(s_word(&w, 1), c.status, sizeof c.status);
         else if (s_eq(s_word(&w, 0), "T") && w.n == 3) { int s = (int)s_num(w.w[1]); if (s >= 0 && s < 8) { c.score[s] = (int)s_num(w.w[2]); c.has_score[s] = 1; } }
         else if (s_eq(s_word(&w, 0), "CLK") && w.n >= 3) { c.clock_seat = (int)s_num(w.w[1]); c.clock_left = (int)s_num(w.w[2]); c.clock_at = pf_now_ms(); }
         else if (s_eq(s_word(&w, 0), "BOT")) { int k; for (k = 1; k < w.n; k++) { int s = (int)s_num(w.w[k]); if (s >= 0 && s < 8) c.bot[s] = 1; } }
@@ -366,9 +320,8 @@ static void apply_view_now(int nl, const char **lines) {
     if (strstr(c.status, "Game over") || strstr(c.status, "game over")) {
         if (!T.view_seq || T.over) T.over = 1; else if (!T.over_pending) { T.over_pending = 1; T.end_view = T.view_seq; }
     }
-    waiting = strstr(c.status, "Waiting for players") != 0;
-    if (nl > 3 && !waiting) T.geo = 1;
-    T.started = !waiting && !(T.have_tab && s_eq(T.tab.status, "open"));
+    waiting = !board;
+    T.started = !waiting;
     T.c = c;
     T.view_seq++;
     if (T.g && T.g->view) T.g->view(nl, lines);
@@ -387,24 +340,26 @@ static void apply_view_now(int nl, const char **lines) {
 
 /* ---- playing the events back --------------------------------------------------------------------------------
  * What happens at a table reaches the program as events, a few at a time. A game that gives its events a duration
- * (event_ms) has them played one after another at their own pace, whoever made them, and a view that arrives while
+ * (event_ms) has them played one after another at their own pace, whoever made them, and a board that arrives while
  * they play waits until they are done, so a turn never jumps to its result. The end of the game is announced after
  * the last of them and after the game has finished animating. A long backlog is played faster by the game, or not at
  * all, so that nobody waits long. */
 static int vq_have;
+static tb_done_fn pend_fn;          /* a move's callback that waits for the board that came with its reply */
+static char pend_final[24];
 static char vq_buf[12000];
 static const char *vq_lines[400];
 static int vq_n;
 static int game_busy(void) { return T.g && T.g->animating && T.g->animating(pf_now_ms()); }
-static void apply_view(const pn_reply *r) {
+static void apply_view(int n, const char **lines) {
     int i, used = 0;
     if (T.g && eq_n && T.view_seq) {
-        /* the newest view is kept, and applied once the events have been played */
+        /* the newest board is kept, and applied once the events have been played */
         vq_n = 0;
-        for (i = 0; i < r->n && i < 400; i++) {
-            int len = (int)strlen(r->lines[i]);
+        for (i = 0; i < n && i < 400; i++) {
+            int len = (int)strlen(lines[i]);
             if (used + len + 1 > (int)sizeof vq_buf) break;
-            memcpy(vq_buf + used, r->lines[i], (size_t)len + 1);
+            memcpy(vq_buf + used, lines[i], (size_t)len + 1);
             vq_lines[vq_n++] = vq_buf + used;
             used += len + 1;
         }
@@ -413,14 +368,14 @@ static void apply_view(const pn_reply *r) {
         return;
     }
     vq_have = 0;
-    apply_view_now(r->n, r->lines);
+    apply_view_now(n, lines, 1);
 }
-/* played from the frame: the events whose time has come, then the view that waited, then the end of the game */
+/* played from the frame: the events whose time has come, then the board that waited, then the end of the game */
 static void pump(void) {
     double now = pf_now_ms();
     if (!T.open) return;
     while (eq_n && now >= eq_due) {
-        char text[160];
+        char text[240];
         long seq = eq[0].seq;
         s_cpy(text, eq[0].text, sizeof text);
         memmove(&eq[0], &eq[1], sizeof eq[0] * (size_t)(eq_n - 1));
@@ -435,7 +390,8 @@ static void pump(void) {
         memcpy(buf, vq_buf, sizeof buf);
         for (i = 0; i < n; i++) lines[i] = buf + (vq_lines[i] - vq_buf);
         vq_have = 0;
-        apply_view_now(n, lines);
+        apply_view_now(n, lines, 1);
+        if (pend_fn) { tb_done_fn fn = pend_fn; pend_fn = 0; fn(pend_final); }
     }
     if (T.over_pending && T.view_seq > T.end_view && !eq_n && !vq_have && !game_busy()) {
         T.over_pending = 0; T.over = 1;
@@ -445,17 +401,120 @@ static void pump(void) {
     if (eq_n || vq_have || T.over_pending) pf_redraw();
 }
 
-static void on_view(void *ctx, const pn_reply *r) {
-    if (UNGEN(ctx) != T.gen || !pn_ok(r)) return;
-    apply_view(r);
+/* ---- reading a reply of events ----------------------------------------------------------------------------------
+ * EVENT table seq kind fields, with a body after some. The events of a reply cover every number after the one
+ * asked for, once each and in order, and a run of events the reader does not get is one line, "EVENT table a..b -".
+ * A reply with a gap, or a body with fewer lines than it names, lost a line: it is dropped and the table asks
+ * again with the same number. The program keeps its own number, the last event it has. */
+static int is_event_line(const char *l) { return pn_is(l, "EVENT"); }
+/* how many lines follow an event line as its body */
+static int body_of(const s_words *w) {
+    const char *k = s_word(w, 3);
+    if (s_eq(k, "BOARD") || s_eq(k, "RULES")) return (int)s_num(s_word(w, 4));
+    if (s_eq(k, "TURN")) return (int)s_num(s_word(w, 7));
+    return 0;
 }
-static void ask_view(pn_reply_fn fn) {
-    char l[32];
-    s_fmt(l, sizeof l, "VUE %s %s", T.tid, T.geo ? "MTC" : "GMTC");
-    pn_req(l, fn ? fn : on_view, GEN(T.gen));
+/* the number an event line starts at, and the number it ends at */
+static void span_of(const char *spec, long *a, long *b) {
+    const char *dots = strstr(spec, "..");
+    *a = s_num(spec);
+    *b = dots ? s_num(dots + 2) : *a;
+}
+static int reply_whole(const pn_reply *r, long *last) {
+    int i;
+    long expect = 0, a, b;
+    for (i = 0; i < r->n; i++) {
+        s_words w;
+        if (!is_event_line(r->lines[i])) return 0;
+        s_split(&w, r->lines[i]);
+        if (w.n < 4 || !s_eq(w.w[1], T.tid)) return 0;
+        span_of(w.w[2], &a, &b);
+        if (expect ? a != expect : a > T.seq + 1) return 0;
+        if (b < a) return 0;
+        expect = b + 1;
+        i += body_of(&w);
+        if (i >= r->n) return 0;       /* the body ran past the last line */
+    }
+    {
+        /* OK seq, or OK more seq and OK done seq after a move: the number is the last field */
+        char f[24], g[24];
+        long seq;
+        pn_field(r->final, 1, f, sizeof f);
+        if (pn_field(r->final, 2, g, sizeof g)) s_cpy(f, g, sizeof f);
+        seq = s_num(f);
+        if (expect && expect != seq + 1) return 0;
+        *last = seq;
+    }
+    return 1;
+}
+/* the events of a reply, new ones only; the board as of its last line is applied; returns the number taken */
+static int take_reply(const pn_reply *r, int quiet) {
+    int i, taken = 0, nrules = 0;
+    long last;
+    const char *rules[200];
+    if (!pn_ok(r) || !reply_whole(r, &last)) return -1;
+    for (i = 0; i < r->n; i++) {
+        s_words w;
+        long a, b;
+        int body, k;
+        const char *kind;
+        s_split(&w, r->lines[i]);
+        span_of(w.w[2], &a, &b);
+        kind = s_word(&w, 3);
+        body = s_eq(kind, "-") ? 0 : body_of(&w);
+        if (b <= T.seq || s_eq(kind, "-")) { i += body; continue; }
+        T.seq = b;
+        if (s_eq(kind, "RULES")) {
+            for (k = 0; k < body && nrules < 200; k++) rules[nrules++] = r->lines[i + 1 + k];
+        } else if (s_eq(kind, "BOARD")) {
+            if (body > 0) {
+                const char *lines[400];
+                int n = 0;
+                for (k = 0; k < nrules && n < 400; k++) lines[n++] = rules[k];
+                for (k = 0; k < body && n < 400; k++) lines[n++] = r->lines[i + 1 + k];
+                nrules = 0;
+                apply_view(n, lines);
+            }
+        } else if (s_eq(kind, "TURN")) {
+            /* the table's own text: the record's fields, then the body's move, program and machine */
+            char text[240], mv[96], pg[64], mc[64];
+            mv[0] = pg[0] = mc[0] = 0;
+            for (k = 0; k < body; k++) {
+                s_words bw;
+                s_split(&bw, r->lines[i + 1 + k]);
+                if (s_eq(s_word(&bw, 0), "MOVE")) s_cpy(mv, s_word(&bw, 1), sizeof mv);
+                else if (s_eq(s_word(&bw, 0), "PROG")) s_cpy(pg, s_word(&bw, 1), sizeof pg);
+                else if (s_eq(s_word(&bw, 0), "MACH")) s_cpy(mc, s_word(&bw, 1), sizeof mc);
+            }
+            s_fmt(text, sizeof text, "TURN\t%s\t%s\t%s\t%s\t%s\t%s", s_word(&w, 4), s_word(&w, 5), s_word(&w, 6), mv, pg, mc);
+            take_event(text, quiet, a);
+        } else {
+            char text[240];
+            int o;
+            /* the event's own text: its kind and its fields, as they stand after the number */
+            o = 0;
+            text[0] = 0;
+            for (k = 3; k < w.n; k++) {
+                if (k > 3) { if (o < (int)sizeof text - 1) text[o++] = '\t'; }
+                { const char *p = w.w[k]; while (*p && o < (int)sizeof text - 1) text[o++] = *p++; }
+            }
+            text[o] = 0;
+            if (s_eq(kind, "JOIN") || s_eq(kind, "LEAVE") || s_eq(kind, "START") || s_eq(kind, "END") || s_eq(kind, "INVITE") || s_eq(kind, "UNINVITE") || s_eq(kind, "GONE")) T.tab_changed = 1;
+            take_event(text, quiet, a);
+        }
+        taken++;
+        i += body;
+    }
+    if (nrules && T.g && T.g->view) {
+        /* a table still waiting for players: the static data, and no board yet */
+        T.c.turn = -1; T.c.clock_seat = -1;
+        T.g->view(nrules, rules);
+    }
+    if (last > T.seq) T.seq = last;
+    return taken;
 }
 
-/* ---- the table from LST ---------------------------------------------------------------------------------------- */
+/* ---- the table from LIST --------------------------------------------------------------------------------------- */
 static void take_tab(const pn_reply *r) {
     static lst_table tabs[LST_TABLES];
     int n = lst_parse_tables(r, tabs, LST_TABLES, 0), i, k;
@@ -463,6 +522,7 @@ static void take_tab(const pn_reply *r) {
     for (i = 0; i < n; i++) if (s_eq(tabs[i].id, T.tid)) {
         T.tab = tabs[i]; T.have_tab = 1;
         s_cpy(T.key, tabs[i].key, sizeof T.key);
+        app_remember_game(tabs[i].id, tabs[i].key);
         T.seats = tabs[i].seats;
         T.seat = -1;
         for (k = 0; k < tabs[i].seats; k++) {
@@ -471,131 +531,127 @@ static void take_tab(const pn_reply *r) {
         }
     }
 }
-/* The table as the server has it now. A table that was open when it was first read may have filled and started
- * since, so the screen asks again, and a changed table asks for its view. */
-static void on_tab_poll(void *ctx, const pn_reply *r) {
-    int was_open;
-    if (UNGEN(ctx) != T.gen) return;
-    was_open = T.have_tab && s_eq(T.tab.status, "open");
-    take_tab(r);
-    if (was_open != (T.have_tab && s_eq(T.tab.status, "open"))) ask_view(0);
+static void ask_tab(pn_reply_fn fn) {
+    char l[40];
+    s_fmt(l, sizeof l, "LIST\ttable=%s", T.tid);
+    pn_req(l, fn, GEN(T.gen));
 }
-static void refresh_table(void) {
-    if (!T.open) return;
-    pn_req("LST", on_tab_poll, GEN(T.gen));
-    ask_view(0);
+/* The table as the server has it now. A table that was open when it was first read may have filled and started
+ * since, so the screen asks again. */
+static void on_tab_poll(void *ctx, const pn_reply *r) {
+    if (UNGEN(ctx) != T.gen) return;
+    take_tab(r);
 }
 
 /* ---- polling -------------------------------------------------------------------------------------------------- */
-static void on_poll_view(void *ctx, const pn_reply *r) {
-    if (UNGEN(ctx) != T.gen) return;
-    T.busy = 0;
-    if (pn_ok(r)) apply_view(r);
+static void ask_events(pn_reply_fn fn, long n) {
+    char l[80];
+    s_fmt(l, sizeof l, "EVENTS\t%s\t%d\tkinds=*\tflags=MC", T.tid, (int)n);
+    pn_req(l, fn, GEN(T.gen));
 }
-static void on_sin(void *ctx, const pn_reply *r) {
-    int any, i, join = 0;
+static void on_poll(void *ctx, const pn_reply *r) {
+    int got;
     if (UNGEN(ctx) != T.gen) return;
-    any = take_events(r, 0);
-    if (any) ask_turns();
-    if (any || T.need_view) {
-        T.need_view = 0;
-        for (i = 0; i < r->n; i++) {
-            const char *l = r->lines[i];
-            if (strstr(l, " JOIN ") || strstr(l, " LEAVE ") || strstr(l, " START") || strstr(l, " END ") || strstr(l, " INVITE ") || strstr(l, " UNINVITE ")) join = 1;
-        }
-        if (join) pn_req("LST", on_tab_poll, GEN(T.gen));
-        ask_view(on_poll_view);
-        return;
-    }
     T.busy = 0;
+    if (pn_err_is(r->final, "RANGE")) { T.seq = 0; return; }
+    got = take_reply(r, 0);
+    if (got > 0 && T.tab_changed) { T.tab_changed = 0; ask_tab(on_tab_poll); }
 }
 static void poll(void) {
-    char l[32];
     if (T.busy || !T.open || !A.up) return;
     T.busy = 1;
-    s_fmt(l, sizeof l, "SIN %s", T.tid);
-    pn_req(l, on_sin, GEN(T.gen));
+    ask_events(on_poll, T.seq);
 }
 
 /* ---- moves -------------------------------------------------------------------------------------------------- */
 #define DONES 8
-static struct { tb_done_fn fn; char final[100]; int used; } dones[DONES];
-static void on_move_view(void *ctx, const pn_reply *r) {
-    int k = UNGEN(ctx) & 7, gen = UNGEN(ctx) >> 3;
-    tb_done_fn fn = dones[k].fn;
-    char final[100];
-    s_cpy(final, dones[k].final, sizeof final);
-    dones[k].used = 0;
-    if (gen != (T.gen & 0xfffffff)) return;
-    if (pn_ok(r)) apply_view(r);
-    if (fn) fn(final);
-    pf_redraw();
-}
-static int done_slot(tb_done_fn fn, const char *final) {
+static struct { tb_done_fn fn; int used; } dones[DONES];
+static int done_slot(tb_done_fn fn) {
     int k;
     for (k = 0; k < DONES && dones[k].used; k++) {}
     if (k == DONES) k = 0;
     dones[k].used = 1; dones[k].fn = fn;
-    s_cpy(dones[k].final, final, sizeof dones[k].final);
     return k;
+}
+/* the final line as a game reads it: OK, OK more, OK done or ERROR */
+static void plain_final(const char *final, char *out, int size) {
+    char a[24], b[24];
+    if (!pn_is(final, "OK")) { s_cpy(out, "ERROR", size); return; }
+    pn_field(final, 1, a, sizeof a);
+    pn_field(final, 2, b, sizeof b);
+    if (s_eq(a, "more") || s_eq(a, "done")) s_fmt(out, size, "OK %s", a);
+    else s_cpy(out, "OK", size);
+    (void)b;
 }
 static void on_move(void *ctx, const pn_reply *r) {
     int k = UNGEN(ctx) & 7, gen = UNGEN(ctx) >> 3;
-    char l[32];
-    if (gen != (T.gen & 0xfffffff)) { dones[k].used = 0; return; }
-    s_cpy(dones[k].final, r->final, sizeof dones[k].final);
-    if (!pn_ok(r)) { char m[160]; pn_err_text(r->final, m, sizeof m); app_plain(m, sizeof m); ui_toast(m, 0); }
-    if (take_events(r, 0)) ask_turns();
+    tb_done_fn fn = dones[k].fn;
+    char final[24];
+    dones[k].used = 0;
+    if (gen != (T.gen & 0xfffffff)) return;
+    plain_final(r->final, final, sizeof final);
+    if (!pn_ok(r)) {
+        char m[160];
+        pn_err_text(r->final, m, sizeof m);
+        app_plain(m, sizeof m);
+        ui_toast(m, 0);
+        if (pn_err_is(r->final, "RANGE")) T.seq = 0;
+    } else take_reply(r, 0);
     /* after a move the board has the keys again, never a button that ends the turn */
     if (ui_focused() != T.board_id && !app_modal_open() && !T.chat_up && !T.menu_up) ui_focus(T.board_id);
-    s_fmt(l, sizeof l, "VUE %s %s", T.tid, T.geo ? "MTC" : "GMTC");
-    pn_req(l, on_move_view, GEN(((T.gen & 0xfffffff) << 3) | k));
+    /* the callback gets the final line after the board of this reply is in, which may wait for the events to be played */
+    if (fn && vq_have) { pend_fn = fn; s_cpy(pend_final, final, sizeof pend_final); }
+    else if (fn) fn(final);
+    if (T.tab_changed) { T.tab_changed = 0; ask_tab(on_tab_poll); }
+    pf_redraw();
 }
-static void send_move(const char *line, tb_done_fn fn) {
-    int k = done_slot(fn, "");
-    pn_req(line, on_move, GEN(((T.gen & 0xfffffff) << 3) | k));
+/* a request that carries a read word, so its reply has the events and the board after it */
+static void send_move(const char *verb, const char *tokens, tb_done_fn fn) {
+    char l[128], t[100];
+    int k = done_slot(fn), i;
+    s_cpy(t, tokens ? tokens : "", sizeof t);
+    /* each token of a move is a field of its own */
+    for (i = 0; t[i]; i++) if (t[i] == ' ') t[i] = '\t';
+    s_fmt(l, sizeof l, "%s\t%s\t@%d/*/MC%s%s", verb, T.tid, (int)T.seq, t[0] ? "\t" : "", t);
+    pn_req(l, on_move, GEN(((T.gen & 0xfffffff) << 3) | k));
 }
-void tb_mov(const char *tokens, tb_done_fn fn) { char l[96]; s_fmt(l, sizeof l, "MOV %s %s", T.tid, tokens); send_move(l, fn); }
-void tb_und(void) { char l[24]; s_fmt(l, sizeof l, "UND %s", T.tid); send_move(l, 0); }
-void tb_end(void) { char l[24]; s_fmt(l, sizeof l, "END %s", T.tid); send_move(l, 0); }
-void tb_chk(const char *tokens, pn_reply_fn fn, void *ctx) { char l[96]; s_fmt(l, sizeof l, "CHK %s %s", T.tid, tokens); pn_req(l, fn, ctx); }
+void tb_mov(const char *tokens, tb_done_fn fn) { send_move("MOVE", tokens, fn); }
+void tb_und(void) { send_move("UNDO", 0, 0); }
+void tb_end(void) { send_move("END", 0, 0); }
+void tb_chk(const char *tokens, pn_reply_fn fn, void *ctx) {
+    char l[128], t[100];
+    int i;
+    s_cpy(t, tokens, sizeof t);
+    for (i = 0; t[i]; i++) if (t[i] == ' ') t[i] = '\t';
+    s_fmt(l, sizeof l, "CHECK\t%s\t%s", T.tid, t);
+    pn_req(l, fn, ctx);
+}
 
 /* ---- opening and closing ----------------------------------------------------------------------------------- */
-static void on_history(void *ctx, const pn_reply *r) {
-    if (UNGEN(ctx) != T.gen) return;
-    take_events(r, 1);
-    refresh_table();        /* what happened while the table was opening is in these events, not in the first reading */
-    ask_notes();
-    ask_turns();
-    pf_timer(T_POLL, 1000);
-    pf_timer(T_CLOCK, 1000);
-}
-static void on_first_view(void *ctx, const pn_reply *r) {
-    char l[32];
-    s_words w;
+static void on_first(void *ctx, const pn_reply *r) {
     if (UNGEN(ctx) != T.gen) return;
     if (!pn_ok(r)) { ui_toast("That table isn't here any more.", 0); return; }
-    s_split(&w, r->n ? r->lines[0] : "");
-    if (!T.key[0]) s_cpy(T.key, s_word(&w, 1), sizeof T.key);
+    if (!T.key[0]) s_cpy(T.key, app_game_of_table(T.tid), sizeof T.key);
     T.g = game_for(T.key);
     if (!T.g) { T.soon = 1; return; }       /* a game Play has no board for yet: the table says so */
     if (T.g->open) T.g->open();
-    apply_view(r);
+    if (take_reply(r, 1) < 0) { ui_toast("That table isn't here any more.", 0); return; }
     {
         char lab[96];
         s_fmt(lab, sizeof lab, "ParlorNet Play. %s, table %s.", app_game_name(T.key), T.tid);
         pf_label(lab);
     }
-    s_fmt(l, sizeof l, "SIN %s 0", T.tid);
-    pn_req(l, on_history, GEN(T.gen));
+    T.tab_changed = 0;
+    pf_timer(T_POLL, 1000);
+    pf_timer(T_CLOCK, 1000);
 }
 static void on_open_tab(void *ctx, const pn_reply *r) {
-    char l[32];
+    char l[40];
     if (UNGEN(ctx) != T.gen) return;
     take_tab(r);
-    if (T.seat < 0) { s_fmt(l, sizeof l, "SEE %s", T.tid); app_send(l); }
-    s_fmt(l, sizeof l, "VUE %s GMTC", T.tid);
-    pn_req(l, on_first_view, GEN(T.gen));
+    if (T.seat < 0) { s_fmt(l, sizeof l, "WATCH\t%s", T.tid); app_send(l); }
+    if (T.key[0] && !game_for(T.key)) { T.soon = 1; return; }       /* a game Play has no board for yet: the table says so */
+    ask_events(on_first, 0);
 }
 
 void table_open(const char *tid) {
@@ -606,14 +662,14 @@ void table_open(const char *tid) {
         static int gens;
         T.gen = ++gens;
     }
-    eq_n = 0; eq_due = 0; vq_have = 0;
+    eq_n = 0; eq_due = 0; vq_have = 0; pend_fn = 0;
     s_cpy(T.tid, tid, sizeof T.tid);
     T.open = 1; T.seat = -1; T.seats = 2; T.last_join = -1; T.c.turn = -1;
     T.say_f.kind = 3;
-    T.say_f.max = 60; T.note_f.max = 48; T.invite_f.max = 12;
+    T.say_f.max = 60; T.invite_f.max = 12;
     T.board_id = ui_id("board", 0);
     A.screen = SC_TABLE;
-    pn_req("LST", on_open_tab, GEN(T.gen));
+    ask_tab(on_open_tab);
     app_ask_chat();                 /* the server may have changed what players may say */
     ui_focus(T.board_id);
     pf_redraw();
@@ -623,7 +679,7 @@ void table_close(void) {
     char l[32];
     if (!T.open) return;
     if (T.g && T.g->close) T.g->close();
-    if (T.seat < 0 && A.up) { s_fmt(l, sizeof l, "LVE %s", T.tid); app_send(l); }
+    if (T.seat < 0 && A.up) { s_fmt(l, sizeof l, "LEAVE\t%s", T.tid); app_send(l); }
     if (pf_is_fullscreen()) pf_fullscreen(0);
     T.open = 0; T.g = 0;
     T.gen++;
@@ -640,26 +696,23 @@ void table_timer(int id) {
     if (id == T_POLL) {
         if (!A.hidden) {
             poll();
-            if (T.have_tab && s_eq(T.tab.status, "open")) pn_req("LST", on_tab_poll, GEN(T.gen));    /* a waiting table fills on its own */
+            if (T.have_tab && s_eq(T.tab.status, "open")) ask_tab(on_tab_poll);    /* a waiting table fills on its own */
         }
         pf_timer(T_POLL, 1000);
     }
     else if (id == T_CLOCK) { pf_redraw(); pf_timer(T_CLOCK, 1000); }
-    else if (id == T_TURNS) ask_turns();
 }
 
 /* ---- the actions of the table itself ------------------------------------------------------------------------ */
 static void resign_answer(int yes) {
-    char l[24];
     if (!yes || !T.open) return;
-    s_fmt(l, sizeof l, "RES %s", T.tid);
-    send_move(l, 0);
+    send_move("RESIGN", 0, 0);
 }
 static void on_left(void *ctx, const pn_reply *r) { (void)ctx; (void)r; app_go("#/lobby"); }
 static void stand_up(void) {
-    char l[24];
-    s_fmt(l, sizeof l, "LVE %s", T.tid);
-    T.seat = -2;                /* no LVE again on closing */
+    char l[32];
+    s_fmt(l, sizeof l, "LEAVE\t%s", T.tid);
+    T.seat = -2;                /* no LEAVE again on closing */
     pn_req(l, on_left, 0);
 }
 static void on_invited(void *ctx, const pn_reply *r) {
@@ -668,8 +721,8 @@ static void on_invited(void *ctx, const pn_reply *r) {
     if (pn_ok(r)) s_fmt(m, sizeof m, strstr(r->final, "offline") ? "The invitation is sent. That player isn't online now, so it waits." : "The invitation is sent.");
     else pn_err_text(r->final, m, sizeof m);
     ui_toast(m, pn_ok(r));
-    T.need_view = 1;
-    if (!pn_ok(r)) refresh_table();      /* a refusal such as "the table is not open" means the screen is out of date */
+    poll();
+    if (!pn_ok(r)) ask_tab(on_tab_poll);      /* a refusal such as "the table is not open" means the screen is out of date */
 }
 static const char *next_bot(void) {
     int i, k;
@@ -682,20 +735,20 @@ static const char *next_bot(void) {
     return 0;
 }
 static void invite(const char *who) {
-    char l[40];
-    s_fmt(l, sizeof l, "INV %s %s", T.tid, who);
+    char l[64], clean[24];
+    pn_clean(who, clean, sizeof clean);
+    s_fmt(l, sizeof l, "INVITE\t%s\t%s", T.tid, clean);
     pn_req(l, on_invited, 0);
 }
-/* a reply to a typed command: its INF lines are private to this player and show in the chat window, and a DLG asks
- * first before something that can't be taken back */
+/* a reply to a typed command: its INFO lines are private to this player and show in the chat window, and a DIALOG
+ * asks first before something that can't be taken back */
 static char dlg_kind[16], dlg_table[16];
 static void dlg_answer(int yes) {
-    char l[64];
+    char l[80];
     if (!yes || !dlg_kind[0]) return;
-    if (dlg_table[0]) s_fmt(l, sizeof l, "CMD %s YES /%s", dlg_table, dlg_kind);
-    else s_fmt(l, sizeof l, "CMD YES /%s", dlg_kind);
+    if (dlg_table[0]) s_fmt(l, sizeof l, "COMMAND\t%s\tYES\t/%s", dlg_table, dlg_kind);
+    else s_fmt(l, sizeof l, "COMMAND\tYES\t/%s", dlg_kind);
     pn_req(l, 0, 0);
-    T.need_view = 1;
     poll();
 }
 static void on_cmd(void *ctx, const pn_reply *r) {
@@ -705,16 +758,15 @@ static void on_cmd(void *ctx, const pn_reply *r) {
     text[0] = 0;
     for (i = 0; i < r->n; i++) {
         const char *l = r->lines[i];
-        if (pn_starts(l, "DLG ")) {
-            s_words w;
-            s_split(&w, l);
-            s_cpy(dlg_kind, s_word(&w, 1), sizeof dlg_kind);
-            s_cpy(dlg_table, s_word(&w, 2), sizeof dlg_table);
+        if (pn_is(l, "DIALOG")) {
+            pn_field(l, 1, dlg_kind, sizeof dlg_kind);
+            pn_field(l, 2, dlg_table, sizeof dlg_table);
             dlg = 1;
-        } else if (pn_starts(l, "INF")) {
-            const char *t = l[3] == ' ' ? l + 4 : l + 3;
+        } else if (pn_is(l, "INFO")) {
+            char t[160];
+            pn_field(l, 1, t, sizeof t);
             lines++;
-            if (*t) { if (text[0]) s_cat(text, " ", sizeof text); s_cat(text, t, sizeof text); }
+            if (t[0]) { if (text[0]) s_cat(text, " ", sizeof text); s_cat(text, t, sizeof text); }
         }
     }
     if (!pn_ok(r)) { pn_err_text(r->final, text, sizeof text); lines = 1; }
@@ -724,13 +776,13 @@ static void on_cmd(void *ctx, const pn_reply *r) {
         app_confirm(title, text[0] ? text : "Go on?", "Yes", s_eq(dlg_kind, "resign"), dlg_answer);
         text[0] = 0;
     } else if (pn_ok(r) && (lines > 2 || (int)strlen(text) > 110)) {
-        /* a long answer (the terms, the phrases, the ignored players) is read in a window that scrolls, a line to each INF */
+        /* a long answer (the terms, the phrases, the ignored players) is read in a window that scrolls, a line to each INFO */
         app_text_open("From the server");
         for (i = 0; i < r->n; i++) {
             const char *l = r->lines[i];
-            if (pn_starts(l, "INF")) {
+            if (pn_is(l, "INFO")) {
                 char one[100];
-                s_cpy(one, l[3] == ' ' ? l + 4 : l + 3, sizeof one);
+                pn_field(l, 1, one, sizeof one);
                 app_plain(one, sizeof one);
                 app_text_add(one);
             }
@@ -739,7 +791,6 @@ static void on_cmd(void *ctx, const pn_reply *r) {
     }
     s_cpy(T.cmd_msg, text, sizeof T.cmd_msg);
     if (text[0] && !T.chat_up) ui_toast(text, 1);
-    T.need_view = 1;
     poll();
     pf_redraw();
 }
@@ -754,7 +805,7 @@ static void on_said(void *ctx, const pn_reply *r) {
     pf_redraw();
 }
 static void say(void) {
-    char clean[64], l[96];
+    char clean[64], l[128];
     int n;
     pn_clean(T.say_f.text, clean, sizeof clean);
     n = (int)strlen(clean);
@@ -764,42 +815,26 @@ static void say(void) {
     if (clean[0] == '/') {
         /* a line that starts with a slash is a command, as in telnet: the server runs it */
         clean[60] = 0;
-        s_fmt(l, sizeof l, "CMD %s %s", T.tid, clean);
+        s_fmt(l, sizeof l, "COMMAND\t%s\t%s", T.tid, clean);
         pn_req(l, on_cmd, GEN(T.gen));
         ui_field_set(&T.say_f, "");
         return;
     }
     clean[56] = 0;
-    s_fmt(l, sizeof l, "CHT %s %s", T.tid, clean);
+    s_fmt(l, sizeof l, "CHAT\t%s\t%s", T.tid, clean);
     T.said++;
     pn_req(l, on_said, 0);
     ui_field_set(&T.say_f, "");
-    T.need_view = 1;
     poll();
 }
 /* preset mode: a phrase from the server's list is said by its number */
 static void say_phrase(int n) {
-    char l[40];
-    s_fmt(l, sizeof l, "CHT %s %d", T.tid, n);
+    char l[48];
+    s_fmt(l, sizeof l, "CHAT\t%s\t%d", T.tid, n);
     T.said++;
     pn_req(l, on_said, 0);
     T.phr_open = 0;
-    T.need_view = 1;
     poll();
-}
-static void on_noted(void *ctx, const pn_reply *r) {
-    (void)ctx;
-    if (pn_ok(r)) ui_field_set(&T.note_f, "");
-    else { char m[120]; pn_err_text(r->final, m, sizeof m); ui_toast(m, 0); }
-    ask_notes();
-}
-static void note(void) {
-    char clean[64], l[96];
-    pn_clean(T.note_f.text, clean, sizeof clean);
-    if (!clean[0]) return;
-    clean[48] = 0;
-    s_fmt(l, sizeof l, "NOTE %s %s", T.tid, clean);
-    pn_req(l, on_noted, 0);
 }
 
 /* ---- drawing ----------------------------------------------------------------------------------------------- */
@@ -1028,19 +1063,14 @@ static float log_item(const log_line *l, int k, float x, float y, float w, int d
 }
 
 static void chat_window(void) {
-    float s = ui_scale(), W = gx_w(), H = gx_h(), w = W < 584 * s ? W - 24 * s : 560 * s, h = H - 48 * s, y, off, listh, content, tw;
+    float s = ui_scale(), W = gx_w(), H = gx_h(), w = W < 584 * s ? W - 24 * s : 560 * s, h = H - 48 * s, y, off, listh, content;
     int closed = 0, i;
     ui_rect in;
     if (h > 700 * s) h = 700 * s;
-    in = ui_modal_begin(ui_id("chat", 0), w, h, T.chat_tab ? "Notes" : "Table talk", &closed);
-    /* the two tabs */
-    tw = (in.w - 8 * s) / 2;
-    gx_fill(in.x, in.y, in.w, 42 * s, 0x14181c, 1, 10 * s);
-    if (ui_button(ui_id("chat", 1), in.x + 4 * s, in.y + 4 * s, tw - 4 * s, 34 * s, "Table talk", T.chat_tab == 0 ? UI_PLAIN : UI_QUIET, 1)) T.chat_tab = 0;
-    if (ui_button(ui_id("chat", 2), in.x + 4 * s + tw, in.y + 4 * s, tw - 4 * s, 34 * s, "Notes", T.chat_tab == 1 ? UI_PLAIN : UI_QUIET, 1)) { T.chat_tab = 1; ask_notes(); }
-    y = in.y + 54 * s;
-    listh = in.h - 54 * s - 56 * s;
-    if (T.chat_tab == 0) {
+    in = ui_modal_begin(ui_id("chat", 0), w, h, "Table talk", &closed);
+    y = in.y + 6 * s;
+    listh = in.h - 6 * s - 56 * s;
+    {
         /* under the list: what the server said about a command, and the Report button */
         float mh = T.cmd_msg[0] ? ui_para(T.cmd_msg, 0, 0, in.w - 100 * s, 13.5f * s, 400, UI_INK, 0) : 0, rh = (mh > 28 * s ? mh : 28 * s) + 8 * s;
         listh -= rh;
@@ -1081,30 +1111,6 @@ static void chat_window(void) {
             }
         } else if (ui_field(ui_id("chat", 4), in.x, in.y + in.h - 44 * s, in.w - 90 * s, 44 * s, &T.say_f, "Say something", "Say something") ||
                    ui_button(ui_id("chat", 5), in.x + in.w - 82 * s, in.y + in.h - 44 * s, 82 * s, 44 * s, "Say", UI_PRIMARY, 1)) say();
-    } else {
-        content = T.nnotes * 30 * s + 20 * s;
-        off = ui_scroll_begin(ui_id("chat", 6), in.x, y, in.w, listh, content);
-        {
-            float yy = y + off;
-            if (T.notes_loaded && !T.nnotes) gx_text("No notes yet.", in.x, yy + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT);
-            for (i = 0; i < T.nnotes; i++) {
-                ui_seg seg[4];
-                int n = 0;
-                static char when[NOTES][28];
-                s_fmt(when[i], 28, "%s ", T.notes[i].when);
-                seg[n].text = when[i]; seg[n].link = 0; seg[n].color = UI_MUTED; seg[n].weight = 400; n++;
-                if (T.notes[i].who[0]) {
-                    seg[n].text = T.notes[i].who; seg[n].link = APP_LINK(T.notes[i].who); seg[n].color = UI_INK; seg[n].weight = 700; n++;
-                    seg[n].text = ": "; seg[n].link = 0; seg[n].color = UI_INK; seg[n].weight = 700; n++;
-                }
-                seg[n].text = T.notes[i].text; seg[n].link = 0; seg[n].color = UI_INK; seg[n].weight = 400; n++;
-                yy += app_rich(seg, n, in.x, yy, in.w - 14 * s, 13.5f * s, 1) + 6 * s;
-            }
-        }
-        ui_scroll_end();
-        if (T.seat >= 0 && A.chat_mode == APP_CHAT_OPEN &&
-            (ui_field(ui_id("chat", 7), in.x, in.y + in.h - 44 * s, in.w - 90 * s, 44 * s, &T.note_f, "Add a note", "Add a note") ||
-             ui_button(ui_id("chat", 8), in.x + in.w - 82 * s, in.y + in.h - 44 * s, 82 * s, 44 * s, "Note", UI_PRIMARY, 1))) note();
     }
     ui_modal_end();
     if (closed) { T.chat_up = 0; ui_focus(T.board_id); }
@@ -1173,7 +1179,7 @@ static float tools(float right, float y) {
     }
     if (A.chat_mode != APP_CHAT_OFF) {
         if (ui_icon_button(ui_id("table", 4), tx, y, ib, GX_I_CHAT, T.unread ? "Table talk, new messages" : "Table talk", T.unread)) {
-            T.chat_up = 1; T.unread = 0; T.chat_tab = 0; T.phr_open = 0; ui_focus(0);
+            T.chat_up = 1; T.unread = 0; T.phr_open = 0; ui_focus(0);
         }
     }
     return tx - 8 * s;

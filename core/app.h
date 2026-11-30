@@ -15,7 +15,7 @@
 #define SC_SCORES 4
 #define SC_TABLE 5
 
-/* a game the server hosts, one line of GAM: its type, a ruleset, its name and how many play */
+/* a game the server hosts, one GAME line: its type, a ruleset, its name and how many play */
 #define APP_GAMES 48
 typedef struct { char key[24], rules[24], name[40]; int min, max, staged, nomoves; } app_game;
 
@@ -41,7 +41,7 @@ typedef struct {
     int detail;                 /* graphics detail: GX_LOW, GX_HIGH or GX_EXTREME (gx_set_detail) */
     /* the account's */
     int bg_left;                /* Backgammon's home board on the left */
-    char notify[24];            /* the kinds of notification, PRF notify, or "" when not known */
+    char notify[24];            /* the kinds of notification, PREFS notify, or "" when not known */
     /* the server's clock: its time (seconds since 1970) when pf_now_ms() was at_ms */
     double srv_secs, srv_at;
     int narrow;                 /* a phone held upright or a narrow window */
@@ -63,6 +63,9 @@ void app_send(const char *line);
 void app_plain(char *s, int size);
 const char *app_game_name(const char *key);
 const app_game *app_game_of(const char *key);
+/* the game of a table the program has listed or opened ("reversi/1"), or "" */
+const char *app_game_of_table(const char *id);
+void app_remember_game(const char *id, const char *key);
 /* moves to a screen by its address: "#/lobby", "#/table/12", "#/activity", "#/scores", "#/player/ann" */
 void app_go(const char *route);
 /* a screen's address changed to this (for a reload), without moving */

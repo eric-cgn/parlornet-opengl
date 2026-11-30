@@ -1,7 +1,7 @@
-/* ParlorNet Play's core: a player's profile (PFL), in a window over whatever is open, so a table stays open under
+/* ParlorNet Play's core: a player's profile (PROFILE), in a window over whatever is open, so a table stays open under
  * it. It shows the machine the player prefers, their score, the games they played to the end at public tables, the
  * programs and machines they played with, and their latest public turns (FEED 5 name). On your own profile a field
- * sets your preferred machine (PFL SET PREF). The address #/player/NAME opens it over the lobby. */
+ * sets your preferred machine (PROFILE SET machine). The address #/player/NAME opens it over the lobby. */
 #include <string.h>
 #include "platform.h"
 #include "gfx.h"
@@ -29,8 +29,8 @@ static void on_pfl(void *ctx, const pn_reply *r) {
     char line[40];
     if (UNGEN(ctx) != F.gen) return;
     if (!pn_ok(r)) {
-        if (s_starts(r->final, "ERR NOPLAYER")) s_fmt(F.state, sizeof F.state, "There is no player named %s.", F.name);
-        else if (s_starts(r->final, "ERR UNKNOWN") || s_starts(r->final, "ERR SYNTAX")) s_cpy(F.state, "This server does not keep profiles.", sizeof F.state);
+        if (pn_err_is(r->final, "NOPLAYER")) s_fmt(F.state, sizeof F.state, "There is no player named %s.", F.name);
+        else if (pn_err_is(r->final, "UNKNOWN") || pn_err_is(r->final, "SYNTAX")) s_cpy(F.state, "This server does not keep profiles.", sizeof F.state);
         else pn_err_text(r->final, F.state, sizeof F.state);
         return;
     }
@@ -40,7 +40,7 @@ static void on_pfl(void *ctx, const pn_reply *r) {
     F.state[0] = 0;
     F.pref.max = 40;
     if (s_ieq(F.name, A.me)) ui_field_set(&F.pref, F.p.pref);
-    s_fmt(line, sizeof line, "FEED 5 %s", F.name);
+    s_fmt(line, sizeof line, "FEED\t5\t%s", F.name);
     pn_req(line, on_feed, GEN(F.gen));
 }
 
@@ -52,7 +52,7 @@ void profile_open(const char *name, const char *saved) {
     s_cpy(F.state, "Loading" TX_ELLIPSIS, sizeof F.state);
     s_cpy(F.msg, saved ? saved : "", sizeof F.msg);
     F.good = saved != 0;
-    s_fmt(line, sizeof line, "PFL %s", name);
+    s_fmt(line, sizeof line, "PROFILE\t%s", name);
     pn_req(line, on_pfl, GEN(F.gen));
     if (A.me[0]) app_ignores_ask();
     ui_focus(0);
@@ -84,7 +84,7 @@ static void save_pref(void) {
         clean[o++] = clean[i];
     }
     clean[o] = 0;
-    s_fmt(line, sizeof line, o ? "PFL SET PREF %s" : "PFL SET PREF", clean);
+    s_fmt(line, sizeof line, o ? "PROFILE\tSET\tmachine\t%s" : "PROFILE\tSET\tmachine\t ", clean);
     F.busy = 1;
     pn_req(line, on_saved, GEN(F.gen));
 }
@@ -196,7 +196,10 @@ void profile_draw(void) {
                 char what[200], via[120], when[40];
                 ui_seg seg2[2];
                 lst_via(F.recent[i].prog, F.recent[i].mach, via, sizeof via);
-                s_fmt(what, sizeof what, " %s in %s%s%s", F.recent[i].move[0] ? F.recent[i].move : "played a turn", app_game_name(F.recent[i].key), via[0] ? " " : "", via);
+                {
+                    const char *key = app_game_of_table(F.recent[i].tid);
+                    s_fmt(what, sizeof what, " %s%s%s%s%s", F.recent[i].move[0] ? F.recent[i].move : "played a turn", key[0] ? " in " : "", key[0] ? app_game_name(key) : "", via[0] ? " " : "", via);
+                }
                 seg2[0].text = F.recent[i].name; seg2[0].link = 0; seg2[0].color = 0; seg2[0].weight = 600;
                 seg2[1].text = what; seg2[1].link = 0; seg2[1].color = 0; seg2[1].weight = 400;
                 if (i) gx_fill(x, y, iw, 1 * s, 0x2a3139, 1, 0);

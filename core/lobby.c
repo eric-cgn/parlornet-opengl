@@ -2,8 +2,8 @@
  *
  * The lobby lists the tables (yours first, then those where a person waits, then the bot's open tables, then the
  * games being played), your invitations, who is online, the latest turns and the first five on the leaderboard,
- * and has the form to start a table. It asks for them again every four seconds while it shows (LST clients, IVL,
- * WHO), and for the turns and the scores every 45 seconds (FEED, TOP). */
+ * and has the form to start a table. It asks for them again every four seconds while it shows (LIST clients,
+ * INVITATIONS, WHO), and for the turns and the scores every 45 seconds (FEED, TOP). */
 #include <string.h>
 #include "platform.h"
 #include "gfx.h"
@@ -44,7 +44,7 @@ static void on_tabs(void *ctx, const pn_reply *r);
 static void ask_lobby(void);
 static void on_lst_clients(void *ctx, const pn_reply *r) {
     if (UNGEN(ctx) != L.gen) return;
-    if (!pn_ok(r)) { pn_req("LST", on_tabs, GEN(L.gen)); return; }
+    if (!pn_ok(r)) { pn_req("LIST", on_tabs, GEN(L.gen)); return; }
     on_tabs(ctx, r);
 }
 static int mine(const lst_table *t) { int i; for (i = 0; i < t->seats; i++) if (s_ieq(t->seated[i], A.me)) return 1; return 0; }
@@ -62,6 +62,7 @@ static void on_tabs(void *ctx, const pn_reply *r) {
     if (UNGEN(ctx) != L.gen) return;
     L.ntabs = lst_parse_tables(r, L.tabs, LST_TABLES, &L.more);
     L.have_tabs = 1;
+    for (i = 0; i < L.ntabs; i++) app_remember_game(L.tabs[i].id, L.tabs[i].key);
     for (i = 1; i < L.ntabs; i++) {
         lst_table t = L.tabs[i];
         for (j = i - 1; j >= 0 && before(&t, &L.tabs[j]); j--) L.tabs[j + 1] = L.tabs[j];
@@ -75,7 +76,7 @@ static void on_ivl(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n && L.ninv < 16; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "IVT") || w.n < 5) continue;
+        if (!s_eq(s_word(&w, 0), "INVITATION") || w.n < 5) continue;
         s_cpy(L.inv[L.ninv].id, w.w[1], 12); s_cpy(L.inv[L.ninv].key, w.w[2], 24); s_cpy(L.inv[L.ninv].from, w.w[4], 16);
         L.ninv++;
     }
@@ -87,7 +88,7 @@ static void on_who(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n && L.nwho < 64; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "PLR") || w.n < 2) continue;
+        if (!s_eq(s_word(&w, 0), "PLAYER") || w.n < 2) continue;
         s_cpy(L.who[L.nwho].name, w.w[1], 16);
         L.who[L.nwho].idle = 0; L.who[L.nwho].bot = 0;
         for (k = 2; k < w.n; k++) {
@@ -98,33 +99,35 @@ static void on_who(void *ctx, const pn_reply *r) {
     }
 }
 static void on_feed(void *ctx, const pn_reply *r) {
+    int i;
     if (UNGEN(ctx) != L.gen) return;
     L.feed_none = !pn_ok(r);
     L.nfeed = L.feed_none ? 0 : lst_parse_turns(r, L.feed, 30);
+    for (i = 0; i < L.nfeed; i++) s_cpy(L.feed[i].key, app_game_of_table(L.feed[i].tid), sizeof L.feed[i].key);
 }
 static void on_top(void *ctx, const pn_reply *r) {
     if (UNGEN(ctx) != L.gen) return;
     L.top_none = !pn_ok(r);
     L.ntop = L.top_none ? 0 : lst_parse_top(r, L.top, 50);
-    L.top_count = pn_ok(r) ? (int)s_num(r->final + 3) : 0;
+    { char c[16]; pn_field(r->final, 1, c, sizeof c); L.top_count = pn_ok(r) ? (int)s_num(c) : 0; }
 }
 
 static void ask_feed(void) {
     char line[24];
     L.feed_at = pf_now_ms();
-    s_fmt(line, sizeof line, "FEED %d", A.screen == SC_ACTIVITY ? 30 : 5);
+    s_fmt(line, sizeof line, "FEED\t%d", A.screen == SC_ACTIVITY ? 30 : 5);
     pn_req(line, on_feed, GEN(L.gen));
 }
 static void ask_top(void) {
     char line[64];
     L.top_at = pf_now_ms();
-    if (A.screen == SC_SCORES && L.score_game > 0 && L.score_game <= A.ngam) s_fmt(line, sizeof line, "TOP 50 game=%s", A.gam[L.score_game - 1].key);
-    else s_fmt(line, sizeof line, "TOP %d", A.screen == SC_SCORES ? 50 : 5);
+    if (A.screen == SC_SCORES && L.score_game > 0 && L.score_game <= A.ngam) s_fmt(line, sizeof line, "TOP\t50\tgame=%s", A.gam[L.score_game - 1].key);
+    else s_fmt(line, sizeof line, "TOP\t%d", A.screen == SC_SCORES ? 50 : 5);
     pn_req(line, on_top, GEN(L.gen));
 }
 static void ask_lobby(void) {
-    pn_req("LST clients", on_lst_clients, GEN(L.gen));
-    pn_req("IVL", on_ivl, GEN(L.gen));
+    pn_req("LIST\tclients", on_lst_clients, GEN(L.gen));
+    pn_req("INVITATIONS", on_ivl, GEN(L.gen));
     pn_req("WHO", on_who, GEN(L.gen));
     if (pf_now_ms() - L.feed_at > FEED_SECS * 1000 || !L.feed_at) ask_feed();
     if (pf_now_ms() - L.top_at > FEED_SECS * 1000 || !L.top_at) ask_top();
@@ -165,7 +168,7 @@ static void on_join(void *ctx, const pn_reply *r) {
 static void join(const char *tid) {
     char line[32];
     s_cpy(join_tid, tid, sizeof join_tid);
-    s_fmt(line, sizeof line, "JON %s", tid);
+    s_fmt(line, sizeof line, "JOIN\t%s", tid);
     pn_req(line, on_join, GEN(L.gen));
 }
 static char new_tid[12];
@@ -175,7 +178,7 @@ static void on_new_joined(void *ctx, const pn_reply *r) {
     int i;
     (void)r;
     if (UNGEN(ctx) != L.gen) return;
-    for (i = 0; i < new_bots && i < 4; i++) { s_fmt(line, sizeof line, "INV %s %s", new_tid, BOTS[i]); app_send(line); }
+    for (i = 0; i < new_bots && i < 4; i++) { s_fmt(line, sizeof line, "INVITE\t%s\t%s", new_tid, BOTS[i]); app_send(line); }
     L.busy = 0;
     s_fmt(route, sizeof route, "#/table/%s", new_tid);
     app_go(route);
@@ -184,9 +187,8 @@ static void on_new(void *ctx, const pn_reply *r) {
     char line[32];
     if (UNGEN(ctx) != L.gen) return;
     if (!pn_ok(r)) { L.busy = 0; pn_err_text(r->final, L.msg, sizeof L.msg); return; }
-    s_cpy(new_tid, r->final + 3, sizeof new_tid);
-    if (strchr(new_tid, ' ')) *strchr(new_tid, ' ') = 0;
-    s_fmt(line, sizeof line, "JON %s", new_tid);
+    pn_field(r->final, 1, new_tid, sizeof new_tid);
+    s_fmt(line, sizeof line, "JOIN\t%s", new_tid);
     pn_req(line, on_new_joined, GEN(L.gen));
 }
 
@@ -211,9 +213,9 @@ static void start_table(void) {
     g = L.rules < k ? L.rules : 0;
     players = base->min + L.players;
     if (players > base->max) players = base->max;
-    s_fmt(line, sizeof line, "NEW %s %s turn=%s", base->key, rules[g]->rules, TURN_VAL[L.turn]);
-    if (L.priv) s_cat(line, " vis=private", sizeof line);
-    if (base->max > base->min) { s_cat(line, " players=", sizeof line); s_cati(line, players, sizeof line); }
+    s_fmt(line, sizeof line, "NEW\t%s\t%s\tturn=%s", base->key, rules[g]->rules, TURN_VAL[L.turn]);
+    if (L.priv) s_cat(line, "\tvis=private", sizeof line);
+    if (base->max > base->min) { s_cat(line, "\tplayers=", sizeof line); s_cati(line, players, sizeof line); }
     new_bots = !L.nobot ? players - 1 : 0;
     L.busy = 1; L.msg[0] = 0;
     pn_req(line, on_new, GEN(L.gen));
@@ -234,7 +236,7 @@ static float turn_item(const lst_turn *t, int k, float x, float y, float w, floa
     ui_seg seg[2];
     int pressed = -1;
     lst_via(t->prog, t->mach, via, sizeof via);
-    s_fmt(what, sizeof what, " %s in %s%s%s", t->move[0] ? t->move : "played a turn", app_game_name(t->key), via[0] ? " " : "", via);
+    s_fmt(what, sizeof what, " %s%s%s%s%s", t->move[0] ? t->move : "played a turn", t->key[0] ? " in " : "", t->key[0] ? app_game_name(t->key) : "", via[0] ? " " : "", via);
     seg[0].text = t->name; seg[0].link = APP_LINK(t->name); seg[0].color = 0; seg[0].weight = 600;
     seg[1].text = what; seg[1].link = 0; seg[1].color = 0; seg[1].weight = 400;
     h = app_rich(seg, 2, x, y, w, size, draw);

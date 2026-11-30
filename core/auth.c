@@ -1,6 +1,7 @@
 /* ParlorNet Play's core: signing in, making an account and changing the password (docs/accounts.md in the
- * server's repository). The server asks its questions one at a time (ASK), and each is shown as it comes: a
- * password, an email address, the password the server emailed, a new password, a yes or no.
+ * server's repository). SIGNIN or REGISTER names the player, and the server asks its questions one at a time
+ * (ASK), each answered with ANSWER. Each is shown as it comes: a password, an email address, the password the
+ * server emailed, a new password, a yes or no. A password has 8 to 28 characters.
  *
  * Where the platform has a sign-in form of its own (PF_CREDENTIALS, the web), the name and the password are typed
  * into it, over the fields drawn here, so a password manager can fill them and offer to save them. Elsewhere the
@@ -16,6 +17,9 @@
 #include "ui.h"
 #include "str.h"
 #include "app.h"
+
+/* the kinds of sign-in step Play can show: text, secret, yes or no, info and more */
+#define CAPS "caps=tsyim"
 
 typedef struct {
     char field[24], label[64], info[480];
@@ -71,7 +75,6 @@ static void parse_ask(const char *line, ask_t *a) {
     memset(a, 0, sizeof *a);
     s_cpy(a->field, s_word(&w, 1), sizeof a->field);
     s_cpy(a->label, w.n > 2 ? w.w[2] : w.w[1], sizeof a->label);
-    for (i = 0; a->label[i]; i++) if (a->label[i] == '_') a->label[i] = ' ';
     a->show = s_eq(a->field, "agree") && strstr(a->label, "or show") != 0;
     for (i = 3; i < w.n; i++) {
         if (s_eq(w.w[i], "secret")) a->secret = 1;
@@ -80,31 +83,36 @@ static void parse_ask(const char *line, ask_t *a) {
         else if (s_eq(w.w[i], "new")) a->isnew = 1;
     }
 }
-/* The INF lines as paragraphs: the server wraps them to fit its lines, so they are joined again, and an empty one starts
+/* The INFO lines as paragraphs: the server wraps them to fit its lines, so they are joined again, and an empty one starts
  * a new paragraph. The lines of the agreement are short on purpose, each is a line of its own (the address of the terms is
  * one), so they stay as they came. */
 static void info_of(const pn_reply *r, char *out, int size, int keep_lines) {
     int i, gap = 0;
     out[0] = 0;
-    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "INF")) {
-        const char *t = r->lines[i][3] ? r->lines[i] + 4 : "";
+    for (i = 0; i < r->n; i++) if (pn_is(r->lines[i], "INFO")) {
+        char t[160];
+        pn_field(r->lines[i], 1, t, sizeof t);
         if (!t[0]) { gap = 1; continue; }
         if (out[0]) s_cat(out, keep_lines || gap ? "\n" : " ", size);
         s_cat(out, t, size);
         gap = 0;
     }
 }
-/* the terms, when the reply to "show" carries them as TXT lines, in a window that scrolls */
+/* the terms, when the reply to "show" carries them as TEXT lines, in a window that scrolls */
 static void show_text_of(const pn_reply *r) {
     int i, any = 0;
-    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "TXT")) {
+    for (i = 0; i < r->n; i++) if (pn_is(r->lines[i], "TEXT")) {
+        char t[160];
         if (!any) { app_text_open("Terms and privacy"); any = 1; }
-        app_text_add(r->lines[i][3] ? r->lines[i] + 4 : "");
+        pn_field(r->lines[i], 1, t, sizeof t);
+        app_text_add(t);
     }
 }
-static const char *handle_of(const pn_reply *r) {
+/* the one-time handle a sign-in carries (the line HANDLE), which the platform trades for its session */
+static int handle_of(const pn_reply *r, char *out, int size) {
     int i;
-    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "HND ")) return r->lines[i] + 4;
+    out[0] = 0;
+    for (i = 0; i < r->n; i++) if (pn_is(r->lines[i], "HANDLE")) return pn_field(r->lines[i], 1, out, size) && out[0];
     return 0;
 }
 
@@ -113,7 +121,7 @@ void signin_show(const char *msg, int good) {
     S.stage = 0; S.busy = 0;
     s_cpy(S.msg, msg, sizeof S.msg);
     S.good = good;
-    S.name.max = 12; S.secret.max = 64; S.secret.kind = 2; S.step.max = 64;
+    S.name.max = 12; S.secret.max = 28; S.secret.kind = 2; S.step.max = 64;
     if (S.flow_name[0] && !S.name.text[0]) ui_field_set(&S.name, S.flow_name);
     S.gen++;
     ui_focus(0);
@@ -122,13 +130,14 @@ void signin_show(const char *msg, int good) {
 }
 
 static void on_key(void *ctx, const pn_reply *r) {
-    const char *h = handle_of(r);
+    char h[40], key[40];
     if (UNGEN(ctx) != S.gen) return;
     if (pn_ok(r)) {
-        if (h && pf_has(PF_SESSION)) pf_session_keep(h);
-        else if (!pf_has(PF_SESSION) && r->final[2] == ' ' && strlen(r->final + 3) == 22) {
+        pn_field(r->final, 1, key, sizeof key);
+        if (handle_of(r, h, sizeof h) && pf_has(PF_SESSION)) pf_session_keep(h);
+        else if (!pf_has(PF_SESSION) && strlen(key) == 22) {
             char kept[48];
-            s_fmt(kept, sizeof kept, "%s.%s", S.flow_name, r->final + 3);
+            s_fmt(kept, sizeof kept, "%s.%s", S.flow_name, key);
             pf_store_set("key", kept);
         }
     }
@@ -136,18 +145,17 @@ static void on_key(void *ctx, const pn_reply *r) {
 }
 
 static void on_step(void *ctx, const pn_reply *r) {
-    const char *h;
+    char h[40];
     if (UNGEN(ctx) != S.gen) return;
     S.busy = 0;
-    if (s_starts(r->final, "ASK")) {
+    if (pn_is(r->final, "ASK")) {
         ask_t a;
         parse_ask(r->final, &a);
-        /* the password typed with the name, or the key kept for this machine, answers the question for it */
-        if (a.cred && !a.isnew && (S.flow_key || S.typed[0])) {
-            char line[96], kept[48];
-            if (S.flow_key && pf_store_get("key", kept, sizeof kept) > 0 && strchr(kept, '.'))
-                s_fmt(line, sizeof line, "AUT key %s", strchr(kept, '.') + 1);
-            else s_fmt(line, sizeof line, "AUT %s %s", a.field, S.typed);
+        /* the password typed with the name answers the question for it */
+        if (a.cred && !a.isnew && S.typed[0]) {
+            char line[128], clean[96];
+            pn_clean(S.typed, clean, sizeof clean);
+            s_fmt(line, sizeof line, "ANSWER\t%s\t%s", a.field, clean);
             S.typed[0] = 0;
             S.busy = 1;
             pn_req(line, on_step, GEN(S.gen));
@@ -168,16 +176,16 @@ static void on_step(void *ctx, const pn_reply *r) {
         S.msg[0] = 0;
         ui_field_set(&S.step, "");
         S.step.kind = a.secret ? 2 : s_eq(a.field, "email") ? 1 : 0;
+        S.step.max = a.secret ? 28 : 64;
         pf_say(a.label);
         ui_focus(0);
         pf_redraw();
         return;
     }
     if (pn_ok(r)) {
-        h = handle_of(r);
-        if (h && pf_has(PF_SESSION)) pf_session_keep(h);
+        if (handle_of(r, h, sizeof h) && pf_has(PF_SESSION)) pf_session_keep(h);
         S.typed[0] = 0;
-        if (S.flow_stay) { S.flow_stay = 0; pn_req("KEY NEW Play", on_key, GEN(S.gen)); return; }
+        if (S.flow_stay) { S.flow_stay = 0; pn_req("KEY\tNEW\tPlay", on_key, GEN(S.gen)); return; }
         S.flow_key = 0;
         app_signed_in(S.flow_name);
         return;
@@ -186,9 +194,9 @@ static void on_step(void *ctx, const pn_reply *r) {
     {
         char m[200];
         pn_err_text(r->final, m, sizeof m);
-        if (s_starts(r->final, "ERR NOPLAYER")) s_fmt(m, sizeof m, "There is no account named %s. Choose New account to make one.", S.flow_name);
-        if (s_starts(r->final, "ERR NAMEINUSE")) s_fmt(m, sizeof m, "The name %s is taken. Sign in if it is yours.", S.flow_name);
-        if (s_starts(r->final, "ERR NOKEY")) { pf_store_set("key", 0); S.flow_key = 0; }
+        if (pn_err_is(r->final, "NOPLAYER")) s_fmt(m, sizeof m, "There is no account named %s. Choose New account to make one.", S.flow_name);
+        if (pn_err_is(r->final, "NAMEINUSE")) s_fmt(m, sizeof m, "The name %s is taken. Sign in if it is yours.", S.flow_name);
+        if (pn_err_is(r->final, "NOKEY")) { pf_store_set("key", 0); S.flow_key = 0; }
         S.typed[0] = 0;
         signin_show(m, 0);
         ui_field_set(&S.name, S.flow_name);
@@ -207,7 +215,7 @@ static int name_ok(const char *n) {
 }
 
 static void submit(const char *name, const char *secret) {
-    char line[48], n[16];
+    char line[64], n[16];
     int i = 0;
     while (*name == ' ') name++;
     s_cpy(n, name, sizeof n);
@@ -221,16 +229,17 @@ static void submit(const char *name, const char *secret) {
     s_cpy(S.typed, S.mode == 0 ? secret : "", sizeof S.typed);
     S.busy = 1;
     S.msg[0] = 0;
-    s_fmt(line, sizeof line, "%s %s", S.mode == 1 ? "REG" : A.auth_none ? "HELO" : "USER", n);
+    s_fmt(line, sizeof line, "%s\t%s\t%s", S.mode == 1 ? "REGISTER" : "SIGNIN", n, CAPS);
     pn_req(line, on_step, GEN(S.gen));
     pf_redraw();
 }
 
 static void answer(const char *value) {
-    char line[96];
+    char line[128], clean[96];
     if (!value[0] || S.stage != 1 || S.busy) return;
     S.busy = 1;
-    s_fmt(line, sizeof line, "AUT %s %s", S.ask.field, value);
+    pn_clean(value, clean, sizeof clean);
+    s_fmt(line, sizeof line, "ANSWER\t%s\t%s", S.ask.field, clean);
     pn_req(line, on_step, GEN(S.gen));
     ui_field_set(&S.step, "");
     pf_redraw();
@@ -251,7 +260,7 @@ void signin_cred_cancel(void) { if (A.screen == SC_SIGNIN && S.stage == 1) cance
 
 /* A kept key signs in by itself after the greeting, on a platform that keeps no session. */
 int auth_try_key(void) {
-    char kept[48], line[48];
+    char kept[48], line[80];
     char *dot;
     if (pf_has(PF_SESSION) || pf_store_get("key", kept, sizeof kept) <= 0 || !(dot = strchr(kept, '.'))) return 0;
     *dot = 0;
@@ -259,7 +268,7 @@ int auth_try_key(void) {
     S.gen++;
     s_cpy(S.flow_name, kept, sizeof S.flow_name);
     S.flow_key = 1; S.flow_stay = 0; S.typed[0] = 0; S.busy = 1;
-    s_fmt(line, sizeof line, "USER %s", kept);
+    s_fmt(line, sizeof line, "SIGNIN\t%s\t%s\tkey=%s", kept, CAPS, dot + 1);
     pn_req(line, on_step, GEN(S.gen));
     return 1;
 }
@@ -383,11 +392,11 @@ static void on_pwd(void *ctx, const pn_reply *r) {
     (void)ctx;
     P.busy = 0;
     if (!P.up) return;
-    if (s_starts(r->final, "ASK")) {
+    if (pn_is(r->final, "ASK")) {
         parse_ask(r->final, &P.ask);
         cred_reset();
         info_of(r, P.ask.info, sizeof P.ask.info, 0);
-        P.f.kind = 2; P.f.max = 64;
+        P.f.kind = 2; P.f.max = 28;
         ui_field_set(&P.f, "");
         P.msg[0] = 0;
         pf_say(P.ask.label);
@@ -399,17 +408,18 @@ static void on_pwd(void *ctx, const pn_reply *r) {
     P.done = 1;
 }
 static void pwd_answer(const char *v) {
-    char line[96];
+    char line[128], clean[96];
     if (!v[0] || P.busy) return;
     P.busy = 1;
-    s_fmt(line, sizeof line, "AUT %s %s", P.ask.field, v);
+    pn_clean(v, clean, sizeof clean);
+    s_fmt(line, sizeof line, "ANSWER\t%s\t%s", P.ask.field, clean);
     pn_req(line, on_pwd, 0);
     ui_field_set(&P.f, "");
 }
 void auth_change_password(void) {
     memset(&P, 0, sizeof P);
     P.up = 1; P.busy = 1;
-    pn_req("PWD", on_pwd, 0);
+    pn_req("PASSWORD", on_pwd, 0);
     pf_redraw();
 }
 int auth_is_open(void) { return P.up; }

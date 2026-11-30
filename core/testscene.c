@@ -44,8 +44,8 @@ static void widgets(void) {
  * cube at 2 on its owner's side. */
 static void board(float w, float h) {
     static gx_item items[600];
-    static const char *LINES[] = {"P 1 0 0 0 0 0 7 0 3 0 0 0 0 3 0 0 0 0 0 -14 0 0 0 0 2", "B 1 0", "O 1 1", "DR 5 2", "D 5",
-                                  "C 2 1", "W 0", "Q move", "M 13-8"};
+    static const char *LINES[] = {"P\t1\t0\t0\t0\t0\t0\t7\t0\t3\t0\t0\t0\t0\t3\t0\t0\t0\t0\t0\t-14\t0\t0\t0\t0\t2", "B\t1\t0", "O\t1\t1", "DR\t5\t2", "D\t5",
+                                  "C\t2\t1", "W\t0", "Q\tmove", "M\t13-8"};
     g_scene sc;
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = 600;
