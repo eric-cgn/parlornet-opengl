@@ -23,8 +23,9 @@
 #define TX_DOT "\x8c"           /* a middle dot */
 #define TX_EXTRA 13
 
-/* added to a weight: the face for headings */
+/* added to a weight: the face for headings, or the fixed-pitch face */
 #define TX_SERIF 0x1000
+#define TX_MONO 0x2000
 
 typedef struct { int x, y, cw; float adv; } tx_glyph;
 typedef struct {

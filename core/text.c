@@ -57,6 +57,10 @@ static tx_atlas *make(int px, int face, int weight) {
     used = test_font ? test_glyphs(95 + TX_EXTRA, raw, aw, aw, cell, x, y, cw, adv)
                      : pf_glyphs(px, face, weight, codes, 95 + TX_EXTRA, raw, aw, aw, cell, x, y, cw, adv);
     if (used <= 0) { free(raw); free(mask); free(a); return 0; }
+    if (face == PF_MONO) {
+        /* a fixed pitch whatever the platform's face is: every glyph advances as the 0 does, so columns hold */
+        for (i = 0; i < 95 + TX_EXTRA; i++) adv[i] = adv['0' - 32];
+    }
     for (i = 0; i < 95 + TX_EXTRA; i++) {
         int r, c;
         if (X + cw[i] + 2 > aw) { X = 0; Y += cell + 2; }
@@ -114,8 +118,8 @@ long tx_bytes(void) {
 
 const tx_atlas *tx_atlas_for(float want, int weight) {
     const int *list = detail == 0 ? SIZES_LOW : SIZES;
-    int n = detail == 0 ? NLOW : NSIZES, idx = n - 1, i, face = weight & TX_SERIF ? PF_SERIF : PF_SANS;
-    weight &= ~TX_SERIF;
+    int n = detail == 0 ? NLOW : NSIZES, idx = n - 1, i, face = weight & TX_MONO ? PF_MONO : weight & TX_SERIF ? PF_SERIF : PF_SANS;
+    weight &= ~(TX_SERIF | TX_MONO);
     weight = weight >= 650 ? 700 : weight >= 550 ? 600 : 400;
     for (i = 0; i < n; i++) if (list[i] >= want - 0.25f) { idx = i; break; }
     /* a size that does not fit in the card's largest texture gives way to the next one smaller (the text is scaled) */

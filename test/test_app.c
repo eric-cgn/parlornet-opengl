@@ -11,6 +11,7 @@
 #include "../core/ui.h"
 #include "../core/game.h"
 #include "../core/gfx.h"
+#include "../core/text.h"
 #include "null_gl.h"
 #include "null_platform.h"
 
@@ -93,9 +94,9 @@ static void connecting(void) {
     CHECK(sent("CLI PROG ParlorNet Play") && sent("MOTD"));
     CHECK(!strcmp(A.terms, "http://example.test:6500/terms.htm"));
     CHECK(!sent("SES"));
-    feed("OK\nOK\nMOTD Hello.\nOK\n");
+    feed("OK\nOK\nMOTD Hello.\nMOTD     indented   line\nMOTD\nMOTD   +-----+\nOK\n");
     CHECK(sent("SES") > sent("MOTD"));
-    CHECK(!strcmp(A.motd, "Hello.") && A.server[0] == 't');
+    CHECK(!strcmp(A.motd, "Hello.\n    indented   line\n\n  +-----+") && A.server[0] == 't');     /* the spaces stay where the operator put them */
     feed("ERR NOSESSION no session to resume\n");
     CHECK(A.screen == SC_SIGNIN);
     /* the password typed with the name answers the server's question for it */
@@ -759,11 +760,87 @@ static void slow_frames(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The message of the day: a fixed-pitch face in a framed area of a fixed size, never wrapped, that scrolls. */
+static void motd_window(void) {
+    float y, max, h, w0, w1;
+    int i, id = ui_id("motd", 1);
+    char line[100], more[40];
+    while (pn_proto_waiting()) feed("OK\n");
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    /* a column is the same width on every line: the fixed-pitch face gives every character one advance, spaces included */
+    w0 = gx_measure_n("0", 1, 13, TX_MONO | 400);
+    CHECK(w0 > 0);
+    CHECK(gx_measure_n("            x", 13, 13, TX_MONO | 400) == 13 * w0);
+    CHECK(gx_measure_n("iiiiiiiiiiiii", 13, 13, TX_MONO | 400) == gx_measure_n("WWWWWWWWWWWWW", 13, 13, TX_MONO | 400));
+    /* a line of 73 columns, with leading spaces, and 99 more, 100 in all */
+    A.motd[0] = 0;
+    memset(line, ' ', 10);
+    for (i = 10; i < 73; i++) line[i] = (char)('a' + i % 26);
+    line[73] = 0;
+    s_cat(A.motd, line, sizeof A.motd);
+    for (i = 2; i <= 100; i++) {
+        s_fmt(more, sizeof more, "\n    line %d", i);
+        s_cat(A.motd, more, sizeof A.motd);
+    }
+    np_w = 800; np_h = 700; np_scale = 1;
+    app_motd();
+    pn_frame();
+    pn_frame();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == 0 && max > 0 && h > 0);
+    /* the 73 columns are not wrapped: 100 lines are 100 line heights, however wide the line */
+    {
+        float expect_total = 100 * (13 * 1.4f);
+        CHECK(h + max >= expect_total - 1 && h + max <= expect_total + 1);
+    }
+    /* the keys, the wheel and a drag scroll it, and the last line comes into view */
+    pn_key(PN_K_DOWN, 0, 0);
+    pn_frame();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y > 0 && y < 20);
+    pn_key(PN_K_PGDN, 0, 0);
+    pn_frame();
+    ui_scroll_info(id, &w1, &max, &h);
+    CHECK(w1 > y + h / 2);
+    pn_key(PN_K_PGUP, 0, 0);
+    pn_frame();
+    ui_scroll_info(id, &w0, &max, &h);
+    CHECK(w0 < w1);
+    CHECK(ui_wheel(400, 300, 0, 50));
+    pn_frame();
+    ui_scroll_info(id, &w0, &max, &h);
+    CHECK(w0 > 0);
+    pn_key(PN_K_END, 0, 0);
+    pn_frame();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == max && y + h >= 100 * (13 * 1.4f) - 1);              /* the last line is in view */
+    pn_key(PN_K_HOME, 0, 0);
+    pn_frame();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == 0);
+    /* a screen reader reaches the area, with the message as its label, and then the OK button */
+    CHECK(strstr(np_mirror, "Message of the day. ") != 0 && strstr(np_mirror, " t Message of the day") != 0);
+    /* a narrow screen: the same 73 columns, the text smaller, nothing wrapped */
+    np_w = 360; np_h = 640;
+    pn_frame();
+    pn_frame();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(max > 0 && h + max >= 100 * 6 * 1.4f - 1 && h + max <= 100 * 13 * 1.4f);
+    np_w = 800; np_h = 700;
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    CHECK(!app_modal_open());
+    app_motd();                                                    /* open again, as the test that follows finds it */
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
     colors();
     connecting();
+    motd_window();
     table();
     chat_commands();
     table_fills_while_opening();
