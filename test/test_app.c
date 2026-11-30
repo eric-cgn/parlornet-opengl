@@ -656,6 +656,21 @@ static void safety(void) {
     CHECK(gl_errors == 0);
 }
 
+/* A table's number that is after the server's newest event (the server started over): the table opens again from the start. */
+static void server_started_over(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t21\tkinds=*\tflags=MC"));
+    feed("ERROR RANGE 21 is after the last event\n");
+    CHECK(sent("LIST\ttable=9") && sent("CHATMODE"));
+    feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    CHECK(sent("EVENTS\t9\t0\tkinds=*\tflags=MC"));
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
 /* A table of a game Play has no board for: it says so, and reads none of its events */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
@@ -982,6 +997,7 @@ int main(void) {
     chat_modes();
     safety();
     invitation_mail();
+    server_started_over();
     stack_numbers();
     coming_soon();
     agreement();

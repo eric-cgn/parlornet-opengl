@@ -549,11 +549,18 @@ static void ask_events(pn_reply_fn fn, long n) {
     s_fmt(l, sizeof l, "EVENTS\t%s\t%d\tkinds=*\tflags=MC", T.tid, (int)n);
     pn_req(l, fn, GEN(T.gen));
 }
+/* the number the table holds is after the server's newest event (the server started over): the table opens again */
+static void reopen(void) {
+    char tid[12];
+    s_cpy(tid, T.tid, sizeof tid);
+    table_close();
+    table_open(tid);
+}
 static void on_poll(void *ctx, const pn_reply *r) {
     int got;
     if (UNGEN(ctx) != T.gen) return;
     T.busy = 0;
-    if (pn_err_is(r->final, "RANGE")) { T.seq = 0; return; }
+    if (pn_err_is(r->final, "RANGE")) { reopen(); return; }
     got = take_reply(r, 0);
     if (got > 0 && T.tab_changed) { T.tab_changed = 0; ask_tab(on_tab_poll); }
 }
@@ -595,7 +602,7 @@ static void on_move(void *ctx, const pn_reply *r) {
         pn_err_text(r->final, m, sizeof m);
         app_plain(m, sizeof m);
         ui_toast(m, 0);
-        if (pn_err_is(r->final, "RANGE")) T.seq = 0;
+        if (pn_err_is(r->final, "RANGE")) { reopen(); return; }
     } else take_reply(r, 0);
     /* after a move the board has the keys again, never a button that ends the turn */
     if (ui_focused() != T.board_id && !app_modal_open() && !T.chat_up && !T.menu_up) ui_focus(T.board_id);
