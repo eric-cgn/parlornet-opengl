@@ -28,7 +28,7 @@ The program speaks the protocol that the server's docs/protocol.md describes, ov
 A table keeps its own number, the number of the last event it has. It asks for the events after that number every second while the page shows, with `EVENTS table n kinds=* flags=MC`. The first request of a table uses `n = 0`.
 
 - The reply is `EVENT table seq kind fields` lines, some followed by a body, and then `OK seq`. A line `EVENT table a..b -` stands for a run of events the reader does not get. A body is the number of lines that the event line names.
-- The reply covers every number from `n + 1` to `seq`, once each. A reply with a gap, or with a body that has fewer lines than it names, is dropped, and the next request names the same number again.
+- The reply covers every number from `n + 1` to `seq`, once each. A reply with a gap, or with a body that has fewer lines than it names, is dropped, and the next request names the same number again. A number that is after the server's newest event (`ERROR RANGE`) means the server started over, and the table opens again from the start.
 - The `RULES` body holds the game's static data, and the body of the newest `BOARD` holds the whole board. Together they are the lines that the game's `view` function reads. A table that is still waiting for players has the static data and no board.
 - A `BOARD` with no body is a marker, and the table leaves its board as it is. Events with a number that the table already has are skipped, so a reply that arrives late changes nothing.
 - A `TURN` event says which program and machine played a turn. Its body has the `MOVE`, `PROG` and `MACH` lines, and the table puts them under the move's line in the table talk.
