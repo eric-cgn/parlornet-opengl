@@ -35,7 +35,9 @@ void pf_timer(int id, int ms);
 /* ---- the connection: one byte stream to the parlor -----------------------------------------------------------------
  * pf_conn_open starts connecting; the platform then calls pn_conn_up(), gives every byte it receives to
  * pn_conn_bytes(), and calls pn_conn_down() when it closes. pf_conn_send sends one request line; the platform adds
- * the line ending its connection needs (none on a WebSocket, where each line is a message). */
+ * the line ending its connection needs (none on a WebSocket, where each line is a message). On the parlor's native
+ * port, the platform first sends the opening line PARLORNET/1 with a line ending, and then ends each line it sends
+ * with the same ending (docs/protocol.md, Connecting, in the server's repository). A line may hold TABs. */
 void pf_conn_open(void);
 void pf_conn_send(const char *line);
 void pf_conn_close(void);
