@@ -280,7 +280,8 @@ var PnWeb = {
   // ---- the glyphs: drawn once with the browser's own fonts into an 8-bit coverage image in the core's memory ----
   pf_glyphs__deps: ['$PNW'],
   pf_glyphs: function (px, face, weight, codes, count, mask, w, maxh, cell, xs, ys, cws, advs) {
-    var family = face === 1 ? "\"Iowan Old Style\", \"Palatino Linotype\", Palatino, \"Book Antiqua\", Georgia, serif"
+    var family = face === 2 ? "\"SF Mono\", Menlo, Consolas, \"DejaVu Sans Mono\", \"Liberation Mono\", \"Courier New\", monospace"
+                : face === 1 ? "\"Iowan Old Style\", \"Palatino Linotype\", Palatino, \"Book Antiqua\", Georgia, serif"
                             : "\"Avenir Next\", \"Segoe UI\", \"Helvetica Neue\", Helvetica, Arial, sans-serif";
     var c = document.createElement("canvas"), font = weight + " " + px + "px " + family;
     var m = c.getContext("2d"), X = 0, Y = 0, place = [];
@@ -410,10 +411,11 @@ var PnWeb = {
       var id = m[1], kind = m[2], label = m[3], e = PNW.mirrored[id];
       if (!e || e.getAttribute("data-k") !== kind) {
         if (e) e.remove();
-        e = document.createElement(kind === "g" ? "div" : "button");
+        e = document.createElement(kind === "g" || kind === "t" ? "div" : "button");
         e.tabIndex = -1;
         e.setAttribute("data-k", kind);
         if (kind === "g") e.setAttribute("role", "application");
+        else if (kind === "t") { e.setAttribute("role", "document"); e.tabIndex = 0; }
         else if (kind === "l") e.setAttribute("role", "link");
         else if (kind === "c" || kind === "C") e.setAttribute("role", "checkbox");
         else if (kind === "f") e.setAttribute("role", "textbox");

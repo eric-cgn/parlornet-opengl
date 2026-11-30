@@ -238,7 +238,7 @@ static void hash_text(unsigned h, char *out) {
 }
 
 static int motd_up;
-void app_motd(void) { motd_up = 1; ui_focus(0); pf_redraw(); }
+void app_motd(void) { motd_up = 1; ui_scroll_to(ui_id("motd", 1), 0); ui_focus(0); pf_redraw(); }
 static void motd_seen(void) {
     char h[12];
     motd_up = 0;
@@ -567,31 +567,35 @@ static void draw_letter(void) {
     else if (!ui_focused()) ui_focus(ui_id("letter", 1));
 }
 
-/* the message of the day, with the addresses in it as links */
+/* The message of the day, in a framed area of a fixed size that scrolls, in a fixed-pitch face: a line is never wrapped, so the
+ * columns an operator laid out stay where they were. The server sends at most 73 characters to a line. On a screen too
+ * narrow for 73 columns the text is made smaller to fit them, down to a limit, and then the area is cut at the right edge. The
+ * wheel, a finger, the arrow keys, Page Up, Page Down, Home and End scroll it. Each address in it is a link. */
+#define MOTD_COLS 73
+#define MOTD_ROWS 20
+static float motd_lh;
+static void motd_metrics(float *size, float *lh, float *colw) {
+    float s = ui_scale(), W = gx_w(), want = 13 * s, ratio = gx_measure("MMMMMMMMMM", 100, TX_MONO | 400) / 1000.0f, avail, sz;
+    avail = (W < 120 * s ? 120 * s : W - 24 * s) - 44 * s - 26 * s;       /* the modal's room, less its padding and the frame's */
+    sz = want;
+    if (MOTD_COLS * ratio * sz > avail) sz = avail / (MOTD_COLS * ratio);
+    if (sz < 6 * s) sz = 6 * s;
+    *size = sz; *lh = sz * 1.4f; *colw = MOTD_COLS * ratio * sz;
+}
 static void draw_motd(void) {
-    float s = ui_scale(), W = gx_w(), w = W < 720 * s ? W - 24 * s : 680 * s, lh = 14 * s * 1.45f, y, top, th;
-    int closed = 0, lines = 1, i, k = 0;
+    float s = ui_scale(), W = gx_w(), H = gx_h(), size, lh, colw, w, th, top, y, off, fx;
+    int closed = 0, k = 0, nl = 1, i;
     const char *text = A.motd[0] ? A.motd : "There is no message of the day.";
+    char label[400];
     ui_rect in;
-    float boxw;
-    for (i = 0; text[i]; i++) if (text[i] == '\n') lines++;
-    boxw = w - 44 * s;
-    th = 0;
-    {
-        /* the height: each line wrapped to the box */
-        const char *p = text;
-        while (*p) {
-            char line[120];
-            int n = 0;
-            while (p[n] && p[n] != '\n' && n < 119) { line[n] = p[n]; n++; }
-            line[n] = 0;
-            th += line[0] ? ui_para(line, 0, 0, boxw - 28 * s, 14 * s, 400, UI_INK, 0) : lh;
-            p += n;
-            if (*p == '\n') p++;
-        }
-    }
-    (void)lines;
-    if (th > gx_h() * 0.6f) th = gx_h() * 0.6f;
+    motd_metrics(&size, &lh, &colw);
+    motd_lh = lh;
+    w = colw + 26 * s + 44 * s;
+    if (w > W - 24 * s) w = W - 24 * s;
+    for (i = 0; text[i]; i++) if (text[i] == '\n') nl++;
+    th = MOTD_ROWS * lh;                                           /* a fixed size, whatever the length of the message */
+    if (th > H - 230 * s) th = H - 230 * s;
+    if (th < 3 * lh) th = 3 * lh;
     in = ui_modal_begin(ui_id("motd", 0), w, th + 160 * s, "Message of the day", &closed);
     {
         gx_box b;
@@ -600,19 +604,35 @@ static void draw_motd(void) {
         gx_rect(in.x, in.y, in.w, th + 24 * s, &b);
     }
     top = in.y + 12 * s;
-    y = top + ui_scroll_begin(ui_id("motd", 1), in.x + 14 * s, top, in.w - 20 * s, th, th);
+    fx = in.x + (in.w - 14 * s - colw) / 2;                        /* the columns, in the middle of the frame when it is wider than they are */
+    if (fx < in.x + 8 * s) fx = in.x + 8 * s;
+    off = ui_scroll_begin(ui_id("motd", 1), in.x + 2 * s, top, in.w - 4 * s, th, nl * lh);
+    {
+        /* what a screen reader gets: the message with its runs of spaces and its line ends made single spaces */
+        int o = 0, sp = 1;
+        s_cpy(label, "Message of the day. ", sizeof label);
+        o = (int)strlen(label);
+        for (i = 0; text[i] && o < (int)sizeof label - 2; i++) {
+            char c = text[i] == '\n' ? ' ' : text[i];
+            if (c == ' ') { if (sp) continue; sp = 1; } else sp = 0;
+            label[o++] = c;
+        }
+        label[o] = 0;
+        ui_scroll_label(ui_id("motd", 1), label);
+    }
+    y = top + off;
     {
         const char *p = text;
         while (*p) {
-            char line[120];
+            char line[160];
             int n = 0;
-            while (p[n] && p[n] != '\n' && n < 119) { line[n] = p[n]; n++; }
-            line[n] = 0;
-            if (!line[0]) y += lh;
+            while (p[n] && p[n] != '\n') { if (n < 159) line[n] = p[n]; n++; }
+            line[n < 159 ? n : 159] = 0;
+            if (!line[0] || y + lh < top - lh || y > top + th) y += lh;      /* a blank line, or one out of sight */
             else {
                 /* each address in the line is a link */
                 ui_seg seg[8];
-                char parts[8][120];
+                char parts[8][160];
                 int ns = 0, at = 0, pressed = -1;
                 while (line[at] && ns < 7) {
                     char *u = strstr(line + at, "http://"), *v = strstr(line + at, "https://");
@@ -630,14 +650,25 @@ static void draw_motd(void) {
                 }
                 if (line[at]) { s_cpy(parts[ns], line + at, sizeof parts[ns]); seg[ns].text = parts[ns]; seg[ns].link = 0; ns++; }
                 for (i = 0; i < ns; i++) { seg[i].color = seg[i].link ? UI_ACCENT2 : 0; seg[i].weight = 400; }
-                y += ui_rich(seg, ns, in.x + 14 * s, y, in.w - 28 * s, 14 * s, 1, &pressed);
+                ui_mono(seg, ns, fx, y, size, 1, &pressed);
                 if (pressed >= 0 && pf_has(PF_LINKS)) pf_open_url(seg[pressed].text);
+                y += lh;
             }
             p += n;
             if (*p == '\n') p++;
         }
     }
     ui_scroll_end();
+    {
+        /* the scroll bar: a track, and a thumb as long as the part in view is of the whole message */
+        float sy, smax, sh, tx = in.x + in.w - 12 * s;
+        ui_scroll_info(ui_id("motd", 1), &sy, &smax, &sh);
+        gx_fill(tx, top, 5 * s, th, 0x1d242b, 1, 2.5f * s);
+        if (smax > 0) {
+            float bar = th * th / (nl * lh), at = top + (th - bar) * sy / smax;
+            gx_fill(tx, at, 5 * s, bar < 16 * s ? 16 * s : bar, 0x6b7785, 1, 2.5f * s);
+        }
+    }
     if (ui_button(ui_id("motd", 2), in.x + in.w - 100 * s, in.y + th + 40 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
     ui_modal_end();
     if (closed) { motd_seen(); pf_redraw(); }
@@ -850,6 +881,7 @@ void pn_frame(void) {
 }
 
 int pn_key(int key, int mods, int intext) {
+    if (motd_up && !intext && ui_scroll_key(ui_id("motd", 1), key, motd_lh)) return 1;      /* the message of the day scrolls by the keys */
     if (ui_key(key, mods, intext)) return 1;
     if (app_modal_open()) return 0;
     if (A.screen == SC_SIGNIN) return signin_key(key, mods);
