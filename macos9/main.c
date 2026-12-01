@@ -163,6 +163,7 @@ static void alert(int id, const char *a, const char *b) {
     pm_trace("call", "Alert");
     pm_cursor_show();
     InitCursor();
+    pm_cursor_forget();
     if (id == ALERT_ERROR) StopAlert(id, 0);
     else NoteAlert(id, 0);
     redraw_after_system();
@@ -188,6 +189,7 @@ static int ask_server(void) {
     int port, done = 0, chose = 0;
     pm_cursor_show();
     InitCursor();
+    pm_cursor_forget();
     d = GetNewDialog(DIALOG_SERVER, 0, (WindowPtr)-1);
     if (!d) { redraw_after_system(); return 0; }
     GetDialogItem(d, 4, &type, &h, &box);
@@ -317,10 +319,10 @@ static void perf_tick(double now) {
     else snprintf(swaps, sizeof swaps, "swaps: %ld back to back, %ld that waited, longest %ld ms, gaps %ld to %ld ms, last %ld ms",
                   swaps_quick, swaps_waited, (long)(swap_long + 0.5), (long)(gap_min + 0.5), (long)(gap_max + 0.5), (long)(gap_last + 0.5));
     snprintf(text, sizeof text, "%ld.%ld frames a second, %ld.%ld ms a frame\n%s detail, %ld draw calls, %ld triangles a frame\n%ld.%ld redraw requests a second\n"
-             "%s\n%s, %s, pointer flag %d\n%s, %s\n%s\n%s\nCommand-Shift-E writes Play Events.txt%s",
+             "%s\n%s, %s\npresent: %s, pointer flag %d\n%s, %s\n%s\n%s\nCommand-Shift-E writes Play Events.txt%s",
              fps10 / 10, fps10 % 10, ms10 / 10, ms10 % 10, mode, g->calls, g->tris, rq10 / 10, rq10 % 10, swaps,
              pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
-             (int)*(volatile signed char *)where, screen_line, pm_gl_color(), ups, looks, note);
+             pm_present_name(pm_gl_present()), (int)*(volatile signed char *)where, screen_line, pm_gl_color(), ups, looks, note);
     swaps_quick = swaps_waited = 0;
     swap_long = gap_max = 0;
     gap_min = 1e9;
@@ -631,7 +633,7 @@ static void mouse_down(EventRecord *e) {
     short part = FindWindow(e->where, &w);
     Rect limit;
     switch (part) {
-    case inMenuBar: pm_cursor_show(); own_pointer = 0; adjust_menus(); pm_trace("call", "MenuSelect"); do_menu(MenuSelect(e->where)); break;
+    case inMenuBar: pm_cursor_show(); own_pointer = 0; pm_cursor_system(PF_CUR_DEFAULT); adjust_menus(); pm_trace("call", "MenuSelect"); do_menu(MenuSelect(e->where)); break;
     case inSysWindow: SystemClick(e, w); break;
     case inDrag:
         limit = (*GetGrayRgn())->rgnBBox;
@@ -930,13 +932,21 @@ static void handle(EventRecord *e) {
 static void poll_mouse(void) {
     Point g, p;
     WindowPtr over;
-    int own;
+    int own, sys, inside;
     GetMouse(&g);
     LocalToGlobal(&g);
     to_local(g, &p);
     over = 0;
     if (in_front && FindWindow(g, &over) != inContent) over = 0;
-    own = pm_own_pointer(in_front, win_active, over == win);
+    /* With the window copy the system's pointer is used, with the shape the core asks for over the contents and the arrow
+     * elsewhere; it is left alone while the program is in the background. Otherwise the program draws its own. */
+    sys = pm_gl_present() == PM_PRESENT_WINDOW;
+    inside = pm_own_pointer(in_front, win_active, over == win);
+    own = !sys && inside;
+    if (sys) {
+        if (!in_front) pm_cursor_forget();
+        else pm_cursor_system(win_active && over == win ? cursor_shape : PF_CUR_DEFAULT);
+    }
     if (over == win) {
         if (!mouse_inside) mouse_inside = 1;
         if (p.h != last_mouse.h || p.v != last_mouse.v) {
@@ -965,7 +975,7 @@ static void poll_mouse(void) {
     own_pointer = own;
     /* A press whose event has not come yet, or never comes (a driver can keep the events of a button to itself), is
      * found by asking the button, so a click always reaches the core: its press now, and its release when the button is up */
-    if (!button_down && own && win_active && Button()) {
+    if (!button_down && inside && Button()) {
         button_down = 1;
         last_mouse = p;
         pointer(PN_DOWN, p, 0, g, "down (polled)");
@@ -1153,6 +1163,7 @@ int main(void) {
     run();
     watch_stop();
     pm_cursor_show();
+    InitCursor();                        /* the arrow, whatever shape the program gave the pointer */
     show_menubar();                      /* the menu bar is back before the program ends, in full screen or not */
     pm_conn_close();
     pm_sound_stop();

@@ -587,6 +587,37 @@ static void test_screen(void) {
     CHECK(strstr(PM_NEEDS_COLORS, "thousands of colors") && strstr(PM_NEEDS_COLORS, "Monitors"));
 }
 
+/* the system's cursors: the theme cursor and the classic stand-in for each shape, a shape as a 16 by 16 cursor, and how the
+ * driver's answer is read */
+static void test_system_cursors(void) {
+    unsigned short data[16], mask[16];
+    int hx, hy, k, y;
+    static const int shapes[] = {PF_CUR_DEFAULT, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM};
+    CHECK(pm_theme_cursor(PF_CUR_DEFAULT) == 0 && pm_theme_cursor(PF_CUR_TEXT) == 4 && pm_theme_cursor(PF_CUR_AIM) == 5);
+    CHECK(pm_theme_cursor(PF_CUR_GRABBING) == 8 && pm_theme_cursor(PF_CUR_GRAB) == 9 && pm_theme_cursor(PF_CUR_POINTER) == 10);
+    CHECK(pm_classic_cursor(PF_CUR_DEFAULT) == 0 && pm_classic_cursor(PF_CUR_TEXT) == 1 && pm_classic_cursor(PF_CUR_AIM) == 2);
+    CHECK(pm_classic_cursor(PF_CUR_GRAB) == -1 && pm_classic_cursor(PF_CUR_GRABBING) == -1);
+    /* the arrow, the hands and the crosshair fit a classic cursor, and black is always inside the mask; the pointing hand and
+     * the I-beam, which are 17 rows high, do not, and the I-beam has the system's own cursor resource instead */
+    for (k = 0; k < 4; k++) {
+        CHECK(pm_shape_cursor(shapes[k], data, mask, &hx, &hy) == 1);
+        for (y = 0; y < 16; y++) CHECK((data[y] & ~mask[y]) == 0);
+        CHECK(hx >= 0 && hx < 16 && hy >= 0 && hy < 16);
+        if (shapes[k] != PF_CUR_AIM) CHECK(mask[hy] & (0x8000u >> hx));      /* the crosshair's hot spot is its gap */
+    }
+    CHECK(pm_shape_cursor(PF_CUR_POINTER, data, mask, &hx, &hy) == 0 && pm_shape_cursor(PF_CUR_TEXT, data, mask, &hx, &hy) == 0);
+    /* the open hand's middle finger is the top row: two black pixels at 7 and 8 */
+    pm_shape_cursor(PF_CUR_GRAB, data, mask, &hx, &hy);
+    CHECK(data[0] == 0x0180 && mask[0] == 0x0180 && hx == 8 && hy == 8);
+    /* the driver's answer */
+    CHECK(pm_present_mode(0, -1) == PM_PRESENT_WINDOW);          /* another renderer */
+    CHECK(pm_present_mode(1, 0) == PM_PRESENT_WINDOW);
+    CHECK(pm_present_mode(1, 1) == PM_PRESENT_DIRECT);
+    CHECK(pm_present_mode(1, -1) == PM_PRESENT_UNKNOWN);         /* an older plug-in left the value */
+    CHECK(!strcmp(pm_present_name(PM_PRESENT_WINDOW), "window copy") && !strcmp(pm_present_name(PM_PRESENT_DIRECT), "direct copy") &&
+          !strcmp(pm_present_name(PM_PRESENT_UNKNOWN), "unknown"));
+}
+
 /* ---- the pointer ---- */
 static void test_pointer(void) {
     int shapes[] = {PF_CUR_DEFAULT, PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM, PF_CUR_TEXT}, k;
@@ -621,6 +652,7 @@ int main(void) {
     test_watch();
     test_evlog();
     test_screen();
+    test_system_cursors();
     test_text();
     test_pointer();
     test_shape_pictures();

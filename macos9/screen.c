@@ -35,3 +35,14 @@ void pm_screen_text(int bits, int was, char *out, int size) {
     if (was && was != bits) snprintf(out, (size_t)size, "screen: %s, %d-bit (changed from %s for this run)", pm_screen_name(bits), bits, pm_screen_name(was));
     else snprintf(out, (size_t)size, "screen: %s, %d-bit", pm_screen_name(bits), bits);
 }
+
+int pm_present_mode(int call_ok, long value) {
+    if (!call_ok) return PM_PRESENT_WINDOW;              /* another renderer, which draws into the window */
+    if (value == 0) return PM_PRESENT_WINDOW;
+    if (value == 1) return PM_PRESENT_DIRECT;
+    return PM_PRESENT_UNKNOWN;                           /* an older PowerBook Air plug-in, which did not answer */
+}
+
+const char *pm_present_name(int mode) {
+    return mode == PM_PRESENT_WINDOW ? "window copy" : mode == PM_PRESENT_DIRECT ? "direct copy" : "unknown";
+}

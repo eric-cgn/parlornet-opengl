@@ -24,6 +24,13 @@ typedef struct { short x, y, w; unsigned char white; } pm_run;
 int pm_shape_runs(int shape, pm_run *out, int max, int *hot_x, int *hot_y);
 /* 1 when the program draws the pointer itself and hides the system's */
 int pm_own_pointer(int in_front, int window_active, int inside);
+/* The shape as a classic 16 by 16 cursor: 16 rows of data (black) and of mask (black and white), the leftmost pixel in
+ * the high bit, and the hot spot. 0 when the shape does not fit in 16 by 16. */
+int pm_shape_cursor(int shape, unsigned short data[16], unsigned short mask[16], int *hot_x, int *hot_y);
+/* The Appearance Manager's theme cursor for a shape (kThemeArrowCursor and the others), and the classic cursor resource
+ * that can stand in for it (iBeamCursor 1, crossCursor 2), or 0 for the arrow and -1 for none. */
+long pm_theme_cursor(int shape);
+int pm_classic_cursor(int shape);
 
 /* ---- the window's place, and what the driver watches ----------------------------------------------------------- */
 /* The window as the driver sees it: the front window, the window's place on the screen and size, and the size in bytes
@@ -83,6 +90,16 @@ const char *pm_screen_name(int bits);                        /* "256 colors", "t
 int pm_screen_plan(int bits, int has16, int has32);          /* 0 keep it, 16 or 32 change to it, -1 it cannot be used */
 int pm_format_ok(long red, long green, long blue);           /* 1 when each color has at least 5 bits */
 void pm_screen_text(int bits, int was, char *out, int size); /* was: the depth before the program changed it, or 0 */
+/* How the OpenGL driver shows the program's frames. The PowerBook Air's plug-in answers aglGetInteger with 'PBAp': 1
+ * when it puts the frames on the screen itself (the direct copy, which cuts a box out of the picture around the system's
+ * pointer), 0 when it copies them into the window (the window copy, as a real card does). An older plug-in says the
+ * call worked and leaves the value as it was, and any other renderer says it failed: that renderer draws into the
+ * window, as a real card does. call_ok is what aglGetInteger returned and value what it left in params[0], which the
+ * program sets to -1 first. */
+#define PM_AGL_PRESENT 0x50424170L
+enum { PM_PRESENT_UNKNOWN = -1, PM_PRESENT_WINDOW = 0, PM_PRESENT_DIRECT = 1 };
+int pm_present_mode(int call_ok, long value);
+const char *pm_present_name(int mode);
 #define PM_NEEDS_COLORS "ParlorNet Play needs thousands of colors. Open the Monitors control panel, choose Thousands, and start Play again."
 
 /* ---- timers --------------------------------------------------------------------------------------------------- */

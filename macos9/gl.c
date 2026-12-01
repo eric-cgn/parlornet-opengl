@@ -28,6 +28,7 @@ static unsigned char (*aglSetCurrentContext)(AGLContext);
 static void (*aglSwapBuffers)(AGLContext);
 static unsigned char (*aglUpdateContext)(AGLContext);
 static unsigned char (*aglDescribePixelFormat)(AGLPixelFormat, long, long *);
+static unsigned char (*aglGetInteger)(AGLContext, long, long *);
 static unsigned long (*aglGetError)(void);
 static const unsigned char *(*glGetStringP)(unsigned long);
 static void (*glPixelStoreiP)(unsigned long, long);
@@ -101,6 +102,16 @@ const char *pm_gl_renderer(void) { return renderer; }
 const char *pm_gl_format(void) { return format; }
 const char *pm_gl_color(void) { return color; }
 
+/* How the driver shows the frames: the PowerBook Air plug-in's own answer to aglGetInteger 'PBAp' (logic.h) */
+static int present = PM_PRESENT_UNKNOWN;
+int pm_gl_present(void) { return present; }
+static void ask_present(void) {
+    long v[4] = {-1, -1, -1, -1};
+    int ok = ctx && aglGetInteger(ctx, PM_AGL_PRESENT, v);
+    present = pm_present_mode(ok, v[0]);
+    pm_trace("present", pm_present_name(present));
+}
+
 static void fail(const char *text) {
     size_t n = strlen(text);
     if (n > sizeof problem - 1) n = sizeof problem - 1;
@@ -138,7 +149,7 @@ int pm_gl_load(void) {
         !bind(lib, "aglSetDrawable", &aglSetDrawable) || !bind(lib, "aglSetCurrentContext", &aglSetCurrentContext) ||
         !bind(lib, "aglSwapBuffers", &aglSwapBuffers) || !bind(lib, "aglUpdateContext", &aglUpdateContext) ||
         !bind(lib, "aglGetError", &aglGetError) || !bind(lib, "aglDescribePixelFormat", &aglDescribePixelFormat) || !bind(lib, "glGetString", &glGetStringP) ||
-        !bind(lib, "glPixelStorei", &glPixelStoreiP)) {
+        !bind(lib, "glPixelStorei", &glPixelStoreiP) || !bind(lib, "aglGetInteger", &aglGetInteger)) {
         fail("OpenGL does not have the calls for a window.");
         return 0;
     }
@@ -198,6 +209,7 @@ int pm_gl_open(void *window) {
     if (!aglSetDrawable(ctx, drawable)) { fail("OpenGL could not draw into the window."); return 0; }
     if (!aglSetCurrentContext(ctx)) { fail("OpenGL could not use its context."); return 0; }
     glPixelStoreiP(GL_UNPACK_ALIGNMENT_NAME, 1);        /* the core's coverage textures have no padding at the end of a row, as on the web */
+    ask_present();
     {
         /* what the driver really gave, whatever the program asked for first */
         long dbl = 0, accel = 0, depth = 0;
@@ -239,6 +251,7 @@ int pm_gl_attach(void *window) {
     drawable = (CGrafPtr)window;
     pm_trace("call", "aglUpdateContext");
     aglUpdateContext(ctx);
+    ask_present();
     return 1;
 }
 
