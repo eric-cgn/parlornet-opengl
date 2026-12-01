@@ -39,6 +39,8 @@ typedef struct {
  * headings (0 if the platform could not make it) */
 const tx_atlas *tx_atlas_for(float px, int weight);
 const tx_glyph *tx_glyph_of(const tx_atlas *a, unsigned char c);
+/* the width in device pixels of the first n characters of s drawn at want pixels, the same at every graphics detail (for layout) */
+float tx_measure(const char *s, int n, float want, int weight);
 /* the first n characters' width, in the atlas's pixels */
 float tx_width(const tx_atlas *a, const char *s, int n);
 /* paints text into an image, its middle at (x, y), size pixels high */

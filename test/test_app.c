@@ -1,6 +1,7 @@
 /* Tests of the program around the games, through the test platform: the string helpers, the readers of the
  * server's lists, the colors, and what Play asks of a parlor when it connects and signs in. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../core/platform.h"
 #include "../core/str.h"
@@ -466,11 +467,70 @@ static void backgammon_pointer_run(void) {
     while (pn_proto_waiting()) feed("OK\n");
     CHECK(gl_errors == 0);
 }
+/* Where the checkers are drawn: each checker's middle falls in the column of the point it is on (or on the bar), which is
+ * what a click is read from, and the places do not depend on the graphics detail. */
+static int spot_of(const char *spots, const char *name, int *x, int *y) {
+    char line[80];
+    const char *p = spots;
+    size_t n = strlen(name);
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len < sizeof line) {
+            memcpy(line, p, len);
+            line[len] = 0;
+            if (!strncmp(line, name, n) && line[n] == ' ' && sscanf(line + n, " %d %d", x, y) == 2) return 1;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return 0;
+}
+static void backgammon_pieces(void) {
+    static char first[4000], spots[4000];
+    int detail, saved = A.detail;
+    char name[40];
+    bg_roll("P 1 -2 0 0 0 0 7 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 1\nB 1 1\nO 2 3\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM bar-19\nM 13-7\n");
+    for (detail = GX_LOW; detail <= GX_EXTREME; detail++) {
+        const char *p;
+        int px = 0, py = 0, qx = 0, qy = 0, bx = 0, by = 0, cy, pitch, seen = 0;
+        gx_set_detail(detail);
+        pn_frame();
+        pn_frame();
+        pn_spots(spots, sizeof spots);
+        if (detail == GX_LOW) memcpy(first, spots, sizeof first);
+        CHECK(!strcmp(first, spots));                  /* the same places at every detail */
+        CHECK(spot_of(spots, "point 1", &px, &py) && spot_of(spots, "point 2", &qx, &qy) && spot_of(spots, "bar", &bx, &by));
+        cy = by;
+        pitch = abs(px - qx);
+        for (p = spots; (p = strstr(p, "checker ")) != 0; p++) {
+            char key[8], c[2];
+            int i, x, y, pt;
+            if (sscanf(p, "checker %7s %d %1s %d %d", key, &i, c, &x, &y) != 5) continue;
+            seen++;
+            if (key[0] == 'b') {
+                CHECK(abs(x - bx) < pitch / 2);
+                continue;
+            }
+            pt = atoi(key + 1);
+            s_fmt(name, sizeof name, "point %d", pt);
+            CHECK(spot_of(spots, name, &qx, &qy));
+            CHECK(abs(x - qx) < pitch / 3 + 1);            /* in the column, near its middle */
+            CHECK(pt >= 13 ? y < cy : y > cy);                    /* on the half of the board it belongs to */
+        }
+        CHECK(seen >= 20 && gl_errors == 0);
+    }
+    gx_set_detail(saved);
+    pn_frame();
+}
 static void backgammon_pointer(void) {
     /* with the home board at the bottom left, as the earlier tests left it, and at the bottom right */
     backgammon_pointer_run();
     A.bg_left = 0;
     backgammon_pointer_run();
+    backgammon_pieces();
+    A.bg_left = 1;
+    backgammon_pieces();
 }
 
 /* The chat window: a line that starts with a slash is a command, which the server runs and answers to this player

@@ -1002,6 +1002,23 @@ int bg_spots(char *out, int size) {
     o += s_fmt(out + o, size - o, "bar %d %d\n", (int)(px + 0.5f), (int)(py + 0.5f));
     gx_project(mirror() ? W - (TRAY_L + TRAY_R) / 2 : (TRAY_L + TRAY_R) / 2, (H / 2 + BOT) / 2, 0, &px, &py);
     o += s_fmt(out + o, size - o, "off %d %d\n", (int)(px + 0.5f), (int)(py + 0.5f));
+    /* "checker key i w" for each checker drawn on a point or the bar ("w" for seat 0, "r" for seat 1), where the middle of
+     * its top is, counted from the edge of its stack */
+    {
+        int seat, k, i, n;
+        char key[8];
+        for (k = 0; k < 26; k++) for (seat = 0; seat < 2; seat++) {
+            if (k < 24) { if (!(B.shown.pts[k] * (seat ? -1 : 1) > 0)) continue; s_fmt(key, 8, "p%d", k + 1); }
+            else if (k == 24 + seat) s_fmt(key, 8, "bar%d", seat);
+            else continue;
+            n = count(&B.shown, key);
+            for (i = 0; i < room_shown(key, n) && o < size - 60; i++) {
+                pos_t c = stack_pos(key, i, n);
+                gx_project(mirror() ? W - c.x : c.x, c.y, c.z + CH, &px, &py);
+                o += s_fmt(out + o, size - o, "checker %s %d %s %d %d\n", key, i, seat ? "r" : "w", (int)(px + 0.5f), (int)(py + 0.5f));
+            }
+        }
+    }
     return o;
 }
 static int bg_animating(double now) { (void)now; return animating_now || B.nfly > 0; }

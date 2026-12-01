@@ -29,6 +29,14 @@ CRED = """(function (n, p) {
 LAYOUT = "(function(){var p=Module._malloc(12000);Module._pn_layout(p,12000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
 SPOTS = "(function(){var p=Module._malloc(16000);Module._pn_spots(p,16000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
 CURSOR = "document.getElementById('pn').style.cursor"
+# the colors of the canvas at some points, read back from the page
+PIXELS = """(function (pts) {
+  var cv = document.getElementById('pn'), c = document.createElement('canvas');
+  c.width = cv.width; c.height = cv.height;
+  var x = c.getContext('2d'); x.drawImage(cv, 0, 0);
+  return pts.map(function (p) { var d = x.getImageData(p[0], p[1], 1, 1).data; return [d[0], d[1], d[2]]; });
+})(%s)"""
+DETAILS = ("low", "high", "extreme")
 SENT = "window.__sent.filter(function (l) { return /^(MOVE|END)\\t/.test(l); })"
 
 GRIDWORDS = ("gridwords/1", 2, "BRD 15 15\nCTR 8 8\nPRM TW 1 1 8 1 15 1 1 8 15 8 1 15 8 15 15 15\nPRM DW 2 2 14 2 3 3 13 3 4 4 12 4 8 8 4 12 12 12 3 13\n"
@@ -38,6 +46,8 @@ REVERSI = ("reversi/1", 2, "BRD 8 8\nR 1 01010101\nR 2 10101010\nR 3 01010101\nR
 CANNON = ("cannonfire/1", 2, "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n")
 BACKGAMMON = ("backgammon/1", 2, "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
               "M 13-7\nM 24-18\nM 24-23\nM 8-2\nM 8-7\nM 6-5\nS Your move\n")
+BACKGAMMON_FULL = ("backgammon/1", 2, "P 1 -2 0 0 0 0 7 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 1\nB 1 1\nO 2 3\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
+                   "M bar-19\nM 13-7\nS Your move\n")
 RUMMY = ("rummytile/1", 2, "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
 RUMMY_SETS = ("rummytile/1", 4, "TIL RBKY 13 2 2\nP 40\nC 14 11 13 12\nI 1 1 0 1\nG 0 0 0 0\nW 0\nST 1 r R3 R4 R5\nST 2 g R8 B8 K8\nST 3 r B1 B2 B3 B4\nST 4 g Y11 R11 B11\n"
                "H R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
@@ -76,13 +86,13 @@ class Input(unittest.TestCase):
         cls.httpd.shutdown()
 
     # ---- the page ----
-    def open_table(self, state, size=(1280, 800), touch=False):
+    def open_table(self, state, size=(1280, 800), touch=False, detail=None):
         key, seats, body = state
         b = self.b
         ident = fakeserver.install(b, key, body, seats)
         b.call("Emulation.setTouchEmulationEnabled", enabled=touch)
         b.size(size[0], size[1], scale=1, mobile=touch)
-        b.open(self.url)
+        b.open(self.url + ("?detail=" + detail if detail else ""))
         self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
         self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10), "no sign-in form")
         time.sleep(0.5)
@@ -318,9 +328,9 @@ class Input(unittest.TestCase):
         self.shows("default")
 
     # ---- Backgammon ----
-    def open_backgammon(self, **kw):
+    def open_backgammon(self, state=BACKGAMMON, **kw):
         """The table, once the page has the board with its legal steps (a click before that does nothing)."""
-        self.open_table(BACKGAMMON, **kw)
+        self.open_table(state, **kw)
         self.assertTrue(self.b.wait("Array.prototype.some.call((document.getElementById('pn-mirror') || {children: []}).children, function (e) { return (e.getAttribute('aria-label') || e.textContent).indexOf('Steps') >= 0; })", 10), "no steps")
 
     def test_backgammon_picks_a_checker_up_with_one_click_and_drops_it_with_another(self):
@@ -407,6 +417,54 @@ class Input(unittest.TestCase):
         self.assertTrue(b.wait(SENT + ".length === 1", 5), "the second tap sent the step")
         self.assertTrue(b.js(SENT)[0].endswith("\t24-18"), b.js(SENT))
         self.assertEqual(b.errors, [])
+
+    def test_backgammon_checkers_are_drawn_on_their_points_at_every_detail(self):
+        """The middle of each checker, as the page says where it is, has the checker's color on the screen: nothing is drawn over it
+        (the bar once covered the checkers on it at the lowest detail), and the places are the same at every detail."""
+        first = None
+        for detail in DETAILS:
+            with self.subTest(detail=detail):
+                self.open_backgammon(BACKGAMMON_FULL, size=(1288, 856), detail=detail)
+                time.sleep(1.5)
+                found = spots(self.b.js(SPOTS))
+                checkers = [(k, v) for k, v in sorted(found.items()) if k.startswith("checker ")]
+                self.assertGreater(len(checkers), 25)
+                same = {k: v for k, v in found.items()}
+                self.assertEqual(first or same, same, "the places differ from those of the first detail")
+                first = same
+                colors = self.b.js(PIXELS % [list(v) for k, v in checkers])
+                for (name, v), (r, g, b) in zip(checkers, colors):
+                    if name.endswith(" w") or " w " in name:
+                        self.assertTrue(r > 200 and g > 200 and b > 190, "%s at %s is %s at the %s detail" % (name, v, (r, g, b), detail))
+                    else:
+                        self.assertTrue(r > 140 and g < 100 and b < 100, "%s at %s is %s at the %s detail" % (name, v, (r, g, b), detail))
+
+    def test_backgammon_a_click_picks_up_and_drops_at_every_detail(self):
+        for detail in DETAILS:
+            with self.subTest(detail=detail):
+                self.open_backgammon(detail=detail)
+                self.click(*self.where("point 13"))
+                self.shows("grabbing")
+                self.click(*self.where("point 7"))
+                self.assertTrue(self.b.wait(SENT + ".length === 1", 5), "no step at the %s detail" % detail)
+                self.assertTrue(self.b.js(SENT)[0].endswith("\t13-7"))
+
+    def test_reversi_grid_words_and_rummy_tile_take_a_click_at_every_detail(self):
+        for detail in DETAILS:
+            with self.subTest(game="reversi", detail=detail):
+                self.open_table(REVERSI, detail=detail)
+                self.click(*self.where("square 7 7"))
+                self.assertTrue(self.b.wait(SENT + ".length === 1", 5), "no move at the %s detail" % detail)
+            with self.subTest(game="gridwords", detail=detail):
+                self.open_table(GRIDWORDS, detail=detail)
+                self.click(*self.where("rack 0"))
+                self.click(*self.where("square 8 8"))
+                self.assertEqual(len(self.things("laid ")), 1, "no tile laid at the %s detail" % detail)
+            with self.subTest(game="rummytile", detail=detail):
+                self.open_table(RUMMY_SETS, detail=detail)
+                self.click(*self.where("rack 3"))
+                self.click(*self.where("set 2"))
+                self.assertTrue(self.b.wait(SENT + ".length === 1", 5), "no move at the %s detail" % detail)
 
     # ---- Reversi, Cannon Fire and the interface ----
     def test_reversi_a_click_plays_and_the_pointer_stays_the_arrow(self):
