@@ -115,6 +115,8 @@ int ui_typing(void);            /* a text field has the platform's text input */
 void ui_unfocus_field(void);    /* the text field lets the platform's input go */
 /* a screen reader reached the widget id (press 0) or pressed it (press 1) */
 void ui_mirror(int id, int press);
+/* the boxes of the top layer's buttons, sliders and board, one per line as "g|b|s x y w h label" (for the tests) */
+int ui_layout(char *out, int size);
 
 /* input, from the platform's events through pn_main.c; each returns 1 if the interface used it */
 int ui_pointer(int kind, float x, float y, int id, int touch, int mods);
