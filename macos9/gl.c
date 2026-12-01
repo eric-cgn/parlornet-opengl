@@ -14,6 +14,7 @@ enum {
     AGL_NONE = 0, AGL_RGBA = 4, AGL_DOUBLEBUFFER = 5, AGL_DEPTH_SIZE = 12, AGL_ACCELERATED = 73
 };
 #define GL_RENDERER_NAME 0x1F01
+#define GL_UNPACK_ALIGNMENT_NAME 0x0CF5
 
 static AGLPixelFormat (*aglChoosePixelFormat)(const GDHandle *, long, const long *);
 static void (*aglDestroyPixelFormat)(AGLPixelFormat);
@@ -25,6 +26,7 @@ static void (*aglSwapBuffers)(AGLContext);
 static unsigned char (*aglUpdateContext)(AGLContext);
 static unsigned long (*aglGetError)(void);
 static const unsigned char *(*glGetStringP)(unsigned long);
+static void (*glPixelStoreiP)(unsigned long, long);
 
 #define GL_LIST(V, R) \
     V(glMatrixMode, (GLenum mode), (mode)) \
@@ -127,7 +129,8 @@ int pm_gl_load(void) {
         !bind(lib, "aglCreateContext", &aglCreateContext) || !bind(lib, "aglDestroyContext", &aglDestroyContext) ||
         !bind(lib, "aglSetDrawable", &aglSetDrawable) || !bind(lib, "aglSetCurrentContext", &aglSetCurrentContext) ||
         !bind(lib, "aglSwapBuffers", &aglSwapBuffers) || !bind(lib, "aglUpdateContext", &aglUpdateContext) ||
-        !bind(lib, "aglGetError", &aglGetError) || !bind(lib, "glGetString", &glGetStringP)) {
+        !bind(lib, "aglGetError", &aglGetError) || !bind(lib, "glGetString", &glGetStringP) ||
+        !bind(lib, "glPixelStorei", &glPixelStoreiP)) {
         fail("OpenGL does not have the calls for a window.");
         return 0;
     }
@@ -167,6 +170,7 @@ int pm_gl_open(void *window) {
     if (!ctx) { fail("OpenGL could not make a context."); return 0; }
     if (!aglSetDrawable(ctx, drawable)) { fail("OpenGL could not draw into the window."); return 0; }
     if (!aglSetCurrentContext(ctx)) { fail("OpenGL could not use its context."); return 0; }
+    glPixelStoreiP(GL_UNPACK_ALIGNMENT_NAME, 1);        /* the core's coverage textures have no padding at the end of a row, as on the web */
     r = glGetStringP(GL_RENDERER_NAME);
     renderer[0] = 0;
     if (r) { strncpy(renderer, (const char *)r, sizeof renderer - 1); renderer[sizeof renderer - 1] = 0; }
