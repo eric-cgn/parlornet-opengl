@@ -38,6 +38,7 @@ typedef struct {
     char terms[160];            /* the address of the site's terms and privacy page, or "" while it has none */
     /* this machine's settings */
     int sound, less_motion;
+    int auto_turn;              /* Backgammon rolls and ends the turn after a countdown */
     int detail;                 /* graphics detail: GX_LOW, GX_HIGH or GX_EXTREME (gx_set_detail) */
     /* the account's */
     int bg_left;                /* Backgammon's home board on the left */
@@ -167,6 +168,7 @@ int table_spots(char *out, int size);
 void table_timer(int id);
 int table_key(int key, int mods, int intext);
 void table_pointer_any(void);
+void table_input(void);       /* a press or a key, before it is handled */
 int table_wheel(float x, float y, float dx, float dy, int mods);
 const char *table_id(void);
 void table_bghome_changed(void);

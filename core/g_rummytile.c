@@ -1869,4 +1869,4 @@ static void rt_overlay(float x, float y, float w, float h) {
 static void rt_palette(void) { R.have_layout = 0; tb_redraw(); }
 
 const game_def g_rummytile = {"rummytile/1", "Rummy Tile Classic", rt_open, rt_close, rt_view, rt_event, rt_describe, rt_frame, rt_animating,
-                              rt_pointer, rt_key, rt_status, rt_hint, rt_actions, rt_act, 0, rt_overlay, rt_palette, rt_wheel, 0};
+                              rt_pointer, rt_key, rt_status, rt_hint, rt_actions, rt_act, 0, rt_overlay, rt_palette, rt_wheel, 0, 0, 0};

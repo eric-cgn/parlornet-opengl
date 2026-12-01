@@ -402,6 +402,7 @@ void pn_start(void) {
     char v[16];
     memset(&A, 0, sizeof A);
     A.sound = !(pf_store_get("sound", v, sizeof v) >= 0 && s_eq(v, "off"));
+    A.auto_turn = !(pf_store_get("autoturn", v, sizeof v) >= 0 && s_eq(v, "off"));
     if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
     /* the graphics detail: what the player chose, else what the platform suggests, else extreme */
@@ -501,7 +502,10 @@ void app_reconnect(void) { quiet = 1; pf_conn_close(); }
 void pn_resize(void) { pf_redraw(); }
 void pn_visible(int shown) { A.hidden = !shown; if (shown) { lobby_visible(); pf_redraw(); } }
 void pn_text(const char *value, int caret) { ui_text_input(value, caret); }
-void pn_mirror(int id, int press) { ui_mirror(id, press); }
+void pn_mirror(int id, int press) {
+    if (press && A.screen == SC_TABLE) table_input();
+    ui_mirror(id, press);
+}
 void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
 void pn_cred_cancel(void) { signin_cred_cancel(); pf_redraw(); }
 void pn_push_state(int state, const char *kinds) { settings_push_state(state, kinds); pf_redraw(); }
@@ -509,6 +513,7 @@ void pn_push_error(const char *text) { settings_push_error(text); pf_redraw(); }
 void pn_fetched(int id, const char *body, int n) { pal_fetched(id, body, n); pf_redraw(); }
 
 void pn_pointer(int kind, float x, float y, int id, int touch, int mods) {
+    if (kind == PN_DOWN && A.screen == SC_TABLE) table_input();
     ui_pointer(kind, x, y, id, touch, mods);
     if (A.screen == SC_TABLE) table_pointer_any();
 }
@@ -937,6 +942,7 @@ void pn_frame(void) {
 }
 
 int pn_key(int key, int mods, int intext) {
+    if (A.screen == SC_TABLE) table_input();
     if (motd_up && !intext && ui_scroll_key(ui_id("motd", 1), key, motd_lh)) return 1;      /* the message of the day scrolls by the keys */
     if (ui_key(key, mods, intext)) return 1;
     if (app_modal_open()) return 0;

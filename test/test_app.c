@@ -523,6 +523,129 @@ static void backgammon_pieces(void) {
     gx_set_detail(saved);
     pn_frame();
 }
+/* The automatic roll and end of turn: five seconds after the turn starts, and again once nothing is left to play, on a
+ * clock the test sets. A click, a key or a screen reader's press stops a countdown. */
+static void bg_start_turn(const char *body) {
+    char ev[64];
+    while (pn_proto_waiting()) feed("OK\n");
+    /* the other player's turn first, so that this one is a new turn */
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 1\n", bgs + 1);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, "W 1\nQ roll\n", ev);
+    np_now += 1000;
+    pn_frame();
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 0\n", bgs + 1);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+static void tick(int ms) {
+    np_now += ms;
+    pn_timer(T_GAME);
+    pn_frame();
+}
+static void backgammon_auto(void) {
+    static const char *HEAD = "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\n";
+    char roll[400], rollnocube[400], end[400];
+    s_fmt(roll, sizeof roll, "%sC 1 -\nW 0\nQ roll\nCA 1 0\n", HEAD);
+    s_fmt(rollnocube, sizeof rollnocube, "%sC 1 -\nW 0\nQ roll\nCA 0 0\n", HEAD);
+    s_fmt(end, sizeof end, "%sD\nC 1 -\nW 0\nQ move\nN 0\nDR 6 1\n", HEAD);
+    A.auto_turn = 1;
+    /* the dice are rolled after five seconds, and the number counts down once a second */
+    bg_start_turn(roll);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to double or wait.") != 0);
+    np_nsent = 0;
+    tick(1000);
+    CHECK(strstr(np_mirror, "Rolling in 4 seconds") != 0);
+    tick(2000);
+    CHECK(strstr(np_mirror, "Rolling in 2 seconds") != 0 && count_moves() == 0);
+    tick(2000);
+    CHECK(sent_move("roll") && count_moves() == 1);
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* without a cube to offer the words say only to wait */
+    bg_start_turn(rollnocube);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to wait.") != 0);
+    /* a click stops it, anywhere, and the roll waits for the player */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    bg_click(20);
+    pn_frame();
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    tick(6000);
+    CHECK(count_moves() == 0);
+    CHECK(press("Roll"));
+    CHECK(sent_move("roll") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a key stops it as well */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    tick(2000);
+    pn_key('x', 0, 0);
+    tick(6000);
+    CHECK(count_moves() == 0 && strstr(np_mirror, "Rolling in") == 0);
+    /* the double is there during the countdown and after it, and offering it stops the countdown */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    tick(2000);
+    CHECK(press("Double to 2"));
+    CHECK(sent_move("double") && count_moves() == 1);
+    tick(6000);
+    CHECK(count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* with the setting off nothing counts */
+    A.auto_turn = 0;
+    bg_start_turn(roll);
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    np_nsent = 0;
+    tick(9000);
+    CHECK(count_moves() == 0);
+    A.auto_turn = 1;
+    /* once nothing is left to play the turn is ended after five seconds */
+    bg_start_turn(end);
+    CHECK(strstr(np_mirror, "Ending your turn in 5 seconds. Tap or press a key to undo.") != 0);
+    np_nsent = 0;
+    tick(4000);
+    CHECK(strstr(np_mirror, "Ending your turn in 1 second.") != 0 && !sent("END\t7\t@0"));
+    tick(1000);
+    {
+        char l[40];
+        s_fmt(l, sizeof l, "END\t7\t@%d/*/MC", bgs);
+        CHECK(sent(l));
+    }
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a key stops that one, and Done and Undo stay with the player */
+    bg_start_turn(end);
+    np_nsent = 0;
+    pn_key('x', 0, 0);
+    tick(7000);
+    CHECK(!sent("END") && strstr(np_mirror, "Ending your turn") == 0);
+    CHECK(press("Done"));
+    CHECK(strstr(np_nsent ? np_sent[0] : "", "END") != 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a die that cannot be played leaves the turn complete when the board is read afresh, and Done sends it */
+    s_fmt(end, sizeof end, "%sD 1\nC 1 -\nW 0\nQ move\nN 0\nDR 6 1\n", HEAD);
+    bg_start_turn(end);
+    np_nsent = 0;
+    pn_key('x', 0, 0);
+    CHECK(press("Done"));
+    CHECK(strstr(np_nsent ? np_sent[0] : "", "END") != 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
 static void backgammon_pointer(void) {
     /* with the home board at the bottom left, as the earlier tests left it, and at the bottom right */
     backgammon_pointer_run();
@@ -531,6 +654,7 @@ static void backgammon_pointer(void) {
     backgammon_pieces();
     A.bg_left = 1;
     backgammon_pieces();
+    backgammon_auto();
 }
 
 /* The chat window: a line that starts with a slash is a command, which the server runs and answers to this player
@@ -871,6 +995,18 @@ static void safety(void) {
     CHECK(press("Stop ignoring"));
     CHECK(sent("IGNORE\tDELETE\tbob"));
     while (pn_proto_waiting()) feed("OK\n");
+    /* the automatic roll and end of turn are on, and Settings turns them off and on */
+    CHECK(A.auto_turn && press("Automatic roll and end of turn"));
+    CHECK(press("Save"));
+    pn_frame();
+    CHECK(!A.auto_turn);
+    settings_open();
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_frame();
+    pn_frame();
+    CHECK(press("Automatic roll and end of turn") && press("Save"));
+    pn_frame();
+    CHECK(A.auto_turn);
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
     CHECK(gl_errors == 0);

@@ -79,6 +79,7 @@ These are the lines marked "Left out", gathered in one place.
 | The JavaScript Play | Here |
 |---|---|
 | Sounds and less motion, kept in this browser. | The same. |
+| | New: Automatic roll and end of turn, for Backgammon, kept on this device. It is on until the player clears it. |
 | 3D drawing or flat drawing on a 2D canvas. | Left out: the program draws only with OpenGL, which every browser it runs in has. |
 | Notifications: turn on or off for this device, and the kinds for the account. | The same, with the service worker this program brings. |
 | A page of its own on how notifications work. | Changed: the same instructions in a window. |
@@ -97,10 +98,11 @@ These are the lines marked "Left out", gathered in one place.
 | Dice that tumble on the side of the player who rolled them, a die grayed once a step used its number, and four on doubles. | The same. |
 | Checkers that fly along an arc, steps played one after another. | The same, and the other player's steps are played back one after another with their dice grayed as each is used, as above. |
 | Which checkers can move ringed, and where the picked one may go as a dark dot in a light ring. | The same. |
-| Drag a checker, or press it and then where it goes, and a single press on a checker with one way to go moves it. | The same. |
+| Drag a checker, or press it and then where it goes, and a single press on a checker with one way to go moves it. | Changed: one click picks a checker up and the next click drops it on a marked place, and press, drag and release works as well. The checker in hand is drawn lifted and follows the mouse, and a click elsewhere or Escape puts it back. A single click no longer plays a checker with one way to go. A place that both dice reach together is marked too, when every step on the way is open. |
 | Roll and Double, Take and Drop, Accept and Reject, Undo step, Confirm move and Offer to resign in the panel. | Changed: Roll, Double, Take, Drop, Accept, Reject, Undo, Done and Offer to resign are the actions by the board. |
 | R rolls, U undoes, and Confirm move has no key. | Changed: R, Enter or the space bar roll at the start of a turn, U undoes, and Enter or the space bar finish the turn only once no step is left. |
 | The arrow keys pick a checker, Enter picks it up, the arrows pick where and Enter moves it. | The same, and only what the arrows picked during this turn moves. |
+| The dice are rolled when the player presses Roll, and a finished turn is sent when the player presses Done. The telnet front end rolls after a five-second countdown and sends a finished turn after another, and any key stops a countdown. The 8-bit programs and GameMaster have no countdown. | New: Play does what the telnet front end does. At the start of the player's turn the line over the board says "Rolling in 5 seconds. Tap or press a key to double or wait.", counts down once a second and sends the same roll that the Roll button sends. When nothing is left to play it says "Ending your turn in 5 seconds. Tap or press a key to undo." and sends the end of the turn. A click, a tap or a key anywhere stops the countdown and leaves the roll, Done and Undo to the player, and Double stays available during and after it. A stopped countdown does not start again until the turn moves on. With a cube to offer, the number shows on the dice's side of the board. The countdowns run in the program and leave the server's turn clock alone. Settings has "Automatic roll and end of turn", on until the player clears it. |
 
 ## Reversi
 

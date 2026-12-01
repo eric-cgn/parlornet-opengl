@@ -625,4 +625,4 @@ static int cf_animating(double now) { return anim_now || advance(now ? now : C.l
 static unsigned cf_seat_color(int s) { return s >= 0 && s < TANKS ? SEAT[s] : 0; }
 
 const game_def g_cannonfire = {"cannonfire/1", "Cannon Fire", cf_open, cf_close, cf_view, cf_event, cf_describe, cf_frame, cf_animating,
-                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0, 0};
+                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0, 0, 0, 0};

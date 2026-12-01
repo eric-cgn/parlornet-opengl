@@ -108,6 +108,8 @@ int tb_motion(void) { return app_motion(); }
 void tb_redraw(void) { pf_redraw(); }
 int tb_board_focused(void) { return ui_focused() == T.board_id; }
 int tb_bg_left(void) { return A.bg_left; }
+void tb_wake(int ms) { pf_timer(T_GAME, ms < 1 ? 1 : ms); }
+int tb_auto_turn(void) { return A.auto_turn; }
 void tb_at(float px, float py, float z, float *bx, float *by) { gx_unproject(px, py, z, bx, by); }
 void tb_cursor(int shape) { ui_cursor(shape); }
 void tb_ask_letter(void (*fn)(char)) { app_ask_letter(fn); }
@@ -717,6 +719,7 @@ void table_timer(int id) {
         pf_timer(T_POLL, 1000);
     }
     else if (id == T_CLOCK) { pf_redraw(); pf_timer(T_CLOCK, 1000); }
+    else if (id == T_GAME && T.g && T.g->tick) T.g->tick();
 }
 
 /* ---- the actions of the table itself ------------------------------------------------------------------------ */
@@ -1552,6 +1555,7 @@ int table_key(int key, int mods, int intext) {
     return 0;
 }
 void table_pointer_any(void) {}
+void table_input(void) { if (T.open && T.g && T.g->input) T.g->input(); }
 int table_wheel(float x, float y, float dx, float dy, int mods) {
     ui_rect b = T.board;
     if (!T.g || !T.g->wheel || T.chat_up || T.menu_up || app_modal_open()) return 0;
