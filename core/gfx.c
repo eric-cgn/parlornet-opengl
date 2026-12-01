@@ -329,7 +329,7 @@ static mesh *box_mesh(float hx, float hy, float hz, float r) {
     for (i = 0; i < BOXES; i++) if (!boxes[i].m.v) { old = i; break; }
     free_mesh(&boxes[old].m);
     memcpy(boxes[old].k, k, sizeof k);
-    if (detail == GX_LOW) rounded_box(&boxes[old].m, hx, hy, hz, 0, 1, 0);
+    if (detail == GX_LOW) rounded_box(&boxes[old].m, hx, hy, hz, r, 2, 0);
     else rounded_box(&boxes[old].m, hx, hy, hz, r, detail == GX_EXTREME ? 4 : 3, 0);
     boxes[old].used = frame_no;
     return &boxes[old].m;
@@ -911,9 +911,9 @@ static void bq(GLuint tex, const float *v, int n, unsigned c, float a, int kind,
 static float poly[2 * 200], ring[2 * 400];
 static int segs_of(float r) {
     int seg = r > 0 ? (int)(r / 1.5f) : 0;
-    int cap = detail == GX_EXTREME ? 10 : detail == GX_HIGH ? 6 : 4;
+    int cap = detail == GX_EXTREME ? 10 : detail == GX_HIGH ? 6 : 5;
     if (seg > cap) seg = cap;
-    if (r > 0 && seg < (detail == GX_LOW ? 2 : 3)) seg = detail == GX_LOW ? 2 : 3;
+    if (r > 0 && seg < 3) seg = 3;
     return seg;
 }
 /* a rounded rectangle's outline into out, seg points for each corner's quarter (0: a sharp corner) */
@@ -1446,7 +1446,7 @@ static void draw(const mesh *m, const float *model, unsigned a, unsigned b, int 
 
 static void build_meshes(void) {
     quad_mesh(&m_quad);
-    if (detail == GX_LOW) { disc_low(&m_disc, 10); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0, 1, 1); }
+    if (detail == GX_LOW) { disc_low(&m_disc, 20); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 2, 1); }
     else if (detail == GX_HIGH) { disc_mesh(&m_disc, 20, 3, 0.28f); disc_mesh(&m_disc2, 12, 1, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 4, 1); }
     else { disc_mesh(&m_disc, 48, 6, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 6, 1); }
 }
