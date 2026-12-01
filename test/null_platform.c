@@ -34,8 +34,9 @@ void pf_store_set(const char *k, const char *v) {
     if (i < 16) strncpy(vals[i], v ? v : "", sizeof vals[i] - 1);
 }
 void pf_sound(int w) { (void)w; }
-void pf_fullscreen(int on) { (void)on; }
-int pf_is_fullscreen(void) { return 0; }
+int np_full;
+void pf_fullscreen(int on) { np_full = on; }
+int pf_is_fullscreen(void) { return np_full; }
 void pf_text_begin(const char *v, int k, int m, const char *l, int x, int y, int w, int h) { (void)v; (void)k; (void)m; (void)l; (void)x; (void)y; (void)w; (void)h; }
 void pf_text_place(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void pf_text_end(void) {}

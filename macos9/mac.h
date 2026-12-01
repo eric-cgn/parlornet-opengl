@@ -9,6 +9,7 @@ int pm_gl_load(void);                       /* 1 when the library is there and h
 int pm_gl_open(void *window);               /* makes a context that draws into the window, and makes it current; 1 on success */
 void pm_gl_close(void);
 void pm_gl_swap(void);
+int pm_gl_attach(void *window);              /* draw into another window; 1 on success */
 void pm_gl_resized(void);                   /* the window moved or changed size */
 const char *pm_gl_renderer(void);           /* the renderer's name, or "" */
 const char *pm_gl_format(void);             /* the pixel format it gave, in words, such as "double buffered, accelerated, 24-bit depth" */
