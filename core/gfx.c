@@ -386,14 +386,18 @@ static GLuint upload(const pn_image *im0) {
 }
 /* ---- the sheets of the lowest detail ------------------------------------------------------------------------------------
  * At the lowest detail every picture, every string of text and a white texel for flat colors live in a few shared
- * textures of 512 by 512 at 16 bits, 0.5 MB each, so that a whole screen is drawn from one texture and in a few calls. A
+ * textures, so that a whole screen is drawn from a few textures and in a few calls. A sheet of pictures is 512 by 256
+ * at 16 bits (0.25 MB), at most five of them, and a sheet of text is 512 by 512 at 4 bits (0.125 MB), at most three. A
  * picture takes a rectangle (its gutter in it) from a shelf. When the sheets are full the next frame begins with them
  * empty and everything is painted again. */
 static int sheet_w = 512, sheet_hc = 256, sheet_ht = 512;     /* a sheet's width, and its height for pictures and for text */
 #define SHEET sheet_w
 #define SHEET_HC sheet_hc
 #define SHEET_HT sheet_ht
-#define NSHEET 6
+#define LOW_BIG (sheet_w >= 512)          /* the sheets are as large as they are meant to be: the pictures are twice as wide and as high as on a card that makes them smaller */
+#define NSHEET 8
+#define NCOLOR 5
+#define NTEXT 3
 #define FREES 256
 enum { SH_COLOR = 0, SH_TEXT };         /* a sheet of pictures (RGBA at 16 bits) or of text (coverage at 4 bits) */
 typedef struct { int x, y, w, h; } frect;
@@ -433,7 +437,7 @@ static int sheet_make(int kind) {
     sheet_t *n;
     int s = nsheets, i, same = 0;
     for (i = 0; i < nsheets; i++) if (sheets[i].kind == kind) same++;
-    if (s == NSHEET || same == 3) return -1;
+    if (s == NSHEET || same == (kind == SH_TEXT ? NTEXT : NCOLOR)) return -1;
     n = &sheets[s];
     memset(n, 0, sizeof *n);
     n->kind = kind;
@@ -449,6 +453,11 @@ static void sheet_reset(void) {
     int i;
     for (i = 0; i < nsheets; i++) sheet_start(i);
     sheet_gen++; sheet_failed = 0; sheet_used = 0;
+    /* a picture that had to have a texture of its own, for lack of room, goes back into a sheet when it is drawn next */
+    for (i = 0; i < TEXES; i++) if (texes[i].id && !texes[i].sheet) {
+        glDeleteTextures(1, &texes[i].id); tex_held -= texes[i].bytes;
+        memset(&texes[i], 0, sizeof texes[i]);
+    }
 }
 /* the first sheet of pictures, made when there is none */
 static int sheet_first(void) {
@@ -584,11 +593,19 @@ static tex *texture_b(const char *key, int w, int h, painter paint, void *ctx, i
     if (t) return t;
     if (!raw) { if (w > maxtex - 2) w = maxtex - 2; if (h > maxtex - 2) h = maxtex - 2; }
     if (detail == GX_LOW && !raw) {
-        /* the lowest detail makes a picture in the next smaller power of two, a quarter of the bytes */
-        int step;
-        for (step = 0; step < 2; step++) {
-            if (pot(w + 2) >= 128) w = pot(w + 2) / 2 - 2;
-            if (pot(h + 2) >= 128) h = pot(h + 2) / 2 - 2;
+        /* the lowest detail makes a picture of 256 or more across half as wide and as high, and cuts it to what a sheet holds, both sides
+         * by the same factor. A smaller picture is made as at the other steps. A card whose sheets are smaller than 512 gets what Low
+         * was before: a picture of 128 or more across made a quarter as wide and as high. */
+        int mw = SHEET - 2, mh = SHEET_HC - 6, least = LOW_BIG ? 256 : 128, again = LOW_BIG ? 1 : 2, k;
+        for (k = 0; k < again; k++) {
+            if (pot(w + 2) >= least) w = pot(w + 2) / 2 - 2;
+            if (pot(h + 2) >= least) h = pot(h + 2) / 2 - 2;
+        }
+        if (w > mw || h > mh) {
+            float f = (float)mw / w < (float)mh / h ? (float)mw / w : (float)mh / h;
+            w = (int)(w * f); h = (int)(h * f);
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
         }
     }
     if (pn_image_new(&im, w, h)) return 0;
@@ -598,8 +615,8 @@ static tex *texture_b(const char *key, int w, int h, painter paint, void *ctx, i
     while (raw && (im.w > maxtex || im.h > maxtex) && !half_image(&im)) {}
     while (raw && detail == GX_HIGH && im.w > 512 && !half_image(&im)) {}      /* a die's faces of 128 at high, 256 at extreme */
     if (raw && detail == GX_LOW) {
-        /* a picture painted for a fixed grid (the dice's faces) is made in full and made smaller, to 128 by 64 */
-        while (im.w > 128 && !half_image(&im)) {}
+        /* a picture painted for a fixed grid (the dice's faces) is made in full and made smaller, to 256 by 128 */
+        while (im.w > (LOW_BIG ? 256 : 128) && !half_image(&im)) {}
         if (sheet_place_whole(&im, t)) { pn_image_free(&im); return t; }
     }
     if (raw) { t->id = upload(&im); t->bytes = last_up; t->w = last_w; t->h = last_h; pn_image_free(&im); return t; }
@@ -654,7 +671,7 @@ static const tex *str_tex(const tx_atlas *a, const char *s, int n) {
         if (!e || !q->s || q->gen != sheet_gen || (e->s && e->gen == sheet_gen && q->used < e->used)) e = q;
     }
     ws = (int)ceil(tx_width(a, s, n)) + 4; hh = a->cell_h;
-    if (ws + 2 > SHEET) return 0;
+    if (((ws + 2 + 3) & ~3) > SHEET) return 0;
     cov = (unsigned char *)calloc((size_t)ws, (size_t)hh);
     if (!cov) return 0;
     for (i = 0; i < n; i++) {
@@ -673,7 +690,7 @@ static const tex *str_tex(const tx_atlas *a, const char *s, int n) {
         pen += g->adv;
     }
     if (r0 < 0) { r0 = 0; r1 = 0; }
-    rw = ws + 2; rh = (r1 - r0 + 1) + 2;
+    rw = (ws + 2 + 3) & ~3; rh = (r1 - r0 + 1) + 2;      /* a row of a whole number of 4-byte units, so a card left at GL's default row alignment of 4 reads it right */
     {
         /* the picture is the rows that have ink in them, a clear edge round it, in 8 bits for the card to keep in 4 */
         unsigned char *px = (unsigned char *)calloc((size_t)rw, (size_t)rh);
@@ -1372,6 +1389,8 @@ static void draw_low(const mesh *m, const float *model, unsigned a, unsigned b, 
     GLuint id;
     double px;
     int before;
+    /* a picture that went into no sheet because they were full has a texture of its own, and a mesh drawn all over with it is drawn from it */
+    if (!textured && whole && t && t->id && !t->sheet) textured = 1;
     id = textured ? t->id : sheets[sheet_first() < 0 ? 0 : sheet_first()].id;
     if (lbn && id != lb_id) low_flush();
     lb_id = id;
@@ -1556,23 +1575,30 @@ static void keyfmt(char *out, int size, const char *a, const char *b, int n) {
 
 /* A board's painted top: painted once at the size it is shown, cut into pieces of at most 1022 pixels a side, each a
  * texture with its gutter and drawn over its part of the board. */
-#define STEP (maxtex - 2)
 static void board_top(const gx_item *it, float ppu) {
     int res = (int)(((it->w > it->h ? it->w : it->h) * ppu) + 0.5f), pw, ph, tx, ty;
+    int step = maxtex - 2;
     char key[80], k2[80];
     item_ctx ic;
     pn_image full;
     int painted = 0;
     if (res < 512) res = 512;
     if (res > 4096) res = 4096;
-    if (detail == GX_LOW) res = 250;                 /* one picture, with its gutter 252 across: it fits a sheet of pictures */
+    if (detail == GX_LOW) {
+        /* two pieces across (one on a card with small sheets), each with its gutter 252 across so that it fits a sheet of pictures,
+         * whatever the screen's size */
+        if (step > SHEET - 2) step = SHEET - 2;
+        if (step > SHEET_HC - 6) step = SHEET_HC - 6;
+        if (step > 250) step = 250;
+        res = (LOW_BIG ? 2 : 1) * step;
+    }
     pw = (int)(res * it->w / (it->w > it->h ? it->w : it->h) + 0.5f);
     ph = (int)(res * it->h / (it->w > it->h ? it->w : it->h) + 0.5f);
     keyfmt(key, sizeof key, "B", it->key, pw * 10000 + ph);
     ic.it = it;
     full.px = 0;
-    for (ty = 0; ty < ph; ty += STEP) for (tx = 0; tx < pw; tx += STEP) {
-        int w = pw - tx < STEP ? pw - tx : STEP, h = ph - ty < STEP ? ph - ty : STEP;
+    for (ty = 0; ty < ph; ty += step) for (tx = 0; tx < pw; tx += step) {
+        int w = pw - tx < step ? pw - tx : step, h = ph - ty < step ? ph - ty : step;
         float model[16], t1[16], t2[16];
         tex *t;
         keyfmt(k2, sizeof k2, key, "@", tx * 10000 + ty);
@@ -1655,9 +1681,18 @@ static void scene_item(const gx_item *it, float ppu) {
     }
     case GX_TILE: {
         float hz = (it->d ? it->d : 0.18f) / 2, mx = it->w > it->h ? it->w : it->h;
-        int tpx = pot((int)(mx * ppu * (detail == GX_LOW ? 0.6f : 1.2f)));
-        if (tpx < (detail == GX_LOW ? 16 : 32)) tpx = detail == GX_LOW ? 16 : 32;
+        int tpx = pot((int)(mx * ppu * 1.2f));
+        if (tpx < 32) tpx = 32;
         if (tpx > 512) tpx = 512;
+        if (detail == GX_LOW) {
+            /* a sheet holds a picture of any size, so the lowest detail takes the first of these steps that is not smaller than the tile is
+             * drawn, and no more than 84. Three rows of 84 fill a sheet, so a table of 50 faces stays within a few sheets. */
+            static const int ladder[6] = {32, 40, 48, 64, 72, 84};
+            int want = (int)(mx * ppu + 0.5f), j;
+            for (j = 0; j < 5 && ladder[j] < want; j++) {}
+            tpx = ladder[j];
+            if (!LOW_BIG) { tpx = pot((int)(mx * ppu * 0.6f)); if (tpx < 16) tpx = 16; }
+        }
         if (it->paint) { keyfmt(key, sizeof key, "P", it->key, tpx); t = texture_b(key, tpx - 2, (int)((tpx - 2) * it->h / it->w + 0.5f), paint_item, &ic, 0, (long)it->a); }
         else if (it->text) {
             char k1[48];

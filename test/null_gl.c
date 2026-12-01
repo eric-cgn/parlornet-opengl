@@ -10,10 +10,26 @@ int gl_calls, gl_draws, gl_textures, gl_errors, gl_depth[3];
 int gl_max_texture = 1024;     /* what GL_MAX_TEXTURE_SIZE answers */
 int gl_oom_above;              /* a texture with more texels than this (when not 0) is refused for lack of memory */
 int gl_oom_count;              /* how many were refused */
+gl_upload gl_up[GL_UP_MAX];    /* the uploads that carried pixels, the first GL_UP_MAX since gl_up_clear() */
+int gl_nup, gl_up_total, gl_misaligned;
 static GLenum gl_error;
 static GLuint next = 1;
 static int mode;
 
+void gl_up_clear(void) { gl_nup = 0; gl_up_total = 0; gl_misaligned = 0; }
+/* an upload that carries pixels: its place in the log, and its rows must be whole 4-byte units, which is what a card at GL's default
+ * alignment of 4 reads right (the platforms set the alignment to 1, and the core does not rely on it) */
+static void up(int sub, GLint in, GLsizei w, GLsizei h, GLenum f, const GLvoid *p) {
+    int bpp = f == GL_RGBA ? 4 : 1;
+    if (!p) return;
+    if ((w * bpp) % 4) gl_misaligned++;
+    gl_up_total++;
+    if (gl_nup < GL_UP_MAX) {
+        gl_up[gl_nup].sub = sub; gl_up[gl_nup].w = w; gl_up[gl_nup].h = h; gl_up[gl_nup].bpp = bpp;
+        gl_up[gl_nup].bits = in == GL_RGBA ? 32 : in == GL_RGBA4 ? 16 : in == GL_ALPHA4 ? 4 : 8;
+        gl_nup++;
+    }
+}
 static void err(const char *what) { gl_errors++; printf("GL contract: %s\n", what); }
 static int pow2(int n) { return n > 0 && n <= gl_max_texture && !(n & (n - 1)); }
 static int slot(GLenum m) { return m == GL_PROJECTION ? 1 : m == GL_TEXTURE ? 2 : 0; }
@@ -51,14 +67,18 @@ void glGenTextures(GLsizei n, GLuint *ids) { int i; gl_calls++; for (i = 0; i < 
 void glDeleteTextures(GLsizei n, const GLuint *ids) { gl_calls++; gl_textures -= n; (void)ids; }
 void glBindTexture(GLenum t, GLuint id) { gl_calls++; (void)t; (void)id; }
 void glTexImage2D(GLenum t, GLint l, GLint in, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p) {
-    gl_calls++; (void)t; (void)p;
+    gl_calls++; (void)t;
+    up(0, in, w, h, f, p);
     if (!pow2(w) || !pow2(h)) { char m[64]; sprintf(m, "texture %d by %d", w, h); err(m); }
     if (l || b || ty != GL_UNSIGNED_BYTE || !(((in == GL_RGBA || in == GL_RGBA4) && f == GL_RGBA) || ((in == GL_ALPHA || in == GL_ALPHA4) && f == GL_ALPHA))) err("texture format");
     if (gl_oom_above && (long)w * h > gl_oom_above) { gl_error = GL_OUT_OF_MEMORY; gl_oom_count++; }
 }
 void glGetIntegerv(GLenum pname, GLint *params) { gl_calls++; if (pname == GL_MAX_TEXTURE_SIZE) *params = gl_max_texture; }
 GLenum glGetError(void) { GLenum e = gl_error; gl_error = 0; return e; }
-void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p) { gl_calls++; (void)t; (void)l; (void)x; (void)y; (void)w; (void)h; (void)f; (void)ty; (void)p; }
+void glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p) {
+    gl_calls++; (void)t; (void)l; (void)x; (void)y; (void)ty;
+    up(1, f == GL_RGBA ? GL_RGBA4 : GL_ALPHA4, w, h, f, p);       /* the bits of a part of a texture are the texture's; this log only needs the size */
+}
 void glTexParameteri(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_LINEAR && v != GL_CLAMP) err("texture parameter"); }
 void glTexEnvi(GLenum t, GLenum p, GLint v) { gl_calls++; (void)t; (void)p; if (v != GL_MODULATE && v != GL_DECAL) err("texture mode"); }
 void glBlendFunc(GLenum s, GLenum d) { gl_calls++; if (s != GL_SRC_ALPHA || d != GL_ONE_MINUS_SRC_ALPHA) err("blend"); }
