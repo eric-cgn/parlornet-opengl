@@ -46,6 +46,9 @@ static struct {
     /* the pointer and the keys */
     int cursor[2], across;
     int picked;                 /* a rack tile's id, or 0 */
+    int held;                   /* the id of a tile laid on the board that was picked up again, or 0 */
+    int hov;                    /* 1: a mouse is over the board while a tile is held, and the tile follows it */
+    float hx, hy;               /* where, in board units */
     int exch[RACK + 1], exchanging;
     int dragging, drag_tile, drag_laid;
     float dx, dy, sx, sy;
@@ -198,6 +201,9 @@ static void unlay(int i, int at) {
 }
 static void recall(void) { while (G.npending) unlay(G.npending - 1, -1); }
 static int rack_index(int id) { int i; for (i = 0; i < G.norder; i++) if (G.order[i].id == id) return i; return -1; }
+/* the laid tile that was picked up again, as an index into the ones laid, or -1 */
+static int held_index(void) { int i; if (G.held) for (i = 0; i < G.npending; i++) if (G.pending[i].id == G.held) return i; return -1; }
+static int holding(void) { return (G.picked && rack_index(G.picked) >= 0) || held_index() >= 0; }
 static void lay_now(int idx, int x, int y, char letter) {
     rtile t = G.order[idx];
     laid *p = &G.pending[G.npending++];
@@ -383,11 +389,24 @@ static int insert_at(float bx) {
     return n - 1;
 }
 
+/* what the pointer shows: a tile in hand is the closed hand, a tile that can be picked up is the open hand */
+static void pointer_shape(float bx, float by) {
+    int x, y, over = rack_at(bx, by) >= 0 || (square_at(bx, by, &x, &y) && pending_at(x, y));
+    tb_cursor(G.dragging || holding() ? PF_CUR_GRABBING : over && !G.exchanging ? PF_CUR_GRAB : PF_CUR_DEFAULT);
+}
+static void put_back(void) {
+    if (!holding()) return;
+    G.picked = 0; G.held = 0;
+    tb_say("Put back");
+    tb_redraw();
+}
+
 static void gw_pointer(int kind, float px, float py, int id, int touch, int mods) {
     float bx, by;
     int x, y, ri;
-    (void)id; (void)touch; (void)mods;
+    (void)id; (void)mods;
     tb_at(px, py, 0, &bx, &by);
+    if (kind == PN_LEAVE) { G.hov = 0; tb_cursor(PF_CUR_DEFAULT); tb_redraw(); return; }
     if (kind == PN_DOWN) {
         if (G.exchanging) {
             ri = rack_at(bx, by);
@@ -396,22 +415,37 @@ static void gw_pointer(int kind, float px, float py, int id, int touch, int mods
             return;
         }
         ri = rack_at(bx, by);
-        if (ri >= 0) { G.dragging = 1; G.drag_tile = G.order[ri].id; G.drag_laid = -1; G.dx = G.sx = bx; G.dy = G.sy = by; return; }
+        if (held_index() >= 0 && ri != -1) {
+            /* a tile laid on the board, picked up again, goes back to the rack where it is put */
+            int at = ri >= 0 ? ri : insert_at(bx), hi = held_index();
+            G.held = 0; G.hov = 0;
+            unlay(hi, at);
+            pointer_shape(bx, by);
+            return;
+        }
+        if (ri >= 0) { G.dragging = 1; G.drag_tile = G.order[ri].id; G.drag_laid = -1; G.dx = G.sx = bx; G.dy = G.sy = by; pointer_shape(bx, by); return; }
         if (square_at(bx, by, &x, &y)) {
             laid *p = pending_at(x, y);
-            if (p) { G.dragging = 1; G.drag_tile = 0; G.drag_laid = (int)(p - G.pending); G.dx = G.sx = bx; G.dy = G.sy = by; return; }
-            if (G.picked && is_free(x, y)) { int t = G.picked; G.picked = 0; lay(t, x, y); return; }
+            if (p) { G.dragging = 1; G.drag_tile = 0; G.drag_laid = (int)(p - G.pending); G.dx = G.sx = bx; G.dy = G.sy = by; pointer_shape(bx, by); return; }
+            if (G.picked && is_free(x, y)) { int t = G.picked; G.picked = 0; G.hov = 0; lay(t, x, y); pointer_shape(bx, by); return; }
+            if (held_index() >= 0 && is_free(x, y)) {
+                laid *h = &G.pending[held_index()];
+                h->x = x; h->y = y; G.held = 0; G.hov = 0;
+                preview(); tb_redraw(); pointer_shape(bx, by);
+                return;
+            }
+            if (holding()) { put_back(); pointer_shape(bx, by); return; }
             if (!G.tiles[y - 1][x - 1]) {
                 if (G.cursor[0] == x && G.cursor[1] == y) G.across = !G.across;
                 G.cursor[0] = x; G.cursor[1] = y;
                 tb_redraw();
             }
-        }
+        } else if (holding()) put_back();
+        pointer_shape(bx, by);
     } else if (kind == PN_MOVE) {
-        int over;
         if (G.dragging) { tb_at(px, py, 0.6f, &G.dx, &G.dy); tb_redraw(); }
-        over = rack_at(bx, by) >= 0 || (square_at(bx, by, &x, &y) && pending_at(x, y));
-        tb_cursor(G.dragging ? PF_CUR_GRABBING : over ? PF_CUR_GRAB : PF_CUR_DEFAULT);
+        else if (holding() && !touch) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; tb_redraw(); }
+        pointer_shape(bx, by);
     } else if (kind == PN_UP && G.dragging) {
         float hx, hy, moved = (float)sqrt((bx - G.sx) * (bx - G.sx) + (by - G.sy) * (by - G.sy));
         int on;
@@ -422,14 +456,19 @@ static void gw_pointer(int kind, float px, float py, int id, int touch, int mods
             int idx = rack_index(G.drag_tile);
             if (moved <= 0.25f) {
                 char m[60];
+                G.held = 0;
                 G.picked = G.picked == G.drag_tile ? 0 : G.drag_tile;
+                G.hov = 0;
+                if (!touch && G.picked) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; }
                 if (G.picked && idx >= 0) s_fmt(m, sizeof m, G.order[idx].c == '_' ? "Picked the blank: press a square" : "Picked %c: press a square", G.order[idx].c);
                 else s_cpy(m, "Put back", sizeof m);
                 tb_say(m);
                 tb_redraw();
+                pointer_shape(bx, by);
                 return;
             }
-            if (on && is_free(x, y)) { lay(G.drag_tile, x, y); return; }
+            G.picked = 0; G.hov = 0;
+            if (on && is_free(x, y)) { lay(G.drag_tile, x, y); pointer_shape(bx, by); return; }
             if (rack_at(bx, by) != -1 && idx >= 0) {
                 /* a tile moved along the rack */
                 rtile t = G.order[idx];
@@ -443,12 +482,25 @@ static void gw_pointer(int kind, float px, float py, int id, int touch, int mods
             }
             tb_redraw();
         } else if (G.drag_laid >= 0 && G.drag_laid < G.npending) {
-            if (moved <= 0.25f) { unlay(G.drag_laid, -1); return; }
-            if (on && is_free(x, y)) { G.pending[G.drag_laid].x = x; G.pending[G.drag_laid].y = y; preview(); tb_redraw(); return; }
-            if (rack_at(bx, by) != -1) { unlay(G.drag_laid, insert_at(bx)); return; }
+            if (moved <= 0.25f) {
+                /* a press on a tile laid on the board picks it up again, and the next press puts it down */
+                int tid = G.pending[G.drag_laid].id;
+                G.picked = 0;
+                G.held = G.held == tid ? 0 : tid;
+                G.hov = 0;
+                if (G.held) { if (!touch) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; } tb_say("Picked up: press a square, or the rack to take it back"); }
+                else tb_say("Put down");
+                tb_redraw();
+                pointer_shape(bx, by);
+                return;
+            }
+            G.held = 0; G.hov = 0;
+            if (on && is_free(x, y)) { G.pending[G.drag_laid].x = x; G.pending[G.drag_laid].y = y; preview(); tb_redraw(); pointer_shape(bx, by); return; }
+            if (rack_at(bx, by) != -1) { unlay(G.drag_laid, insert_at(bx)); pointer_shape(bx, by); return; }
             tb_redraw();
         }
-    } else if (kind == PN_CANCEL) { G.dragging = 0; tb_redraw(); }
+        pointer_shape(bx, by);
+    } else if (kind == PN_CANCEL) { G.dragging = 0; G.hov = 0; tb_cursor(PF_CUR_DEFAULT); tb_redraw(); }
 }
 
 /* ---- the keys ------------------------------------------------------------------------------------------- */
@@ -486,6 +538,7 @@ static int gw_key(int key, int mods) {
     if (key == ' ') { G.across = !G.across; tb_say(G.across ? "Across" : "Down"); return 1; }
     /* Enter never plays the tiles, so a stray press can't end the turn: Play is a button of its own */
     if (key == PN_K_ENTER) { tb_say(G.npending && tb_my_turn() ? "To play these tiles, press Play." : "The space bar turns the cursor across or down."); return 1; }
+    if (key == PN_K_ESC && holding()) { put_back(); G.hov = 0; return 1; }
     if (key == PN_K_ESC && G.npending) { recall(); return 1; }
     if (key == PN_K_BACK) {
         if (G.npending) { G.cursor[0] = G.pending[G.npending - 1].x; G.cursor[1] = G.pending[G.npending - 1].y; unlay(G.npending - 1, -1); }
@@ -690,9 +743,11 @@ static void gw_frame(double now, g_scene *sc) {
         if (on_board(lx, ly)) quad(sc, cell_x(lx), cell_y(ly), 0, 1, 1, GX_FRAME, 0xe3a83c, 0.55f);
     }
     for (i = 0; i < G.npending; i++) {
+        int in_hand = i == held_index();
         if (G.dragging && G.drag_laid == i) continue;
-        quad(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0, 1.02f, 1.02f, GX_ROUND, G.has_preview && !G.preview_good ? 0xea6d62 : 0xffd27a, 0.75f);
-        tile(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0.04f, G.pending[i].c, G.pending[i].blank, 0, 0, 1);
+        if (in_hand && G.hov) continue;                     /* the tile follows the pointer, drawn below */
+        quad(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0, 1.02f, 1.02f, GX_ROUND, in_hand ? 0xffffff : G.has_preview && !G.preview_good ? 0xea6d62 : 0xffd27a, in_hand ? 0.9f : 0.75f);
+        tile(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0.04f, G.pending[i].c, G.pending[i].blank, in_hand ? 0.25f : 0, 0, 1);
     }
     /* the cursor, and the way typing goes */
     if (tb_board_focused() || (tb_seat() >= 0 && !G.npending && tb_my_turn())) {
@@ -708,6 +763,7 @@ static void gw_frame(double now, g_scene *sc) {
         for (i = 0; i < G.norder; i++) {
             float tx = slot_x(i, G.norder), ty = rack_y(), lift = 0;
             if (G.dragging && G.drag_tile == G.order[i].id && fabs(G.dx - G.sx) + fabs(G.dy - G.sy) > 0.25f) continue;
+            if (G.picked == G.order[i].id && G.hov && !G.dragging) continue;      /* the tile follows the pointer, drawn below */
             if (G.picked == G.order[i].id) lift = 0.25f;
             if (G.exchanging && G.exch[i]) { ty -= 0.35f; lift = 0.15f; }
             it = g_item(sc, GX_SHADOW); it->x = tx; it->y = ty; it->z = 0.12f; it->r = 0.48f * rk; it->alpha = 0.5f;
@@ -725,6 +781,16 @@ static void gw_frame(double now, g_scene *sc) {
         it = g_item(sc, GX_SHADOW); it->x = G.dx + 0.25f; it->y = G.dy + 0.3f; it->r = 0.55f; it->alpha = 0.45f;
         tile(sc, G.dx, G.dy, 0.6f, c, blank, 0, -0.08f, 1);
     }
+    /* a tile in hand follows the mouse, and the square under it, if it is free, is lit */
+    if (G.hov && !G.dragging && holding()) {
+        char c = '_';
+        int blank = 0, idx, hi = held_index();
+        if (hi >= 0) { c = G.pending[hi].c; blank = G.pending[hi].blank; }
+        else if ((idx = rack_index(G.picked)) >= 0) c = G.order[idx].c;
+        if (square_at(G.hx, G.hy, &x, &y) && is_free(x, y)) quad(sc, cell_x(x), cell_y(y), 0, 1, 1, GX_ROUND, 0xffd27a, 0.45f);
+        it = g_item(sc, GX_SHADOW); it->x = G.hx + 0.25f; it->y = G.hy + 0.3f; it->r = 0.55f; it->alpha = 0.45f;
+        tile(sc, G.hx, G.hy, 0.6f, c, blank, 0, -0.08f, 1);
+    }
     /* the score of the tiles laid, by the last one */
     if (G.has_preview && G.preview_good && G.npending) {
         static char pts[8];
@@ -735,6 +801,27 @@ static void gw_frame(double now, g_scene *sc) {
         it->a = 0xffffff; it->align = GX_CENTER;
     }
     G.anim_now = anim;
+}
+/* where things are on the surface, in points, for the tests: "rack i" for each tile of the rack, "square x y" for each square of
+ * the board and "laid i" for each tile laid this turn */
+int gw_spots(char *out, int size) {
+    int i, x, y, o = 0;
+    float px, py;
+    out[0] = 0;
+    if (!G.bw) return 0;
+    for (i = 0; i < G.norder && o < size - 40; i++) {
+        gx_project(slot_x(i, G.norder), rack_y(), 0, &px, &py);
+        o += s_fmt(out + o, size - o, "rack %d %d %d\n", i, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    for (i = 0; i < G.npending && o < size - 40; i++) {
+        gx_project(cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0, &px, &py);
+        o += s_fmt(out + o, size - o, "laid %d %d %d\n", i, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    for (y = 1; y <= G.bh; y++) for (x = 1; x <= G.bw && o < size - 40; x++) {
+        gx_project(cell_x(x), cell_y(y), 0, &px, &py);
+        o += s_fmt(out + o, size - o, "square %d %d %d %d\n", x, y, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    return o;
 }
 static int gw_animating(double now) { (void)now; return G.anim_now; }
 static void gw_palette(void) { tb_redraw(); }

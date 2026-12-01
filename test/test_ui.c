@@ -30,12 +30,15 @@ static void frame(void) {
     gx_end();
 }
 
-/* a page 300 high in a box 100 high at (400, 100) */
+/* a page 300 high in a box 100 high at (400, 100), and a slider */
+static float page_h = 300;
+static int slider_value = 5;
 static void scroll_frame(void) {
     gx_begin(UI_BG);
     ui_begin();
-    ui_scroll_begin(9, 400, 100, 200, 100, 300);
+    ui_scroll_begin(9, 400, 100, 200, 100, page_h);
     ui_scroll_end();
+    ui_slider(10, 10, 300, 200, 40, "Power", &slider_value, 0, 10);
     ui_end();
     gx_end();
 }
@@ -80,7 +83,83 @@ static void test_scroll_by_hand(void) {
     np_feats = feats;
 }
 
+/* the pointer's shape: the arrow over what is pressed, the I-beam over a text field, the open hand over a slider, a scroll
+ * bar and, on a platform with no wheel, a scroll area, and the closed hand while one of them is dragged */
+static void test_cursor_and_bar(void) {
+    int feats = np_feats;
+    float y;
+    np_feats = 0;
+    page_h = 300;
+    scroll_frame();
+    frame();
+    ui_pointer(PN_MOVE, 50, 30, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    ui_pointer(PN_MOVE, 50, 80, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_TEXT);
+    scroll_frame();
+    /* a slider: the open hand, the closed hand while it is dragged, the open hand again after */
+    ui_pointer(PN_MOVE, 100, 320, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRAB);
+    ui_pointer(PN_DOWN, 100, 320, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRABBING);
+    ui_pointer(PN_MOVE, 150, 320, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRABBING && slider_value > 5);
+    ui_pointer(PN_UP, 150, 320, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRAB);
+    /* a scroll area with a wheel is the arrow, and with no wheel the open hand, since it can then be dragged */
+    ui_pointer(PN_MOVE, 450, 150, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    np_feats = PF_SCROLL_BY_HAND;
+    ui_pointer(PN_MOVE, 451, 150, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRAB);
+    ui_pointer(PN_DOWN, 450, 180, 1, 0, 0);
+    ui_pointer(PN_MOVE, 450, 150, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRABBING);
+    ui_pointer(PN_UP, 450, 150, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRAB);
+    ui_pointer(PN_MOVE, 50, 450, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    /* the scroll bar: the thumb at the right edge of an area that overflows is the open hand, and dragging it scrolls the page */
+    np_feats = 0;
+    ui_scroll_to(9, 0);
+    scroll_frame();
+    ui_pointer(PN_MOVE, 595, 110, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRAB);
+    ui_pointer(PN_DOWN, 595, 110, 1, 0, 0);
+    ui_pointer(PN_MOVE, 595, 140, 1, 0, 0);
+    ui_scroll_info(9, &y, 0, 0);
+    CHECK(np_cursor == PF_CUR_GRABBING && y > 90 && y < 100);
+    ui_pointer(PN_MOVE, 595, 400, 1, 0, 0);
+    ui_scroll_info(9, &y, 0, 0);
+    CHECK(y == 200);
+    ui_pointer(PN_UP, 595, 400, 1, 0, 0);
+    scroll_frame();
+    /* a press on the strip beside the thumb brings the thumb there */
+    ui_scroll_to(9, 0);
+    scroll_frame();
+    ui_pointer(PN_DOWN, 595, 160, 1, 0, 0);
+    ui_pointer(PN_UP, 595, 160, 1, 0, 0);
+    ui_scroll_info(9, &y, 0, 0);
+    CHECK(y > 100 && y < 160);
+    /* an area whose contents fit has no bar: nothing to take hold of */
+    page_h = 80;
+    ui_scroll_to(9, 0);
+    scroll_frame();
+    ui_pointer(PN_MOVE, 595, 110, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    ui_pointer(PN_DOWN, 595, 110, 1, 0, 0); ui_pointer(PN_MOVE, 595, 150, 1, 0, 0); ui_pointer(PN_UP, 595, 150, 1, 0, 0);
+    ui_scroll_info(9, &y, 0, 0);
+    CHECK(y == 0);
+    page_h = 300;
+    ui_scroll_to(9, 0);
+    scroll_frame();
+    ui_pointer(PN_MOVE, 50, 450, 1, 0, 0);
+    ui_focus(0);
+    np_feats = feats;
+}
+
 int main(void) {
+    test_cursor_and_bar();
     test_scroll_by_hand();
     frame();
     ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 50, 30, 1, 0, 0);

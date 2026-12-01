@@ -56,6 +56,7 @@ int pn_stats(char *out, int size);
 /* the boxes of what the table shows, as lines for the tests of the layout: "layout corners|sides|strips", then "name x y w h"
  * for the board, the players, the line about the move, the way back and the tools, and "b|s|g x y w h label" for the widgets */
 int pn_layout(char *out, int size);
+int pn_spots(char *out, int size);      /* for the tests: where the movable things of the board are, as lines "name x y" in points */
 extern app_t A;
 /* asks the server for the chat mode and, in preset mode, the phrases (CHL): at a table, in case the server changed it */
 void app_ask_chat(void);
@@ -162,6 +163,7 @@ void table_open(const char *tid);
 void table_close(void);
 void table_draw(void);
 int table_layout(char *out, int size);
+int table_spots(char *out, int size);
 void table_timer(int id);
 int table_key(int key, int mods, int intext);
 void table_pointer_any(void);

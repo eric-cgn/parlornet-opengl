@@ -937,6 +937,15 @@ int table_layout(char *out, int size) {
     return (int)strlen(out);
 }
 
+/* where the movable things of the board are, for the tests of the pointer (only some games say) */
+int table_spots(char *out, int size) {
+    out[0] = 0;
+    if (T.g == &g_reversi) return rv_spots(out, size);
+    if (T.g == &g_gridwords) return gw_spots(out, size);
+    if (T.g == &g_rummytile) return rt_spots(out, size);
+    return 0;
+}
+
 /* the line over the board: whose move it is, or the game's end */
 static void turn_line_now(char *out, int size) {
     char hint[96];

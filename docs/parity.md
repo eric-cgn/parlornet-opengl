@@ -71,6 +71,8 @@ These are the lines marked "Left out", gathered in one place.
 | The other player's turn showed its result at once for most games. | Changed: the events of a table are played back one after another by one queue, whoever made them. A Backgammon turn shows the dice tumbling, then each checker moving as its die turns gray, and the view that follows waits for the last of them. A long backlog is played faster and then not shown moving. The end of a game is announced after its last move has been played and seen. |
 | A table that filled while it opened could stay on Waiting for players. | Changed: the table is read again after its history, a waiting table is read every second, and a refused invitation reads it again. The invitation card is not shown for a table with no empty seat. |
 | Leaving never resigns. | The same. |
+| The pointer was the arrow, and the finger over a link. | Changed: the open hand is over anything that can be dragged, the closed hand is over what is dragged or held, and the arrow is over everything that is pressed, links included. Pieces and tiles are picked up with one click and put down with another, as well as dragged. docs/platform.md has the table. |
+| A list that scrolls had a bar that only showed where it was. | Changed: the bar can be dragged, and a press beside it moves the page there. It shows only while the contents are longer than the window. |
 
 ## Settings and notifications
 
@@ -117,7 +119,7 @@ These are the lines marked "Left out", gathered in one place.
 |---|---|
 | The board in the player's colors, its premium squares named, the word squares framed and the center's star. | The same. The board's size, its center, its premium squares and the letters' values all come from the server for each table. |
 | Tiles that fall into place when another player plays, and the last play framed. | Changed: the tiles of a play fly to their squares one after another, 150 ms apart, from the top edge when they are the other player's and from the rack when they are ours. A word of seven tiles takes under 1.5 seconds. The last play is framed. |
-| Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. On a tall screen the rack's tiles are 45 percent larger than the board's squares, so that a finger can pick one. |
+| Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. A tile picked up with a click follows the mouse until a second click puts it on a square. Escape or a click anywhere else puts it back, and a tile laid this turn is picked up and put down the same way. On a tall screen the rack's tiles are 45 percent larger than the board's squares, so that a finger can pick one. |
 | The space bar turns across or down, Backspace takes the last tile back and Escape recalls them all. | The same. |
 | A blank asks which letter it stands for. | The same. |
 | The server scores the tiles laid as they are laid, with the points by the last tile and the words in the panel. | The same, with the words in the line beside the board. |
