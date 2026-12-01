@@ -207,5 +207,14 @@ void pm_gl_close(void) {
     if (pixel_format) { aglDestroyPixelFormat(pixel_format); pixel_format = 0; }
 }
 
+/* The context draws into another window from now on. 1 when it could. */
+int pm_gl_attach(void *window) {
+    if (!ctx) return 0;
+    if (!aglSetDrawable(ctx, (CGrafPtr)window)) return 0;
+    drawable = (CGrafPtr)window;
+    aglUpdateContext(ctx);
+    return 1;
+}
+
 void pm_gl_swap(void) { if (ctx) aglSwapBuffers(ctx); }
 void pm_gl_resized(void) { if (ctx) aglUpdateContext(ctx); }

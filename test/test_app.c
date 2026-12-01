@@ -1021,6 +1021,28 @@ static void readout_in_the_corner(void) {
     CHECK(gl_errors == 0);
 }
 
+/* Full screen that a table asked for ends when the table closes. Full screen that the platform went to by itself, as a program
+ * that fills the screen all the time does, stays. */
+static void full_screen_and_the_table(void) {
+    int feats = np_feats;
+    np_feats |= PF_FULLSCREEN;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    np_full = 1;                                          /* the platform made it full screen */
+    table_open("t1");
+    table_close();
+    CHECK(np_full == 1);
+    np_full = 0;
+    table_open("t2");
+    CHECK(table_key('f', 0, 0) == 1 && np_full == 1);     /* the table's own key */
+    table_close();
+    CHECK(np_full == 0);
+    table_open("t3");
+    CHECK(table_key('f', 0, 0) == 1 && np_full == 1);
+    CHECK(table_key(PN_K_ESC, 0, 0) == 1 && np_full == 0);   /* Escape leaves it, which the platform sees as used */
+    table_close();
+    np_feats = feats;
+}
+
 int main(void) {
     strings();
     lists();
@@ -1046,6 +1068,7 @@ int main(void) {
     kept_key();
     field_behind_a_window();
     readout_in_the_corner();
+    full_screen_and_the_table();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

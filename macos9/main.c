@@ -3,6 +3,7 @@
  * gives what Open Transport reads to pn_conn_bytes(). */
 #include <Multiverse.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../core/platform.h"
 #include "../core/gfx.h"
@@ -12,16 +13,21 @@
 
 enum { ALERT_ERROR = 128, ALERT_ABOUT = 129, DIALOG_SERVER = 130 };
 enum { MENU_APPLE = 128, MENU_FILE = 129, MENU_EDIT = 130, MENU_VIEW = 131 };
-enum { VIEW_RATE = 1 };
+enum { VIEW_RATE = 1, VIEW_FULL = 2 };
 enum { FILE_SERVER = 1, FILE_QUIT = 3 };
 enum { EDIT_CUT = 3, EDIT_COPY = 4, EDIT_PASTE = 5, EDIT_CLEAR = 6 };
 #define ZOOM_DOC_PROC 8
+#define PLAIN_BOX_PROC 2
+#define VK_F 0x03
 #define SUSPEND_RESUME 1
 #define RESUME_FLAG 1
 
 static void update_title(void);
 
-static WindowPtr win;
+static WindowPtr win, doc_win, full_win;     /* win is the window the program draws into: the document window, or the one that fills the screen */
+static int full, menubar_hidden;
+static void set_fullscreen(int on);
+static int fs_want = -1;                /* a change of full screen that is waiting for the top of the event loop */
 static int running = 1, need_frame = 1, in_front = 1, button_down;
 static Point last_mouse = {-1, -1};
 static int mouse_inside;
@@ -205,13 +211,13 @@ static void make_menus(void) {
     AppendResMenu(m, 'DRVR');
     InsertMenu(m, 0);
     m = NewMenu(MENU_FILE, "\pFile");
-    AppendMenu(m, "\pParlor Address\311;(-;Quit/Q");
+    AppendMenu(m, "\pParlor Address\311/L;(-;Quit/Q");
     InsertMenu(m, 0);
     m = NewMenu(MENU_EDIT, "\pEdit");
     AppendMenu(m, "\p(Undo/Z;(-;(Cut/X;(Copy/C;(Paste/V;(Clear");
     InsertMenu(m, 0);
     m = NewMenu(MENU_VIEW, "\pView");
-    AppendMenu(m, "\pShow Frame Rate/F");
+    AppendMenu(m, "\pShow Frame Rate/F;Enter Full Screen");
     CheckItem(m, VIEW_RATE, perf_on);
     InsertMenu(m, 0);
     DrawMenuBar();
@@ -322,6 +328,7 @@ static void do_menu(long result) {
         if (item == EDIT_PASTE) paste();
     } else if (menu == MENU_VIEW) {
         if (item == VIEW_RATE) set_readout(!perf_on);
+        else if (item == VIEW_FULL) fs_want = !full;
     }
     HiliteMenu(0);
     redraw_after_system();
@@ -343,7 +350,7 @@ static void dark(RGBColor *c) {
     c->blue = 0x1B1B;
 }
 
-static void dark_window(void) {
+static void dark_window(WindowPtr w) {
     RGBColor c;
     /* a window color table has the layout of a color table: a seed, a reserved word, the number of entries less one, and the entries */
     CTabHandle t = (CTabHandle)NewHandleClear(sizeof(ColorTable) + 4 * sizeof(ColorSpec));
@@ -353,10 +360,10 @@ static void dark_window(void) {
         (*t)->ctSize = 4;
         for (i = 0; i < 5; i++) (*t)->ctTable[i].value = (short)i;
         (*t)->ctTable[0].rgb = c;               /* the contents */
-        SetWinColor(win, t);
+        SetWinColor(w, t);
     }
     RGBBackColor(&c);
-    EraseRect(&win->portRect);
+    EraseRect(&w->portRect);
 }
 
 static void make_window(void) {
@@ -365,10 +372,181 @@ static void make_window(void) {
     w = sw - 24 > 1280 ? 1280 : sw - 24;
     h = sh - 70 > 960 ? 960 : sh - 70;
     SetRect(&r, screen.left + (sw - w) / 2, screen.top + 44, screen.left + (sw - w) / 2 + w, screen.top + 44 + h);
-    win = NewCWindow(0, &r, "\pParlorNet Play", true, ZOOM_DOC_PROC, (WindowPtr)-1, true, 0);
+    win = doc_win = NewCWindow(0, &r, "\pParlorNet Play", true, ZOOM_DOC_PROC, (WindowPtr)-1, true, 0);
     SetPort(win);
-    dark_window();
+    dark_window(win);
 }
+
+/* ---- full screen ----
+ * The program fills the screen with a window of its own that has no frame and no title bar, laid over the whole main
+ * screen at the screen's size, and the menu bar is hidden while it is up. The display's mode is not changed. The Air's
+ * OpenGL driver does not take aglSetFullScreen (its drawable kinds are windows and offscreens), and it watches the front
+ * window, whether a menu is down and the window's visible region, which a frameless window over the whole screen keeps
+ * the same. The menu bar is hidden the way programs have always done it: the bar's rectangle joins the gray region, which is
+ * where windows may be, and the bar's height is 0. Both are put back when full screen ends, when the program is put in the
+ * background and when it quits. */
+/* the height of the menu bar, a low memory global (MBarHeight); the address goes through a variable so that it is not taken for a null pointer */
+static short mbar_height(void) {
+    volatile unsigned long where = 0x0BAA;
+    return *(volatile short *)where;
+}
+
+/* The system's own HideMenuBar and ShowMenuBar, in InterfaceLib on Mac OS 9, found when full screen is first wanted. The
+ * program does not move the menu bar's height and the gray region by hand: when it did, a program that was force quit while
+ * it was full screen left the Finder with no menu bar. */
+static void (*p_hide_menubar)(void);
+static void (*p_show_menubar)(void);
+static int menubar_looked;
+
+static void find_menubar_calls(void) {
+    ConnectionID lib;
+    Ptr main_addr, where = 0;
+    SymClass cls;
+    Str255 err;
+    if (menubar_looked) return;
+    menubar_looked = 1;
+    if (GetSharedLibrary("\pInterfaceLib", kPowerPCArch, kReferenceCFrag, &lib, &main_addr, err)) return;
+    if (FindSymbol(lib, "\pHideMenuBar", &where, &cls) || !where) return;
+    p_hide_menubar = (void (*)(void))where;
+    where = 0;
+    if (FindSymbol(lib, "\pShowMenuBar", &where, &cls) || !where) { p_hide_menubar = 0; return; }
+    p_show_menubar = (void (*)(void))where;
+}
+
+/* Where the system has no call to hide the menu bar, it is hidden the way programs have always done it: the bar's rectangle
+ * joins the gray region, where windows may be, and the bar's height is 0. */
+static short saved_mbar;
+static RgnHandle saved_gray;
+
+static void set_mbar_height(short h) {
+    volatile unsigned long where = 0x0BAA;
+    *(volatile short *)where = h;
+}
+
+static void hide_menubar(void) {
+    Rect bar;
+    RgnHandle gray, bar_rgn;
+    if (menubar_hidden) return;
+    if (p_hide_menubar) {
+        p_hide_menubar();
+        menubar_hidden = 1;
+        return;
+    }
+    saved_mbar = mbar_height();
+    if (saved_mbar <= 0) return;
+    SetRect(&bar, qd.screenBits.bounds.left, qd.screenBits.bounds.top, qd.screenBits.bounds.right, qd.screenBits.bounds.top + saved_mbar);
+    gray = GetGrayRgn();
+    saved_gray = NewRgn();
+    bar_rgn = NewRgn();
+    if (!saved_gray || !bar_rgn) {
+        if (saved_gray) DisposeRgn(saved_gray);
+        if (bar_rgn) DisposeRgn(bar_rgn);
+        saved_gray = 0;
+        return;
+    }
+    CopyRgn(gray, saved_gray);
+    RectRgn(bar_rgn, &bar);
+    UnionRgn(gray, bar_rgn, gray);
+    DisposeRgn(bar_rgn);
+    set_mbar_height(0);
+    menubar_hidden = 1;
+}
+
+static void show_menubar(void) {
+    if (!menubar_hidden) return;
+    if (p_show_menubar) p_show_menubar();
+    else {
+        CopyRgn(saved_gray, GetGrayRgn());
+        DisposeRgn(saved_gray);
+        saved_gray = 0;
+        set_mbar_height(saved_mbar);
+        DrawMenuBar();
+    }
+    menubar_hidden = 0;
+}
+
+/* A program that was ended while it was full screen, with no chance to put the menu bar back, leaves its height at 0 and its
+ * rectangle in the gray region. This puts them right when the program starts, so that starting it again brings the bar back. */
+static void recover_menubar(void) {
+    Rect bar;
+    RgnHandle bar_rgn;
+    if (mbar_height() > 0) return;
+    SetRect(&bar, qd.screenBits.bounds.left, qd.screenBits.bounds.top, qd.screenBits.bounds.right, qd.screenBits.bounds.top + 20);
+    bar_rgn = NewRgn();
+    if (bar_rgn) {
+        RectRgn(bar_rgn, &bar);
+        DiffRgn(GetGrayRgn(), bar_rgn, GetGrayRgn());
+        DisposeRgn(bar_rgn);
+    }
+    set_mbar_height(20);
+}
+
+/* Called when the program ends in any way that runs the C library's exit handlers */
+static void menubar_exit(void) {
+    show_menubar();
+}
+
+static void update_view_menu(void) {
+    MenuHandle m = GetMenuHandle(MENU_VIEW);
+    if (m) SetMenuItemText(m, VIEW_FULL, full ? "\pExit Full Screen (Option-Command-F)" : "\pEnter Full Screen (Option-Command-F)");
+}
+
+/* the window that fills the screen, made when it is first wanted */
+static WindowPtr make_full_window(void) {
+    Rect r = qd.screenBits.bounds;
+    WindowPtr w = NewCWindow(0, &r, "\p", false, PLAIN_BOX_PROC, (WindowPtr)-1, false, 0);
+    if (w) { SetPort(w); dark_window(w); }
+    return w;
+}
+
+/* The program is done with one window and draws into the other. The context is attached to it and told, the core lays out
+ * the screen again through pf_size, and a whole frame is drawn. */
+static void use_window(WindowPtr w) {
+    win = w;
+    win_active = 1;
+    pm_gl_attach(w);
+    SetPort(w);
+    read_view(&sent_view);
+    sent_have = 1;
+    pn_resize();
+    want_frame();
+}
+
+static void set_fullscreen(int on) {
+    if (on == full) return;
+    if (on) {
+        Rect r = qd.screenBits.bounds;
+        find_menubar_calls();
+        if (!full_win) full_win = make_full_window();
+        if (!full_win) return;
+        hide_menubar();
+        if (!menubar_hidden) r.top += mbar_height();      /* if it could not be hidden, the menu bar stays, and the window is below it */
+        MoveWindow(full_win, r.left, r.top, false);
+        SizeWindow(full_win, r.right - r.left, r.bottom - r.top, false);
+        pm_cursor_show();
+        own_pointer = 0;
+        ShowWindow(full_win);
+        SelectWindow(full_win);
+        HideWindow(doc_win);
+        full = 1;
+        use_window(full_win);
+    } else {
+        pm_cursor_show();
+        own_pointer = 0;
+        full = 0;
+        HideWindow(full_win);
+        show_menubar();
+        ShowWindow(doc_win);
+        SelectWindow(doc_win);
+        use_window(doc_win);
+    }
+    update_view_menu();
+    pf_store_set("fullscreen", full ? "1" : "0");
+}
+
+/* The core can ask for this in the middle of a frame or an event, so the switch is made at the top of the event loop. */
+void pf_fullscreen(int on) { fs_want = on ? 1 : 0; want_frame(); }
+int pf_is_fullscreen(void) { return full; }
 
 static void update_title(void) {
     char host[260];
@@ -480,6 +658,8 @@ static void mouse_up(EventRecord *e) {
 static void key_down(EventRecord *e) {
     int ch = (int)(e->message & charCodeMask), vk = (int)((e->message & keyCodeMask) >> 8), mods, k;
     if ((e->modifiers & cmdKey) && (ch == 'd' || ch == 'D')) { toggle_debug(); return; }
+    if ((e->modifiers & cmdKey) && (e->modifiers & optionKey) && vk == VK_F) { fs_want = !full; return; }     /* Option-Command-F */
+    if ((e->modifiers & cmdKey) && ch == '.' && full) { fs_want = 0; return; }                              /* Command-period leaves full screen */
     if (e->modifiers & cmdKey) {
         long r;
         pm_cursor_show();
@@ -489,7 +669,10 @@ static void key_down(EventRecord *e) {
         if (r >> 16) { do_menu(r); return; }
     }
     k = pm_key(ch, vk, e->modifiers, &mods);
-    if (k) pn_key(k, mods, 0);
+    if (k) {
+        int used = pn_key(k, mods, 0);
+        if (!used && k == PN_K_ESC && full) fs_want = 0;     /* Escape that the core did not use leaves full screen */
+    }
 }
 
 static pascal OSErr ae_quit(const AppleEvent *event, AppleEvent *reply, long refcon) {
@@ -507,6 +690,10 @@ static void os_event(EventRecord *e) {
         int resume = (int)(e->message & RESUME_FLAG);
         in_front = resume;
         pn_visible(resume);
+        if (full) {                    /* another program has the menu bar while this one is in the background */
+            if (resume) { hide_menubar(); want_frame(); }
+            else { pm_cursor_show(); own_pointer = 0; show_menubar(); }
+        }
         if (resume) want_frame();
     }
 }
@@ -601,6 +788,7 @@ static void run(void) {
     while (running) {
         int id;
         double now;
+        if (fs_want >= 0) { int w = fs_want; fs_want = -1; set_fullscreen(w); }
         if (WaitNextEvent(everyEvent, &e, need_frame ? 0 : 2, 0)) {
             /* every event that is waiting is handled before the next frame, which can take a while on a slow card */
             do handle(&e); while (running && WaitNextEvent(everyEvent, &e, 0, 0));
@@ -658,6 +846,8 @@ int main(void) {
     AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments, NewAEEventHandlerUPP(ae_ignore), 0, false);
     AEInstallEventHandler(kCoreEventClass, kAEPrintDocuments, NewAEEventHandlerUPP(ae_ignore), 0, false);
     pm_prefs_load();
+    atexit(menubar_exit);
+    recover_menubar();
     {
         char v[8];
         perf_on = pf_store_get("framerate", v, sizeof v) > 0 ? v[0] != '0' : 1;     /* on, in this build, until it is turned off */
@@ -676,8 +866,13 @@ int main(void) {
     sent_have = 1;
     pm_sound_start();
     pn_start();
+    {
+        char v[8];
+        if (pf_store_get("fullscreen", v, sizeof v) > 0 && v[0] == '1') set_fullscreen(1);     /* as it was left */
+    }
     run();
     pm_cursor_show();
+    show_menubar();                      /* the menu bar is back before the program ends, in full screen or not */
     pm_conn_close();
     pm_sound_stop();
     pm_gl_close();

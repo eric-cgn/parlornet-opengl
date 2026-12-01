@@ -682,12 +682,21 @@ void table_open(const char *tid) {
     pf_redraw();
 }
 
+/* Full screen that the table asked for. A table leaves it when it closes. Full screen that the platform went to by itself, as a
+ * program that is full screen all the time does, stays. */
+static int table_full;
+static void table_fullscreen(int on) {
+    table_full = on;
+    pf_fullscreen(on);
+}
+
 void table_close(void) {
     char l[32];
     if (!T.open) return;
     if (T.g && T.g->close) T.g->close();
     if (T.seat < 0 && A.up) { s_fmt(l, sizeof l, "LEAVE\t%s", T.tid); app_send(l); }
-    if (pf_is_fullscreen()) pf_fullscreen(0);
+    if (table_full && pf_is_fullscreen()) pf_fullscreen(0);
+    table_full = 0;
     T.open = 0; T.g = 0;
     T.gen++;
 }
@@ -1206,7 +1215,7 @@ static void menu_window(void) {
         y += bh + 8 * s;
     }
     if (pf_has(PF_FULLSCREEN)) {
-        if (ui_button(ui_id("tmenu", 3), in.x, y, in.w, bh, pf_is_fullscreen() ? "Leave full screen" : "Full screen", UI_PLAIN, 1)) { T.menu_up = 0; pf_fullscreen(!pf_is_fullscreen()); }
+        if (ui_button(ui_id("tmenu", 3), in.x, y, in.w, bh, pf_is_fullscreen() ? "Leave full screen" : "Full screen", UI_PLAIN, 1)) { T.menu_up = 0; table_fullscreen(!pf_is_fullscreen()); }
         y += bh + 8 * s;
     }
     if (T.seat >= 0 && !T.over && T.started && T.have_tab && s_eq(T.tab.status, "playing")) {
@@ -1245,7 +1254,7 @@ static float tools(float right, float y) {
     tx -= ib + 6 * s;
     if (pf_has(PF_FULLSCREEN)) {
         if (ui_icon_button(ui_id("table", 3), tx, y, ib, pf_is_fullscreen() ? GX_I_UNFULL : GX_I_FULL, pf_is_fullscreen() ? "Leave full screen" : "Full screen", 0))
-            pf_fullscreen(!pf_is_fullscreen());
+            table_fullscreen(!pf_is_fullscreen());
         tx -= ib + 6 * s;
     }
     if (A.chat_mode != APP_CHAT_OFF) {
@@ -1462,8 +1471,8 @@ int table_key(int key, int mods, int intext) {
     if (T.chat_up || T.menu_up) return 0;
     if (ui_focused() == T.board_id || !ui_focused()) {
         if (T.g && T.g->keydown && T.g->keydown(key, mods)) { pf_redraw(); return 1; }
-        if ((key == 'f' || key == 'F') && !(mods & (PN_CTRL | PN_CMD | PN_ALT)) && pf_has(PF_FULLSCREEN)) { pf_fullscreen(!pf_is_fullscreen()); return 1; }
-        if (key == PN_K_ESC && pf_is_fullscreen()) { pf_fullscreen(0); return 1; }
+        if ((key == 'f' || key == 'F') && !(mods & (PN_CTRL | PN_CMD | PN_ALT)) && pf_has(PF_FULLSCREEN)) { table_fullscreen(!pf_is_fullscreen()); return 1; }
+        if (key == PN_K_ESC && pf_is_fullscreen()) { table_fullscreen(0); return 1; }
     }
     return 0;
 }

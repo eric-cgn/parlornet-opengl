@@ -1,4 +1,5 @@
 /* the test platform's knobs and records (null_platform.c) */
+extern int np_full;                     /* full screen, as pf_fullscreen last set it */
 extern int np_w, np_h, np_redraws, np_open, np_feats, np_nsent;
 extern float np_scale;
 extern double np_now;
