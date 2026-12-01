@@ -177,11 +177,11 @@ class Layout(unittest.TestCase):
         cls.b.close()
         cls.httpd.shutdown()
 
-    def open_table(self, key, seats, body):
+    def open_table(self, key, seats, body, detail=None):
         b = self.b
         ident = fakeserver.install(b, key, body, seats)
         b.size(390, 844, scale=1, mobile=True)
-        b.open(self.url)
+        b.open(self.url + ("?detail=" + detail if detail else ""))
         self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_layout && document.getElementById('pn').width > 0"))
         self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10), "no sign-in form")
         time.sleep(0.5)
@@ -294,6 +294,23 @@ class Layout(unittest.TestCase):
         for name in ("cannonfire", "rummytile", "rummytile four", "gridwords"):
             for w, h in ((640, 360), (844, 390), (915, 412)):
                 self.assertIn(seen[(name, w, h)][0], ("sides", "corners"), "%s at %dx%d" % (name, w, h))
+
+    def test_the_layout_is_the_same_at_every_graphics_detail(self):
+        """The graphics detail changes how the board is drawn and nothing else: the boxes of the table, the buttons and the
+        outline of the board are the same at the lowest, the high and the highest detail, at a phone's size and at the
+        sizes of a window."""
+        sizes = ((True, [(390, 844), (844, 390)]), (False, [(1288, 856), (1024, 768), (1440, 900)]))
+        for name, key, seats, body in STATES:
+            texts = {}
+            for detail in ("low", "high", "extreme"):
+                self.open_table(key, seats, body, detail)
+                for mobile, group in sizes:
+                    for w, h in group:
+                        self.b.size(w, h, scale=1, mobile=mobile)
+                        texts[(detail, w, h)] = self.settle(w, h)
+            for (detail, w, h), text in texts.items():
+                with self.subTest(game=name, size="%dx%d" % (w, h), detail=detail):
+                    self.assertEqual(text, texts[("low", w, h)], "%s at %dx%d is laid out differently at the %s detail" % (name, w, h, detail))
 
     def tap(self, x, y):
         for kind in ("mousePressed", "mouseReleased"):

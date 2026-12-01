@@ -1039,9 +1039,7 @@ static void glyph_run(const tx_atlas *a, const char *s, int n, unsigned c, float
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 }
 float gx_measure_n(const char *s, int n, float size, int weight) {
-    const tx_atlas *a = tx_atlas_for(size * S, weight);
-    if (!a) return 0;
-    return tx_width(a, s, n) * (size * S / a->px) / S;
+    return tx_measure(s, n, size * S, weight) / S;
 }
 float gx_measure(const char *s, float size, int weight) { return gx_measure_n(s, (int)strlen(s), size, weight); }
 static float gq[6 * 4 * 128];
@@ -1893,6 +1891,8 @@ static void batch_draw(batch *t) {
     count(1, nv, nv / 3, t->px);
     count_kind(t->kind, 1);
 }
+/* a box that is a floor or a wall for the pieces and marks on it: drawn first, before them, as the board is */
+static int big_box(const gx_item *it) { return it->t == GX_BOX && (it->w > 3 || it->h > 3); }
 static void scene_draw(op *o) {
     gx_item *items = o->items;
     int n = o->n, i, X = o->X, Y = o->Y, Wd = o->Wd, Hd = o->Hd, rr[4];
@@ -1933,7 +1933,7 @@ static void scene_draw(op *o) {
     glDisable(GL_BLEND);
     lbn = 0;
 #define WANT(i) (!has_lim || box_hit(o->ibox + (i) * 4, draw_lim))
-    for (i = 0; i < n; i++) if ((items[i].t == GX_BOARD || items[i].t == GX_TERRAIN || (detail != GX_LOW && items[i].t == GX_BOX)) && WANT(i)) scene_item(&items[i], ppu);
+    for (i = 0; i < n; i++) if ((items[i].t == GX_BOARD || items[i].t == GX_TERRAIN || (detail != GX_LOW && items[i].t == GX_BOX) || (detail == GX_LOW && big_box(&items[i]))) && WANT(i)) scene_item(&items[i], ppu);
     /* shadows on the board, then marks, then the pieces */
     low_flush();
     glEnable(GL_BLEND); glDepthMask(GL_FALSE);
@@ -1955,7 +1955,7 @@ static void scene_draw(op *o) {
         static int ordcap;
         int m = 0, j;
         if (n > ordcap) { ordcap = n * 2; ord = (int *)realloc(ord, (size_t)ordcap * sizeof *ord); dep = (float *)realloc(dep, (size_t)ordcap * sizeof *dep); }
-        for (i = 0; i < n; i++) if ((items[i].t == GX_DISC || items[i].t == GX_TILE || items[i].t == GX_DIE || items[i].t == GX_BOX) && WANT(i)) {
+        for (i = 0; i < n; i++) if ((items[i].t == GX_DISC || items[i].t == GX_TILE || items[i].t == GX_DIE || (items[i].t == GX_BOX && !big_box(&items[i]))) && WANT(i)) {
             float d = viewm[2] * items[i].x + viewm[6] * -items[i].y + viewm[10] * items[i].z + viewm[14];
             for (j = m; j > 0 && dep[j - 1] > d; j--) { ord[j] = ord[j - 1]; dep[j] = dep[j - 1]; }
             ord[j] = i; dep[j] = d; m++;
