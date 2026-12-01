@@ -82,6 +82,9 @@ void gx_scene(float x, float y, float w, float h, const gx_view *v, const gx_ite
 /* a point in the last scene's rectangle, in points from the surface's top left, to board units at height z */
 void gx_unproject(float px, float py, float z, float *bx, float *by);
 void gx_project(float bx, float by, float z, float *px, float *py);
+/* where the board's four corners (0, 0), (w, 0), (w, h) and (0, h), raised to height z, would land if the scene were drawn
+ * in the rectangle (x, y, w, h): eight numbers in points. It changes nothing that gx_project and gx_unproject use. */
+void gx_outline(const gx_view *v, float x, float y, float w, float h, float z, float *out);
 
 /* a quaternion that shows face n (1-6) of a die on top, turned by spin about the vertical */
 void gx_die_face(int n, float spin, float *q);
