@@ -10,11 +10,11 @@
 static int hidden;
 
 void pm_cursor_hide(void) {
-    if (!hidden) { HideCursor(); hidden = 1; }
+    if (!hidden) { HideCursor(); hidden = 1; pm_trace("call", "HideCursor"); }
 }
 
 void pm_cursor_show(void) {
-    if (hidden) { ShowCursor(); hidden = 0; }
+    if (hidden) { ShowCursor(); hidden = 0; pm_trace("call", "ShowCursor"); }
 }
 
 int pm_cursor_hidden(void) { return hidden; }

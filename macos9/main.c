@@ -19,10 +19,15 @@ enum { EDIT_CUT = 3, EDIT_COPY = 4, EDIT_PASTE = 5, EDIT_CLEAR = 6 };
 #define ZOOM_DOC_PROC 8
 #define PLAIN_BOX_PROC 2
 #define VK_F 0x03
+#define VK_E 0x0E
+#define STACK_ROOM (512L * 1024)
 #define SUSPEND_RESUME 1
 #define RESUME_FLAG 1
 
 static void update_title(void);
+static void write_events(void);
+static int screen_bits(void);
+static char screen_line[100];           /* the screen's depth in words, for the readout */
 
 static WindowPtr win, doc_win, full_win;     /* win is the window the program draws into: the document window, or the one that fills the screen */
 static int full, menubar_hidden;
@@ -47,10 +52,16 @@ static double title_since;
 static int perf_on = 1, perf_refresh;
 static long perf_frames, perf_requests;
 static double perf_ms, perf_since;
-static char perf_shown[320];
+static char perf_shown[1000];
+/* the swaps, to the sixtieth of a second: the gap before each, how long each took, how many came right after another and how many
+ * waited, which is what a swap does while the frame before it is still in flight in the driver */
+static double swap_end_ms = -1, gap_min = 1e9, gap_max, gap_last, swap_long;
+static long swaps_quick, swaps_waited;
 static pm_view sent_view;               /* the window as the context was last told about it */
 static int sent_have;
-static pm_watch watch;                  /* what the driver would hold for, counted while the readout is on */
+static pm_watch watch;                  /* what the driver would hold for, looked at every 30 ms (watch_fire) */
+static long events_note;                /* the tick when Play Events.txt was written, which the readout says for a few seconds */
+static int events_written;              /* 1 when it was written, -1 when it could not be */
 
 /* a frame is wanted: counted, so that the readout can say whether the program idles */
 static void want_frame(void) {
@@ -81,11 +92,11 @@ void *pm_window(void) { return win; }
 
 void pm_set_title(const char *text) {
     Str255 p;
-    size_t n = strlen(text);
-    if (n > 200) n = 200;
+    char mac[256];
+    int n = pm_utf8_to_macroman(text, mac, 201);
     p[0] = (unsigned char)n;
-    memcpy(p + 1, text, n);
-    if (win) SetWTitle(win, p);
+    memcpy(p + 1, mac, (size_t)n);
+    if (win) { pm_trace("call", "SetWTitle"); SetWTitle(win, p); }
 }
 
 /* ---- messages ---- */
@@ -119,11 +130,6 @@ static void read_view(pm_view *v) {
     }
 }
 
-static int menu_is_down(void) {
-    volatile unsigned long where = 0xA26;         /* TheMenu, the number of the menu that is pulled down, or 0 */
-    return *(volatile short *)where != 0;
-}
-
 /* The context is told about the window only when its size, place or visible region really changed. Each call can make
  * the driver look at the window again, so a menu, a dialog or an update that changed nothing does not make one. */
 static void tell_context_if_changed(void) {
@@ -143,10 +149,10 @@ static void redraw_after_system(void) {
 }
 
 static void pstr(Str255 out, const char *text) {
-    size_t n = strlen(text);
-    if (n > 250) n = 250;
+    char mac[256];
+    int n = pm_utf8_to_macroman(text, mac, 251);       /* the dialogs' text is Mac Roman */
     out[0] = (unsigned char)n;
-    memcpy(out + 1, text, n);
+    memcpy(out + 1, mac, (size_t)n);
 }
 
 static void alert(int id, const char *a, const char *b) {
@@ -154,6 +160,7 @@ static void alert(int id, const char *a, const char *b) {
     pstr(p0, a);
     pstr(p1, b);
     ParamText(p0, p1, "\p", "\p");
+    pm_trace("call", "Alert");
     pm_cursor_show();
     InitCursor();
     if (id == ALERT_ERROR) StopAlert(id, 0);
@@ -162,9 +169,10 @@ static void alert(int id, const char *a, const char *b) {
 }
 
 static void about(void) {
-    char line[240];
-    snprintf(line, sizeof line, "Draws with OpenGL using %s, %s. Connects to %s.",
+    char line[250];
+    snprintf(line, sizeof line, "Draws with OpenGL using %s, %s, %s. The screen is at %s (%d-bit). Connects to %s.",
              pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
+             pm_gl_color()[0] ? pm_gl_color() : "no color format", pm_screen_name(screen_bits()), screen_bits(),
              pm_conn_has_server() ? "the parlor you chose" : "no parlor");
     alert(ALERT_ABOUT, "ParlorNet Play " PN_VERSION " for Mac OS 9", line);
 }
@@ -272,7 +280,6 @@ static void set_readout(int on) {
     perf_since = pf_now_ms();
     perf_frames = perf_requests = 0;
     perf_ms = 0;
-    memset(&watch, 0, sizeof watch);
     perf_refresh = 1;
     need_frame = 1;                    /* the frame that shows it or takes it away is not counted */
 }
@@ -283,13 +290,14 @@ static double microseconds(void) { return pf_now_ms() * 1000.0; }
 
 /* Once a second: the frames a second, the milliseconds a frame, what the core drew, and what the driver was told. */
 static void perf_tick(double now) {
-    char text[320], mode[24];
+    char text[1000], mode[24];
     long fps10, ms10, rq10;
     const gx_stats *g;
     double secs;
     int idle;
     volatile unsigned long where = 0x8CC;         /* CrsrVis: not 0 while the system's pointer is drawn */
-    char looks[100];
+    char looks[200], ups[100], note[60], swaps[120];
+    long since;
     if (!perf_on || now - perf_since < 1000) return;
     secs = (now - perf_since) / 1000.0;
     fps10 = (long)(perf_frames * 10.0 / secs + 0.5);
@@ -298,11 +306,24 @@ static void perf_tick(double now) {
     idle = perf_frames == 0;
     g = gx_stats_last();
     strcpy(mode, gx_detail() == GX_LOW ? "Low" : gx_detail() == GX_HIGH ? "High" : "Extreme");
-    pm_watch_text(&watch, looks, sizeof looks);
-    snprintf(text, sizeof text, "%ld.%ld frames a second, %ld.%ld ms a frame\n%s detail, %ld draw calls, %ld triangles a frame\n%ld.%ld redraw requests a second\n%s, %s\n%s, pointer flag %d",
-             fps10 / 10, fps10 % 10, ms10 / 10, ms10 % 10, mode, g->calls, g->tris, rq10 / 10, rq10 % 10,
+    pm_watch_text(&watch, TickCount(), looks, sizeof looks);
+    since = pm_evlog_since_update(TickCount());
+    if (since < 0) snprintf(ups, sizeof ups, "update events: none");
+    else snprintf(ups, sizeof ups, "update events: %ld in the last minute, the last %ld s ago", pm_evlog_updates_within(TickCount(), 3600), since / 60);
+    note[0] = 0;
+    if (events_written && TickCount() - events_note < 600)
+        snprintf(note, sizeof note, "\n%s", events_written > 0 ? "Play Events.txt was written" : "Play Events.txt could not be written");
+    if (gap_min > gap_max) snprintf(swaps, sizeof swaps, "swaps: none counted");
+    else snprintf(swaps, sizeof swaps, "swaps: %ld back to back, %ld that waited, longest %ld ms, gaps %ld to %ld ms, last %ld ms",
+                  swaps_quick, swaps_waited, (long)(swap_long + 0.5), (long)(gap_min + 0.5), (long)(gap_max + 0.5), (long)(gap_last + 0.5));
+    snprintf(text, sizeof text, "%ld.%ld frames a second, %ld.%ld ms a frame\n%s detail, %ld draw calls, %ld triangles a frame\n%ld.%ld redraw requests a second\n"
+             "%s\n%s, %s, pointer flag %d\n%s, %s\n%s\n%s\nCommand-Shift-E writes Play Events.txt%s",
+             fps10 / 10, fps10 % 10, ms10 / 10, ms10 % 10, mode, g->calls, g->tris, rq10 / 10, rq10 % 10, swaps,
              pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
-             looks, (int)*(volatile signed char *)where);
+             (int)*(volatile signed char *)where, screen_line, pm_gl_color(), ups, looks, note);
+    swaps_quick = swaps_waited = 0;
+    swap_long = gap_max = 0;
+    gap_min = 1e9;
     perf_since = now;
     perf_frames = perf_requests = 0;
     perf_ms = 0;
@@ -519,6 +540,7 @@ static void set_fullscreen(int on) {
         find_menubar_calls();
         if (!full_win) full_win = make_full_window();
         if (!full_win) return;
+        pm_trace("call", "full screen on: HideMenuBar, MoveWindow, SizeWindow, ShowWindow, SelectWindow, HideWindow");
         hide_menubar();
         if (!menubar_hidden) r.top += mbar_height();      /* if it could not be hidden, the menu bar stays, and the window is below it */
         MoveWindow(full_win, r.left, r.top, false);
@@ -534,6 +556,7 @@ static void set_fullscreen(int on) {
         pm_cursor_show();
         own_pointer = 0;
         full = 0;
+        pm_trace("call", "full screen off: HideWindow, ShowMenuBar, ShowWindow, SelectWindow");
         HideWindow(full_win);
         show_menubar();
         ShowWindow(doc_win);
@@ -608,10 +631,11 @@ static void mouse_down(EventRecord *e) {
     short part = FindWindow(e->where, &w);
     Rect limit;
     switch (part) {
-    case inMenuBar: pm_cursor_show(); own_pointer = 0; adjust_menus(); do_menu(MenuSelect(e->where)); break;
+    case inMenuBar: pm_cursor_show(); own_pointer = 0; adjust_menus(); pm_trace("call", "MenuSelect"); do_menu(MenuSelect(e->where)); break;
     case inSysWindow: SystemClick(e, w); break;
     case inDrag:
         limit = (*GetGrayRgn())->rgnBBox;
+        pm_trace("call", "DragWindow");
         DragWindow(w, e->where, &limit);
         window_changed();
         break;
@@ -620,6 +644,7 @@ static void mouse_down(EventRecord *e) {
         Rect lim;
         long size;
         SetRect(&lim, 320, 240, 4000, 4000);
+        pm_trace("call", "GrowWindow");
         size = GrowWindow(w, e->where, &lim);
         if (size) { SizeWindow(w, (short)(size & 0xFFFF), (short)(size >> 16), true); window_changed(); }
         break;
@@ -627,13 +652,14 @@ static void mouse_down(EventRecord *e) {
     case inZoomIn: case inZoomOut:
         if (TrackBox(w, e->where, part)) {
             SetPort(w);
+            pm_trace("call", "ZoomWindow");
             ZoomWindow(w, part, true);
             window_changed();
         }
         break;
     case inContent:
         /* FrontWindow is a floating window, such as the Control Strip, when one is up, so the click is judged by whether this window is active */
-        if (!win_active) { SelectWindow(w); break; }
+        if (!win_active) { pm_trace("call", "SelectWindow"); SelectWindow(w); break; }
         if (!button_down) {         /* a press the poll already gave the core is not given twice */
             Point p;
             to_local(e->where, &p);
@@ -658,6 +684,7 @@ static void mouse_up(EventRecord *e) {
 static void key_down(EventRecord *e) {
     int ch = (int)(e->message & charCodeMask), vk = (int)((e->message & keyCodeMask) >> 8), mods, k;
     if ((e->modifiers & cmdKey) && (ch == 'd' || ch == 'D')) { toggle_debug(); return; }
+    if ((e->modifiers & cmdKey) && (e->modifiers & shiftKey) && vk == VK_E) { write_events(); return; }      /* Command-Shift-E */
     if ((e->modifiers & cmdKey) && (e->modifiers & optionKey) && vk == VK_F) { fs_want = !full; return; }     /* Option-Command-F */
     if ((e->modifiers & cmdKey) && ch == '.' && full) { fs_want = 0; return; }                              /* Command-period leaves full screen */
     if (e->modifiers & cmdKey) {
@@ -691,21 +718,166 @@ static void os_event(EventRecord *e) {
         in_front = resume;
         pn_visible(resume);
         if (full) {                    /* another program has the menu bar while this one is in the background */
-            if (resume) { hide_menubar(); want_frame(); }
-            else { pm_cursor_show(); own_pointer = 0; show_menubar(); }
+            if (resume) { pm_trace("call", "HideMenuBar"); hide_menubar(); want_frame(); }
+            else { pm_cursor_show(); own_pointer = 0; pm_trace("call", "ShowMenuBar"); show_menubar(); }
         }
         if (resume) want_frame();
     }
 }
 
+/* ---- the ring of what happened (evlog.c) ---- */
+void pm_trace(const char *kind, const char *text) { pm_evlog_add(TickCount(), kind, text); }
+void pm_trace_repeat(const char *kind, const char *text) { pm_evlog_repeat(TickCount(), kind, text); }
+
+static void trace_long(const char *kind, const char *fmt, long a, long b) {
+    char t[100];
+    snprintf(t, sizeof t, fmt, a, b);
+    pm_trace(kind, t);
+}
+
+static const char *which_window(WindowPtr w) {
+    return w == doc_win ? "the window" : w == full_win ? "the full screen window" : "another window";
+}
+
+/* ---- the driver's watch, made again here ----
+ * Every 30 ms, at interrupt time as the driver does it, the program makes the driver's looks: the front window (WindowList),
+ * whether a menu is down (TheMenu) and the size and bounding box of its window's visible region, against what they were at the
+ * last swap. watch.c keeps the runs of looks that differed, with the name of the program that was running (CurApName). The
+ * timer stops by itself when the program has not come round its event loop for ten seconds, and the loop starts it again. */
+static TimerID watch_timer;
+static volatile int watch_on, watch_started;
+static volatile long loop_tick;             /* the tick when the event loop last came round */
+static volatile int in_update;              /* between BeginUpdate and EndUpdate of the program's window */
+static WindowPtr volatile watch_win;        /* the window whose region the driver compares, as at the last swap */
+
+static long low_long(unsigned long a) { volatile unsigned long ad = a; return *(volatile long *)ad; }
+static short low_short(unsigned long a) { volatile unsigned long ad = a; return *(volatile short *)ad; }
+
+static void watch_arm(void);
+
+static OSStatus watch_fire(void *p1, void *p2) {
+    pm_view v;
+    long now = low_long(0x16A);                     /* Ticks */
+    WindowPtr w = watch_win;
+    RgnHandle vis;
+    (void)p1; (void)p2;
+    if (!watch_on) return 0;
+    if (now - loop_tick > 600) { watch_on = 0; return 0; }
+    memset(&v, 0, sizeof v);
+    v.front = low_long(0x9D6);                      /* WindowList */
+    vis = w ? w->visRgn : 0;
+    if (vis && *vis) {
+        v.vis_size = (*vis)->rgnSize;
+        v.vis_top = (*vis)->rgnBBox.top;
+        v.vis_left = (*vis)->rgnBBox.left;
+        v.vis_bottom = (*vis)->rgnBBox.bottom;
+        v.vis_right = (*vis)->rgnBBox.right;
+    }
+    pm_watch_look(&watch, &v, low_short(0xA26) != 0, now, in_update ? PM_WATCH_IN_UPDATE : 0, (const unsigned char *)0x910);
+    watch_arm();
+    return 0;
+}
+
+static void watch_arm(void) {
+    AbsoluteTime t = AddDurationToAbsolute(PM_WATCH_MS, UpTime());
+    if (SetInterruptTimer(&t, watch_fire, 0, &watch_timer)) watch_on = 0;
+}
+
+/* After each swap: the window as the driver now compares it, and the timer running. */
+static void watch_after_swap(void) {
+    pm_view v;
+    loop_tick = TickCount();
+    read_view(&v);
+    watch_win = win;
+    pm_watch_baseline(&watch, &v);
+    if (!watch_on) {
+        watch_on = 1;
+        watch_started = 1;
+        watch_arm();
+    }
+}
+
+static void watch_stop(void) {
+    if (watch_on) {
+        watch_on = 0;
+        CancelTimer(watch_timer, 0);
+    }
+}
+
+/* The runs of looks that ended, into the ring of events. */
+static void watch_drain(void) {
+    pm_watch_run r;
+    char t[200];
+    while (pm_watch_next(&watch, &r)) {
+        pm_watch_run_text(&r, t, sizeof t);
+        pm_evlog_add(r.start, "watch", t);
+    }
+}
+
+/* Written next to the program, or in the Preferences folder when that is not allowed, as "Play Events.txt", a SimpleText file. */
+static void write_events(void) {
+    static char buf[90000];
+    long n, w;
+    FSSpec spec;
+    ProcessSerialNumber psn = {0, kCurrentProcess};
+    ProcessInfoRec info;
+    FSSpec app;
+    short ref, vref;
+    long dir;
+    OSErr e = fnfErr;
+    watch_drain();
+    n = pm_evlog_text(buf, sizeof buf);
+    memset(&info, 0, sizeof info);
+    info.processInfoLength = sizeof info;
+    info.processAppSpec = &app;
+    if (!GetProcessInformation(&psn, &info)) {
+        e = FSMakeFSSpec(app.vRefNum, app.parID, "\pPlay Events.txt", &spec);
+        if (e == noErr || e == fnfErr) {
+            if (e == fnfErr) e = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
+            if (!e) e = FSpOpenDF(&spec, fsRdWrPerm, &ref);
+        }
+    }
+    if (e && !FindFolder(-32768, kPreferencesFolderType, true, &vref, &dir)) {
+        e = FSMakeFSSpec(vref, dir, "\pPlay Events.txt", &spec);
+        if (e == noErr || e == fnfErr) {
+            if (e == fnfErr) e = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
+            if (!e) e = FSpOpenDF(&spec, fsRdWrPerm, &ref);
+        }
+    }
+    events_note = TickCount();
+    perf_shown[0] = 0;
+    if (e) { events_written = -1; SysBeep(1); return; }
+    w = n;
+    SetEOF(ref, 0);
+    e = FSWrite(ref, &w, buf);
+    SetEOF(ref, w);
+    FSClose(ref);
+    FlushVol(0, spec.vRefNum);
+    events_written = e ? -1 : 1;
+    if (e) SysBeep(1);
+}
+
 static void handle(EventRecord *e) {
     switch (e->what) {
-    case mouseDown: mouse_down(e); break;
-    case mouseUp: mouse_up(e); break;
-    case keyDown: case autoKey: key_down(e); break;
+    case mouseDown: trace_long("mouse down", "at %ld,%ld on the screen", e->where.h, e->where.v); mouse_down(e); break;
+    case mouseUp: trace_long("mouse up", "at %ld,%ld on the screen", e->where.h, e->where.v); mouse_up(e); break;
+    case keyDown: case autoKey:
+        trace_long("key", "key code %ld, modifiers %lx", (e->message & keyCodeMask) >> 8, e->modifiers);
+        key_down(e);
+        break;
     case updateEvt: {
         WindowPtr w = (WindowPtr)e->message;
+        char t[100];
         BeginUpdate(w);
+        if (w == win) in_update = 1;
+        {
+            RgnHandle v = w->visRgn;       /* during BeginUpdate this is what is to be drawn again */
+            if (v && *v)
+                snprintf(t, sizeof t, "%s, BeginUpdate, to draw %d,%d to %d,%d", which_window(w), (*v)->rgnBBox.left, (*v)->rgnBBox.top,
+                         (*v)->rgnBBox.right, (*v)->rgnBBox.bottom);
+            else snprintf(t, sizeof t, "%s, BeginUpdate", which_window(w));
+            pm_trace("update", t);
+        }
         if (w == win) {
             RGBColor c;
             GrafPtr save;
@@ -717,19 +889,40 @@ static void handle(EventRecord *e) {
             SetPort(save);
         }
         EndUpdate(w);
+        in_update = 0;
+        pm_trace("call", "EndUpdate");
         if (w == win) redraw_after_system();
         break;
     }
-    case activateEvt:
+    case activateEvt: {
+        char t[100];
+        snprintf(t, sizeof t, "%s %s", which_window((WindowPtr)e->message), (e->modifiers & activeFlag) ? "activated" : "deactivated");
+        pm_trace("activate", t);
         if ((WindowPtr)e->message == win) {
             win_active = (e->modifiers & activeFlag) != 0;
             if (!win_active) { pm_cursor_show(); own_pointer = 0; }
             redraw_after_system();
         }
         break;
-    case osEvt: os_event(e); break;
-    case kHighLevelEvent: AEProcessAppleEvent(e); break;
-    default: break;
+    }
+    case osEvt: {
+        int kind = (int)((e->message >> 24) & 0xFF);
+        if (kind == SUSPEND_RESUME) pm_trace("os event", (e->message & RESUME_FLAG) ? "resume" : "suspend");
+        else if (kind == 0xFA) pm_trace_repeat("os event", "mouse moved");
+        else trace_long("os event", "kind %ld", kind, 0);
+        os_event(e);
+        break;
+    }
+    case kHighLevelEvent: {
+        char t[100];
+        unsigned long c = (unsigned long)e->message, id = ((unsigned long)(unsigned short)e->where.v << 16) | (unsigned short)e->where.h;
+        snprintf(t, sizeof t, "class %c%c%c%c, id %c%c%c%c", (int)(c >> 24), (int)(c >> 16) & 0xFF, (int)(c >> 8) & 0xFF, (int)c & 0xFF,
+                 (int)(id >> 24), (int)(id >> 16) & 0xFF, (int)(id >> 8) & 0xFF, (int)id & 0xFF);
+        pm_trace("high level", t);
+        AEProcessAppleEvent(e);
+        break;
+    }
+    default: trace_long("event", "what %ld", e->what, 0); break;
     }
 }
 
@@ -792,7 +985,10 @@ static void run(void) {
         if (WaitNextEvent(everyEvent, &e, need_frame ? 0 : 2, 0)) {
             /* every event that is waiting is handled before the next frame, which can take a while on a slow card */
             do handle(&e); while (running && WaitNextEvent(everyEvent, &e, 0, 0));
-        }
+        } else pm_evlog_null();
+        loop_tick = TickCount();
+        if (watch_started && !watch_on) { watch_on = 1; watch_arm(); }     /* the timer stopped while the loop did not come round */
+        watch_drain();
         poll_mouse();
         now = pf_now_ms();
         pm_conn_idle(now);
@@ -808,25 +1004,100 @@ static void run(void) {
                 pf_size(&w, &h, &scale);
                 pm_cursor_draw(cursor_shape, own_at.h, own_at.v, w, h);
             }
-            pm_gl_swap();
+            {
+                double s0 = pf_now_ms(), s1;
+                pm_gl_swap();
+                s1 = pf_now_ms();
+                if (counted && swap_end_ms >= 0) {
+                    double gap = s0 - swap_end_ms;
+                    gap_last = gap;
+                    if (gap < gap_min) gap_min = gap;
+                    if (gap > gap_max) gap_max = gap;
+                    if (gap < 17) swaps_quick++;           /* less than a tick after the one before */
+                }
+                if (counted && s1 - s0 > swap_long) swap_long = s1 - s0;
+                if (counted && s1 - s0 >= 33) swaps_waited++;   /* the swap took two ticks or more: it waited for the frame before it */
+                swap_end_ms = s1;
+            }
+            watch_after_swap();
             if (counted) {                         /* one swap, one frame */
                 perf_frames++;
                 perf_ms += microseconds() - t0;
             }
-            if (perf_on) {
-                pm_view v;
-                read_view(&v);
-                pm_watch_baseline(&watch, &v);     /* what the driver compares with, as a swap leaves it */
-            }
-        }
-        if (perf_on) {
-            pm_view v;
-            read_view(&v);
-            pm_watch_sample(&watch, &v, menu_is_down());
         }
         perf_tick(now);
         show_debug(now);
     }
+}
+
+/* ---- the screen's color depth ----
+ * OpenGL draws in thousands or millions of colors. When the main screen is at 256 colors or fewer, the program changes it to
+ * thousands of colors (or millions, if that is all the screen has) for as long as it runs, and puts back the depth it found
+ * when it quits. The depth it found is kept in the preferences while the screen is changed, so that a program that ended
+ * without putting it back puts it back at the end of its next run. HasDepth and SetDepth are found in InterfaceLib when the
+ * program starts. */
+static short (*p_has_depth)(GDHandle, short, short, short);
+static OSErr (*p_set_depth)(GDHandle, short, short, short);
+static int screen_was;                  /* the depth to put back at the end, or 0 */
+
+static int screen_bits(void) {
+    GDHandle gd = GetMainDevice();
+    return gd && (*gd)->gdPMap ? (*(*gd)->gdPMap)->pixelSize : 0;
+}
+
+static void screen_restore(void) {
+    char t[100];
+    if (!screen_was || !p_set_depth) return;
+    if (screen_bits() != screen_was) {
+        OSErr e = p_set_depth(GetMainDevice(), (short)screen_was, 1, 1);
+        snprintf(t, sizeof t, "put back %d-bit, %s", screen_was, e ? "it could not be" : "done");
+        pm_trace("screen", t);
+    }
+    screen_was = 0;
+    pf_store_set("screendepth", 0);
+}
+
+/* 1 when the screen can be drawn on; 0 after it said what to do */
+static int screen_ready(void) {
+    ConnectionID lib;
+    Ptr main_addr, where = 0;
+    SymClass cls;
+    Str255 err;
+    int bits = screen_bits(), want, has16 = 0, has32 = 0;
+    char v[8], t[100];
+    if (!GetSharedLibrary("\pInterfaceLib", kPowerPCArch, kReferenceCFrag, &lib, &main_addr, err)) {
+        if (!FindSymbol(lib, "\pHasDepth", &where, &cls) && where) p_has_depth = (short (*)(GDHandle, short, short, short))where;
+        where = 0;
+        if (!FindSymbol(lib, "\pSetDepth", &where, &cls) && where) p_set_depth = (OSErr (*)(GDHandle, short, short, short))where;
+    }
+    if (pf_store_get("screendepth", v, sizeof v) > 0) screen_was = atoi(v);      /* a run that did not put it back */
+    if (screen_was == bits) { screen_was = 0; pf_store_set("screendepth", 0); }
+    if (p_has_depth) {
+        has16 = p_has_depth(GetMainDevice(), 16, 1, 1) != 0;
+        has32 = p_has_depth(GetMainDevice(), 32, 1, 1) != 0;
+    }
+    want = pm_screen_plan(bits, has16 && p_set_depth, has32 && p_set_depth);
+    snprintf(t, sizeof t, "found %d-bit (%s); thousands %s, millions %s", bits, pm_screen_name(bits), has16 ? "possible" : "not possible",
+             has32 ? "possible" : "not possible");
+    pm_trace("screen", t);
+    if (want < 0) { alert(ALERT_ERROR, PM_NEEDS_COLORS, ""); return 0; }
+    if (want > 0) {
+        if (!screen_was) {
+            snprintf(v, sizeof v, "%d", bits);
+            pf_store_set("screendepth", v);
+            screen_was = bits;
+        }
+        if (p_set_depth(GetMainDevice(), (short)want, 1, 1) || screen_bits() < 16) {
+            pm_trace("screen", "the change to thousands of colors failed");
+            screen_restore();
+            alert(ALERT_ERROR, PM_NEEDS_COLORS, "");
+            return 0;
+        }
+        snprintf(t, sizeof t, "changed to %d-bit for this run", want);
+        pm_trace("screen", t);
+    }
+    pm_screen_text(screen_bits(), screen_was, screen_line, sizeof screen_line);
+    return 1;
 }
 
 int main(void) {
@@ -840,6 +1111,11 @@ int main(void) {
     InitDialogs(0);
     InitCursor();
     FlushEvents(everyEvent, 0);
+    /* The stack is what the system gives a program by default, about 32K, unless the program asks for more. Apple's
+     * software renderer and QuickDraw's drawing of TrueType text into an offscreen world, under the core's own drawing,
+     * go deeper than that, and a stack that runs over writes into the top of the heap. The heap's limit is moved down by
+     * 512K, which is the stack's room, before the heap is made as large as it can be. */
+    SetApplLimit(GetApplLimit() - STACK_ROOM);
     MaxApplZone();
     AEInstallEventHandler(kCoreEventClass, kAEQuitApplication, NewAEEventHandlerUPP(ae_quit), 0, false);
     AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, NewAEEventHandlerUPP(ae_ignore), 0, false);
@@ -847,6 +1123,7 @@ int main(void) {
     AEInstallEventHandler(kCoreEventClass, kAEPrintDocuments, NewAEEventHandlerUPP(ae_ignore), 0, false);
     pm_prefs_load();
     atexit(menubar_exit);
+    atexit(watch_stop);
     recover_menubar();
     {
         char v[8];
@@ -854,6 +1131,8 @@ int main(void) {
     }
     make_menus();
     if (!pm_gl_load()) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
+    atexit(screen_restore);
+    if (!screen_ready()) return 1;
     if (!pm_ot_start()) { alert(ALERT_ERROR, "Open Transport is not available on this Mac, so the program cannot reach a parlor.", ""); return 1; }
     pm_conn_init(&pm_ot, &events);
     /* a first launch connects to the public parlor; the address is stored only when the player chooses another */
@@ -870,12 +1149,17 @@ int main(void) {
         char v[8];
         if (pf_store_get("fullscreen", v, sizeof v) > 0 && v[0] == '1') set_fullscreen(1);     /* as it was left */
     }
+    pm_trace("start", PN_VERSION);
     run();
+    watch_stop();
     pm_cursor_show();
     show_menubar();                      /* the menu bar is back before the program ends, in full screen or not */
     pm_conn_close();
     pm_sound_stop();
     pm_gl_close();
+    screen_restore();
+    pm_trace("quit", "");
+    write_events();
     pm_ot_stop();
     return 0;
 }

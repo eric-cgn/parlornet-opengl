@@ -38,10 +38,52 @@ int pm_view_same(const pm_view *a, const pm_view *b);        /* 1 when the conte
 #define PM_WATCH_FRONT 1
 #define PM_WATCH_MENU 2
 #define PM_WATCH_REGION 4
-typedef struct { pm_view base; int have; long samples, front, menu, region, any; } pm_watch;
+#define PM_WATCH_IN_UPDATE 1             /* a flag of a look: the program was between BeginUpdate and EndUpdate */
+#define PM_WATCH_MS 30                   /* the driver looks every 30 ms */
+#define PM_WATCH_SHOWN_MS 50             /* and shows the window's own pixels when a difference lasts 50 ms */
+#define PM_WATCH_RUNS 32
+/* A run of looks that differed from the last swap: its first and last look in ticks, how many looks, what differed, the
+ * PM_WATCH_IN_UPDATE flag, the front window and the visible region at its first look, the front window at the swap, and the
+ * name of the program that was running at its first look. */
+typedef struct {
+    long start, end, looks, front, base_front;
+    int bits, flags;
+    short vis_size, vis_top, vis_left, vis_bottom, vis_right;
+    char app[20];
+} pm_watch_run;
+typedef struct {
+    pm_view base;
+    volatile int have;
+    long samples, any, front, menu, region, runs, shown, longest, last_tick;
+    int in;
+    pm_watch_run cur;
+    pm_watch_run done[PM_WATCH_RUNS];
+    volatile long done_n;                /* the runs that ended, written at interrupt time */
+    long read_n;                         /* the runs that the program has taken with pm_watch_next */
+} pm_watch;
 void pm_watch_baseline(pm_watch *w, const pm_view *v);       /* what a swap leaves as the thing to compare with */
-int pm_watch_sample(pm_watch *w, const pm_view *v, int menu_down);   /* the PM_WATCH_ bits that differ, and counts them */
-void pm_watch_text(const pm_watch *w, char *out, int size);
+/* One look, at tick: the PM_WATCH_ bits that differ. app is the running program's name as a Pascal string, or 0. */
+int pm_watch_look(pm_watch *w, const pm_view *v, int menu_down, long tick, int flags, const unsigned char *app);
+int pm_watch_next(pm_watch *w, pm_watch_run *out);           /* the oldest run not yet taken; 0 when there is none */
+void pm_watch_run_text(const pm_watch_run *r, char *out, int size);
+void pm_watch_text(const pm_watch *w, long now, char *out, int size);
+
+/* ---- the ring of events and calls ------------------------------------------------------------------------------ */
+void pm_evlog_clear(void);
+void pm_evlog_null(void);                                    /* a null event, which is only counted */
+void pm_evlog_add(long tick, const char *kind, const char *text);
+void pm_evlog_repeat(long tick, const char *kind, const char *text);   /* one more of the last line, when it is of this kind */
+long pm_evlog_count(void);                                   /* how many are kept, at most 300 */
+long pm_evlog_updates_within(long now, long window);         /* update events in the last window ticks */
+long pm_evlog_since_update(long now);                        /* ticks since the last update event, or -1 */
+long pm_evlog_text(char *out, long max);                     /* the kept lines as plain text, oldest first, with CR line ends */
+
+/* ---- the screen's color depth (screen.c) ---------------------------------------------------------------------- */
+const char *pm_screen_name(int bits);                        /* "256 colors", "thousands of colors" */
+int pm_screen_plan(int bits, int has16, int has32);          /* 0 keep it, 16 or 32 change to it, -1 it cannot be used */
+int pm_format_ok(long red, long green, long blue);           /* 1 when each color has at least 5 bits */
+void pm_screen_text(int bits, int was, char *out, int size); /* was: the depth before the program changed it, or 0 */
+#define PM_NEEDS_COLORS "ParlorNet Play needs thousands of colors. Open the Monitors control panel, choose Thousands, and start Play again."
 
 /* ---- timers --------------------------------------------------------------------------------------------------- */
 #define PM_TIMERS 128
@@ -96,6 +138,15 @@ const char *pm_conn_error(void);                    /* why the last connection f
 /* ---- characters ----------------------------------------------------------------------------------------------- */
 /* The Mac Roman code of a Unicode character, or -1 when Mac Roman has none. */
 int pm_macroman(unsigned code);
+/* The advance, in 64ths of the size, of a character that Mac Roman lacks and the glyph code draws by hand, or 0. */
+int pm_shape_advance(unsigned code);
+/* UTF-8 text as the Mac Roman that QuickDraw's text and the Toolbox's dialogs are in. A character that Mac Roman lacks
+ * becomes plain ASCII that stands for it, such as "x" for the multiplication sign, and a byte that is not valid UTF-8
+ * becomes "?". The room is size bytes with the NUL; the length is returned. */
+int pm_utf8_to_macroman(const char *in, char *out, int size);
+/* The core's own text is not UTF-8. It is printable ASCII and a few single bytes of its own (core/text.h), and a
+ * message that the platform gives the core is written the same way. */
+#define PM_ELLIPSIS "\x80"              /* TX_ELLIPSIS */
 /* Mac Roman to Unicode, for the text of an edit box. */
 unsigned pm_unicode(unsigned char mac);
 
