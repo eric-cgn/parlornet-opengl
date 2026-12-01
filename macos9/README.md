@@ -8,7 +8,7 @@ What it must fill in, from `core/platform.h`:
 
 - the window and its AGL context, the event loop, and `pf_size`, `pf_redraw` and `pf_timer`, which call the core's `pn_frame` and `pn_timer`;
 - the mouse and the keyboard, given to `pn_pointer`, `pn_wheel` and `pn_key`;
-- the connection over Open Transport to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`;
+- the connection over Open Transport to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`. The port wants the opening line `PARLORNET/1` first, and each line the program sends ends with the line ending that the opening chose;
 - storage in a preferences file, with `pf_store_get` and `pf_store_set`;
 - sound with the Sound Manager (`pf_sound`), and the glyphs drawn with QuickDraw into an offscreen GWorld (`pf_glyphs`);
 - typing, with `pf_text_begin`, `pf_text_place` and `pf_text_end` calling `pn_text`;

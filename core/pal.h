@@ -1,4 +1,4 @@
-/* ParlorNet Play's core: the Grid Words and Rummy Tile colors. A player's choice is kept with their account (PRF
+/* ParlorNet Play's core: the Grid Words and Rummy Tile colors. A player's choice is kept with their account (PREFS
  * gwcolors and rtcolors) as a preset's id or "custom:" and seven colors. The presets come from the parlor where the
  * platform can fetch its files (palette.json and rummytile-colours.json); elsewhere only the default and the
  * player's own colors are offered. The colors worked out from the seven (the grid, the labels' ink and others) use
@@ -21,7 +21,7 @@ typedef struct { unsigned table, tile, ink, r, b, k, y, tray, mark; } rt_pal;
 
 void pal_start(void);
 void pal_fetched(int id, const char *body, int n);
-/* the account's value (PRF), "" for none */
+/* the account's value (PREFS), "" for none */
 void pal_gw_set(const char *value);
 void pal_rt_set(const char *value);
 const gw_pal *pal_gw(void);

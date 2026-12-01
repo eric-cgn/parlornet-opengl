@@ -1,5 +1,5 @@
-/* ParlorNet Play's core: reading the server's lists. Tables (LST, TAB and CLIENT lines), turns (TRN and FEED, TRN
- * and TRX lines), the leaderboard (TOP) and a profile (PFL), and a turn's program and machine in words. */
+/* ParlorNet Play's core: reading the server's lists. Tables (LIST, TABLE and CLIENT lines), turns (the TURN events of FEED and EVENTS),
+ * the leaderboard (TOP) and a profile (PROFILE), and a turn's program and machine in words. */
 #ifndef PN_LISTS_H
 #define PN_LISTS_H
 
@@ -14,12 +14,12 @@ typedef struct {
     int bot[LST_SEATS];
     char client[LST_SEATS][80];         /* what each seated player plays with, "with ... on ..." */
 } lst_table;
-/* the tables of an LST reply; *more the tables not listed */
+/* the tables of a LIST reply; *more the tables not listed */
 int lst_parse_tables(const pn_reply *r, lst_table *out, int max, int *more);
 int lst_parse_table(const char *line, lst_table *t);
 
 typedef struct {
-    char tid[12], at[24], name[16], key[24], move[80], prog[48], mach[48];
+    char tid[12], at[24], name[16], key[24], move[80], prog[48], mach[48];   /* key: the game, which a TURN event does not say */
     long seq;
     int seat;
 } lst_turn;
@@ -39,7 +39,7 @@ typedef struct {
 } lst_profile;
 void lst_parse_profile(const pn_reply *r, lst_profile *p);
 
-/* "CLIENT seat text" -> the seat and the text, or -1 for any other line and for a CLIENT with no text */
+/* the line CLIENT seat text -> the seat and the text, or -1 for any other line and for a CLIENT with no text */
 int lst_client(const char *line, char *text, int size);
 /* a turn's program and machine as the classic pages say them: "with the Outland Gateway on a Macintosh", "with
  * ParlorNet Play in Firefox 132 on macOS", or "" when neither is known */

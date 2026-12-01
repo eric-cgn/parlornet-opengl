@@ -34,9 +34,28 @@ int pn_starts(const char *s, const char *prefix) {
     return 1;
 }
 
-int pn_ok(const pn_reply *r) { return pn_starts(r->final, "OK"); }
+int pn_is(const char *line, const char *word) {
+    while (*word) if (*line++ != *word++) return 0;
+    return *line == 0 || *line == '\t';
+}
 
-static int final_line(const char *s) { return pn_starts(s, "OK") || pn_starts(s, "ERR") || pn_starts(s, "ASK"); }
+int pn_ok(const pn_reply *r) { return pn_is(r->final, "OK") || pn_is(r->final, "MORE"); }
+
+int pn_field(const char *line, int i, char *out, int size) {
+    const char *p = line;
+    int o = 0;
+    out[0] = 0;
+    while (i > 0) {
+        while (*p && *p != '\t') p++;
+        if (!*p) return 0;
+        p++; i--;
+    }
+    while (*p && *p != '\t' && o < size - 1) out[o++] = *p++;
+    out[o] = 0;
+    return 1;
+}
+
+static int final_line(const char *s) { return pn_is(s, "OK") || pn_is(s, "ERROR") || pn_is(s, "ASK") || pn_is(s, "MORE"); }
 
 static void deliver(const char *final) {
     pn_reply r;
@@ -85,7 +104,7 @@ void pn_proto_feed(const char *bytes, int n) {
 }
 
 void pn_proto_closed(void) {
-    while (qn) { drop_lines(); deliver("ERR CLOSED the connection closed"); }
+    while (qn) { drop_lines(); deliver("ERROR\tCLOSED\tthe connection closed"); }
     have_greeting = 0;
 }
 
@@ -93,12 +112,18 @@ const char *pn_proto_greeting(void) { return have_greeting ? greeting : 0; }
 
 int pn_proto_waiting(void) { return qn; }
 
-void pn_clean(const char *in, char *out, int size) {
+/* Printable ASCII only. A TAB is kept when it separates fields, and becomes four spaces in typed text. */
+static void clean_to(const char *in, char *out, int size, int keep_tab) {
     int o = 0;
     const unsigned char *s = (const unsigned char *)in;
     while (*s && o < size - 1) {
         unsigned char c = *s++;
         if (c >= 0x20 && c < 0x7f) { out[o++] = (char)c; continue; }
+        if (c == '\t') {
+            if (keep_tab) out[o++] = '\t';
+            else { int k; for (k = 0; k < 4 && o < size - 1; k++) out[o++] = ' '; }
+            continue;
+        }
         /* UTF-8 curly quotes (E2 80 98/99/9C/9D) become plain ones; other bytes outside ASCII are dropped */
         if (c == 0xE2 && s[0] == 0x80 && (s[1] == 0x98 || s[1] == 0x99)) { out[o++] = '\''; s += 2; continue; }
         if (c == 0xE2 && s[0] == 0x80 && (s[1] == 0x9C || s[1] == 0x9D)) { out[o++] = '"'; s += 2; continue; }
@@ -106,13 +131,17 @@ void pn_clean(const char *in, char *out, int size) {
     out[o] = 0;
 }
 
+void pn_clean(const char *in, char *out, int size) { clean_to(in, out, size, 0); }
+
+static void refuse(pn_reply_fn fn, void *ctx, const char *final) {
+    if (fn) { pn_reply r; r.n = 0; r.lines = 0; r.final = final; fn(ctx, &r); }
+}
+
 int pn_req(const char *line, pn_reply_fn fn, void *ctx) {
-    char clean[PN_LINE_MAX + 1];
-    pn_clean(line, clean, sizeof clean);
-    if (!pf_conn_open_now() || qn == QMAX) {
-        if (fn) { pn_reply r; r.n = 0; r.lines = 0; r.final = "ERR CLOSED not connected"; fn(ctx, &r); }
-        return -1;
-    }
+    char clean[PN_LINE_MAX + 2];
+    clean_to(line, clean, sizeof clean, 1);
+    if (strlen(clean) > PN_LINE_MAX) { refuse(fn, ctx, "ERROR\tTOOLONG\tThat is too long to send."); return -1; }
+    if (!pf_conn_open_now() || qn == QMAX) { refuse(fn, ctx, "ERROR\tCLOSED\tnot connected"); return -1; }
     q[(qhead + qn) % QMAX].fn = fn;
     q[(qhead + qn) % QMAX].ctx = ctx;
     qn++;
@@ -120,18 +149,22 @@ int pn_req(const char *line, pn_reply_fn fn, void *ctx) {
     return 0;
 }
 
+int pn_err_is(const char *final, const char *code) {
+    char c[32];
+    return pn_is(final, "ERROR") && pn_field(final, 1, c, sizeof c) && strcmp(c, code) == 0;
+}
+
 void pn_err_text(const char *final, char *out, int size) {
-    const char *s = final;
-    int sp = 0, o = 0;
-    /* skip "ERR CODE " and a "wait=n " after it */
-    while (*s && sp < 2) { if (*s == ' ') sp++; s++; }
+    char code[32], text[160];
+    const char *s;
+    int o = 0;
+    pn_field(final, 1, code, sizeof code);
+    pn_field(final, 2, text, sizeof text);
+    s = text;
+    /* the seconds to wait come first, as "wait=5 too many requests" */
     if (pn_starts(s, "wait=")) { while (*s && *s != ' ') s++; if (*s) s++; }
     if (!*s) {
-        /* no words: the code itself */
-        s = final;
-        while (*s && *s != ' ') s++;
-        if (*s) s++;
-        while (*s && *s != ' ' && o < size - 1) out[o++] = *s++;
+        while (code[o] && o < size - 1) { out[o] = code[o]; o++; }
         out[o] = 0;
         if (!o && size > 5) strcpy(out, "Error");
         return;

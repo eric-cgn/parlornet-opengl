@@ -19,7 +19,57 @@ static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 static int press(const char *label);
-static void feed(const char *s) { pn_conn_bytes(s, (int)strlen(s)); }
+/* Text as the server sends it. The fields of a line are written with spaces here and go out as TABs, except for the
+ * text a field holds with spaces of its own: the text of an S, INFO or TEXT line, the words of a CLIENT line, the
+ * text of an ERROR and of a CHATMODE phrase, and the text of a CHAT event. A line that has a TAB already is sent as it is. */
+static int keep_after(const char *l) {
+    s_words w;
+    s_split_sp(&w, l);
+    if (!strcmp(s_word(&w, 0), "S") || !strcmp(s_word(&w, 0), "INFO") || !strcmp(s_word(&w, 0), "TEXT")) return 1;
+    if (!strcmp(s_word(&w, 0), "CLIENT") || !strcmp(s_word(&w, 0), "ERROR")) return 2;
+    if (!strcmp(s_word(&w, 0), "CHATMODE") && s_isnum(s_word(&w, 1))) return 2;
+    if (!strcmp(s_word(&w, 0), "PREF")) return 2;
+    if (!strcmp(s_word(&w, 0), "EVENT") && !strcmp(s_word(&w, 3), "CHAT")) return 5;
+    return 99;
+}
+static void tabify(const char *in, char *out) {
+    while (*in) {
+        const char *e = strchr(in, '\n');
+        char line[300];
+        int n = e ? (int)(e - in) : (int)strlen(in), k, o = 0, i;
+        memcpy(line, in, (size_t)n);
+        line[n] = 0;
+        if (strchr(line, '\t')) { memcpy(out, line, (size_t)n); o = n; }
+        else {
+            /* the first word of an S line, say, is cut off from its text at the first space only */
+            k = keep_after(line);
+            for (i = 0; i < n; i++) {
+                if (line[i] == ' ' && k > 0) { out[o++] = '\t'; k--; }
+                else out[o++] = line[i];
+            }
+        }
+        out += o;
+        in += n;
+        if (*in == '\n') { *out++ = '\n'; in++; }
+    }
+    *out = 0;
+}
+static void feed(const char *s) {
+    static char t[20000];
+    tabify(s, t);
+    pn_conn_bytes(t, (int)strlen(t));
+}
+/* a board as the server sends it: the event line that names its lines, and the lines */
+static void feed_board(int tid, int seq, const char *body, const char *final) {
+    char head[48], rest[4000];
+    int n = 0;
+    const char *p;
+    for (p = body; *p; p++) if (*p == '\n') n++;
+    s_fmt(head, sizeof head, "EVENT\t%d\t%d\tBOARD\t%d\n", tid, seq, n);
+    feed(head);
+    s_fmt(rest, sizeof rest, "%s%s", body, final);
+    feed(rest);
+}
 static int sent(const char *line) { int i; for (i = 0; i < np_nsent; i++) if (!strcmp(np_sent[i], line)) return i + 1; return 0; }
 
 static void strings(void) {
@@ -29,17 +79,22 @@ static void strings(void) {
     CHECK(!strcmp(b, "ann has -12 x"));
     s_fmt(b, 8, "%s", "a long line");
     CHECK(!strcmp(b, "a long "));
-    s_split(&w, "TAB 4 reversi/1 standard");
+    s_split(&w, "TABLE\t4\treversi/1\tstandard");
     CHECK(w.n == 4 && !strcmp(w.w[2], "reversi/1") && !strcmp(s_word(&w, 9), ""));
     s_rest(&w, 1, b, sizeof b);
     CHECK(!strcmp(b, "4 reversi/1 standard"));
+    /* a field keeps its spaces, and an empty one is a field */
+    s_split(&w, "ASK\tagree\tType yes to agree\t\tsecret");
+    CHECK(w.n == 5 && !strcmp(w.w[2], "Type yes to agree") && !strcmp(w.w[3], "") && !strcmp(w.w[4], "secret"));
+    s_split_sp(&w, "  from 3  to 4 ");
+    CHECK(w.n == 4 && !strcmp(w.w[2], "to"));
     CHECK(s_ieq("Ann", "aNN") && !s_ieq("ann", "anne"));
 }
 
 static void lists(void) {
     lst_table t;
     char v[120];
-    CHECK(lst_parse_table("TAB 4 reversi/1 standard 1/2 open ann,- turn=86400 bot=0 vis=private", &t));
+    CHECK(lst_parse_table("TABLE\t4\treversi/1\tstandard\t1/2\topen\tann,-\tturn=86400\tbot=0\tvis=private", &t));
     CHECK(!strcmp(t.id, "4") && t.filled == 1 && t.seats == 2 && !strcmp(t.seated[0], "ann") && !strcmp(t.seated[1], "-"));
     CHECK(t.turn == 86400 && t.bot[0] && t.nbots == 1 && !t.pub);
     lst_via("ParlorNet Play in Firefox 132", "macOS", v, sizeof v);
@@ -50,8 +105,20 @@ static void lists(void) {
     CHECK(!strcmp(v, "on an Apple IIe"));
     lst_via("", "iMac G3", v, sizeof v);
     CHECK(!strcmp(v, "on an iMac G3"));
-    CHECK(lst_client("CLIENT 1 with GameMaster 1.0 on a Macintosh Plus", v, sizeof v) == 1 && !strcmp(v, "with GameMaster 1.0 on a Macintosh Plus"));
-    CHECK(lst_client("CLIENT 1", v, sizeof v) == -1);
+    CHECK(lst_client("CLIENT\t1\twith GameMaster 1.0 on a Macintosh Plus", v, sizeof v) == 1 && !strcmp(v, "with GameMaster 1.0 on a Macintosh Plus"));
+    CHECK(lst_client("CLIENT\t1", v, sizeof v) == -1);
+    {
+        /* a reply of TURN events: the record's fields and then its body, and the game is not named */
+        const char *lines[6] = {"EVENT\t5\t24\tTURN\t1\tbob\t2026-11-30T14:21:05Z\t3", "MOVE\tsowed pit 5", "PROG\tParlorNet 2.0 C64", "MACH\tCommodore 64",
+                                "EVENT\t6\t7\tTURN\t0\tann\t2026-11-30T14:22:05Z\t1", "MOVE\tplayed g5"};
+        pn_reply r;
+        lst_turn tn[4];
+        r.n = 6; r.lines = lines; r.final = "OK\t2";
+        CHECK(lst_parse_turns(&r, tn, 4) == 2);
+        CHECK(!strcmp(tn[0].tid, "5") && tn[0].seq == 24 && !strcmp(tn[0].name, "bob") && !strcmp(tn[0].move, "sowed pit 5"));
+        CHECK(!strcmp(tn[0].prog, "ParlorNet 2.0 C64") && !strcmp(tn[0].mach, "Commodore 64") && !tn[0].key[0]);
+        CHECK(!strcmp(tn[1].name, "ann") && !strcmp(tn[1].move, "played g5") && !tn[1].prog[0]);
+    }
 }
 
 static void colors(void) {
@@ -80,8 +147,8 @@ static void colors(void) {
     CHECK(!strcmp(v, "mono"));
 }
 
-/* Connecting: CLI and MOTD go first, and SES only after their replies, since the Play extension answers SES
- * itself, ahead of the core's replies. */
+/* Connecting: IDENTIFY and GET motd go first, and SESSION only after their replies, since the Play extension answers
+ * SESSION itself, ahead of the core's replies. */
 static void plain_link(void);
 static void connecting(void) {
     np_feats = PF_SESSION | PF_LINKS;
@@ -89,25 +156,25 @@ static void connecting(void) {
     strcpy(np_terms, "http://example.test:6500/terms.htm");
     np_nsent = 0;
     pn_start();
-    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
-    CHECK(sent("CAN text,secret,yn,info,more") == 1);     /* first: what the sign-in steps may be */
-    CHECK(sent("CLI PROG ParlorNet Play") && sent("MOTD"));
-    CHECK(!strcmp(A.terms, "http://example.test:6500/terms.htm"));
-    CHECK(!sent("SES"));
-    feed("OK\nOK\nMOTD Hello.\nMOTD     indented   line\nMOTD\nMOTD   +-----+\nOK\n");
-    CHECK(sent("SES") > sent("MOTD"));
+    feed("PARLORNET/1\ttest\tAUTH=password\tSIGNUP=password\tLABEL=Your word\n");
+    CHECK(sent("IDENTIFY\tPROGRAM\tParlorNet Play") == 1);
+    CHECK(sent("GET\tmotd") == 2);
+    CHECK(!strcmp(A.terms, "http://example.test:6500/terms.htm") && !strcmp(A.cred_label, "Your word"));
+    CHECK(!sent("SESSION"));
+    feed("OK\nTEXT Hello.\nTEXT     indented   line\nTEXT\nTEXT   +-----+\nOK\n");
+    CHECK(sent("SESSION") > sent("GET\tmotd"));
     CHECK(!strcmp(A.motd, "Hello.\n    indented   line\n\n  +-----+") && A.server[0] == 't');     /* the spaces stay where the operator put them */
-    feed("ERR NOSESSION no session to resume\n");
+    feed("ERROR NOSESSION no session to resume\n");
     CHECK(A.screen == SC_SIGNIN);
     /* the password typed with the name answers the server's question for it */
     np_nsent = 0;
     pn_cred_submit("ann", "Swordfish 1997");
-    CHECK(sent("USER ann"));
-    feed("ASK password Password secret cred\n");
-    CHECK(sent("AUT password Swordfish 1997"));
-    feed("HND abc\nOK -\n");
-    CHECK(!strcmp(A.me, "ann") && sent("GAM") && sent("PRF GET gwcolors"));
-    feed("GAM reversi/1 standard Reversi 2 2\nOK\nOK\nPRF bghome left\nOK\nOK\nTIM 5 2026-11-24T21:05:33Z left=unl\nOK\nOK\n");
+    CHECK(sent("SIGNIN\tann\tcaps=tsyim"));
+    feed("ASK\tpassword\tPassword\tsecret\tcred\n");
+    CHECK(sent("ANSWER\tpassword\tSwordfish 1997"));
+    feed("HANDLE abc\nOK -\n");
+    CHECK(!strcmp(A.me, "ann") && sent("GAMES") && sent("PREFS\tGET\tgwcolors"));
+    feed("GAME\treversi/1\tstandard\tReversi\t2\t2\t\nOK\nOK\nPREF bghome left\nOK\nOK\nTIME 5 2026-11-24T21:05:33Z left=unl\nOK\nOK\n");
     CHECK(A.ngam == 1 && !strcmp(app_game_name("reversi/1"), "Reversi") && A.bg_left);
     CHECK(A.screen == SC_LOBBY);
     {
@@ -161,24 +228,24 @@ static void agreement(void) {
     pn_frame();
     np_nsent = 0;
     pn_cred_submit("cy", "Swordfish 1997");
-    CHECK(sent("USER cy"));
-    feed("INF You must be 13 or older and agree\nINF to the terms and privacy statement.\nINF You can read them at:\nINF https://games.example.org/terms.htm\nASK agree Type_yes_to_agree,_or_show\n");
+    CHECK(sent("SIGNIN\tcy\tcaps=tsyim"));
+    feed("INFO You must be 13 or older and agree\nINFO to the terms and privacy statement.\nINFO You can read them at:\nINFO https://games.example.org/terms.htm\nASK\tagree\tType yes to agree, or show\n");
     pn_frame();
-    CHECK(strstr(auth_info(), lines) != 0);                 /* each INF line stays a line of its own */
+    CHECK(strstr(auth_info(), lines) != 0);                 /* each INFO line stays a line of its own */
     /* a wrong answer is asked again, and a question that comes with no lines keeps the ones it had */
     np_nsent = 0;
     CHECK(press("Type yes to agree, or show"));
     pn_text("maybe", 5);
     CHECK(press("Continue"));
-    CHECK(sent("AUT agree maybe"));
-    feed("ASK agree Type_yes_to_agree,_or_show\n");
+    CHECK(sent("ANSWER\tagree\tmaybe"));
+    feed("ASK\tagree\tType yes to agree, or show\n");
     pn_frame();
     CHECK(strstr(auth_info(), lines) != 0);
     /* the terms are read through show, in a window that scrolls, and the question is still there after it */
     np_nsent = 0;
     CHECK(press("Read the terms"));
-    CHECK(sent("AUT agree show"));
-    feed("TXT Terms of use\nTXT\nTXT This server keeps sign-up emails.\nINF You must be 13 or older and agree\nINF to the terms and privacy statement.\nASK agree Type_yes_to_agree,_or_show\n");
+    CHECK(sent("ANSWER\tagree\tshow"));
+    feed("TEXT Terms of use\nTEXT\nTEXT This server keeps sign-up emails.\nINFO You must be 13 or older and agree\nINFO to the terms and privacy statement.\nASK\tagree\tType yes to agree, or show\n");
     pn_frame();
     CHECK(app_text_is_open());
     pn_key(PN_K_ESC, 0, 0);                              /* the typing in the question's box, then the window */
@@ -192,9 +259,9 @@ static void agreement(void) {
 
 /* A Backgammon table: Enter rolls at the start of a turn, never ends a turn while a step is left, and is Done once
  * nothing is left to play. */
-static const char *VIEW_ROLL = "V 7 4\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\nOK\n";
-static const char *VIEW_MOVE = "V 7 5\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nD 5 2\nDR 5 2\nM 13-8\nM 13-11\nOK\n";
-static const char *VIEW_DONE = "V 7 7\nP 1 -2 0 0 0 1 5 0 3 0 0 0 0 -4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nDR 5 2\nOK\n";
+static const char *BODY_ROLL = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\n";
+static const char *BODY_MOVE = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nD 5 2\nDR 5 2\nM 13-8\nM 13-11\n";
+static const char *BODY_DONE = "P 1 -2 0 0 0 1 5 0 3 0 0 0 0 -4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nDR 5 2\n";
 static void table(void) {
     feed("OK\nOK\nOK\nOK\nOK\n");        /* the lobby's lists: tables, invitations, who is online, turns, scores */
     CHECK(pn_proto_waiting() == 0);
@@ -207,26 +274,21 @@ static void table(void) {
     np_now = 100000;
     np_nsent = 0;
     app_go("#/table/7");
-    CHECK(sent("LST"));
-    feed("TAB 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
-    CHECK(sent("CHL"));
-    feed("CHL MODE open\nOK 0\n");              /* what players may say, asked for at every table */
-    CHECK(sent("VUE 7 GMTC") && !sent("SEE 7"));
-    feed(VIEW_ROLL);
-    CHECK(sent("SIN 7 0"));
-    feed("OK\n");
-    CHECK(sent("NOTE 7") && sent("TRN 7 0"));
-    /* the history is read: the table and its view are asked for again, in case it changed while it opened */
-    feed("TAB 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
-    feed(VIEW_ROLL);
-    feed("OK\nOK\n");                      /* no notes, no turns */
+    CHECK(sent("LIST\ttable=7"));
+    feed("TABLE 7 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    CHECK(sent("CHATMODE"));
+    feed("CHATMODE MODE open\nOK 0\n");              /* what players may say, asked for at every table */
+    CHECK(sent("EVENTS\t7\t0\tkinds=*\tflags=MC") && !sent("WATCH\t7"));
+    /* the table's own number is the last event it has: 5, with the board as of that event */
+    feed("EVENT 7 1 JOIN 0 ann\nEVENT 7 2 JOIN 1 bot\nEVENT 7 3 START\nEVENT 7 4 NEXT 0\n");
+    feed_board(7, 5, BODY_ROLL, "OK 5\n");
     CHECK(pn_proto_waiting() == 0);
     pn_frame();
     np_nsent = 0;
     pn_key(PN_K_ENTER, 0, 0);
-    CHECK(sent("MOV 7 roll"));
-    feed("EVT 7 5 ROLL 0 5 2\nOK\n");
-    feed(VIEW_MOVE);
+    CHECK(sent("MOVE\t7\t@5/*/MC\troll"));
+    feed("EVENT 7 6 ROLL 0 5 2\n");
+    feed_board(7, 7, BODY_MOVE, "OK 7\n");
     pn_frame();
     /* a step is left: Enter does nothing final, and with no checker picked it moves nothing either */
     np_nsent = 0;
@@ -237,17 +299,17 @@ static void table(void) {
     pn_key(PN_K_RIGHT, 0, 0);
     pn_key(PN_K_ENTER, 0, 0);
     pn_key(PN_K_ENTER, 0, 0);
-    CHECK(sent("MOV 7 13-8"));
-    feed("EVT 7 6 STEP 0 13 8\nOK done\n");
-    feed(VIEW_DONE);
-    np_now += 2000;                        /* the step's checker lands, and the view that waited for it is taken */
+    CHECK(sent("MOVE\t7\t@7/*/MC\t13-8"));
+    feed("EVENT 7 8 STEP 0 13 8\n");
+    feed_board(7, 9, BODY_DONE, "OK done 9\n");
+    np_now += 2000;                        /* the step's checker lands, and the board that waited for it is taken */
     pn_frame();
     pn_frame();
     np_nsent = 0;
     pn_key(PN_K_ENTER, 0, 0);
-    CHECK(sent("END 7"));
-    feed("EVT 7 8 TURN 1\nOK\n");
-    feed("V 7 8\nW 1\nQ roll\nOK\n");
+    CHECK(sent("END\t7\t@9/*/MC"));
+    feed("EVENT 7 10 NEXT 1\n");
+    feed_board(7, 11, "W 1\nQ roll\n", "OK 11\n");
     CHECK(gl_errors == 0);
 }
 
@@ -281,8 +343,8 @@ static void chat_commands(void) {
     pn_text("/report he was rude", 19);
     pn_key(PN_K_ENTER, 0, 1);
     pn_frame();
-    CHECK(sent("CMD 7 /report he was rude") && !sent("CHT 7 /report he was rude"));
-    feed("INF Your report was sent.\nOK\n");
+    CHECK(sent("COMMAND\t7\t/report he was rude") && !sent("CHAT\t7\t/report he was rude"));
+    feed("INFO Your report was sent.\nOK\n");
     pn_frame();
     while (pn_proto_waiting()) feed("OK\n");
     /* a plain line is said, and a slash line is run */
@@ -290,13 +352,13 @@ static void chat_commands(void) {
     pn_text("/resign", 7);
     pn_key(PN_K_ENTER, 0, 1);
     pn_frame();
-    CHECK(sent("CMD 7 /resign"));
-    feed("DLG resign 7\nINF Resign this game? bot wins. Leaving the table never resigns.\nOK\n");
+    CHECK(sent("COMMAND\t7\t/resign"));
+    feed("DIALOG resign 7\nINFO Resign this game? bot wins. Leaving the table never resigns.\nOK\n");
     pn_frame();
     CHECK(app_modal_open());
     np_nsent = 0;
     CHECK(press("Yes"));
-    CHECK(sent("CMD 7 YES /resign"));
+    CHECK(sent("COMMAND\t7\tYES\t/resign"));
     while (pn_proto_waiting()) feed("OK\n");
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
@@ -331,25 +393,82 @@ static void table_fills_while_opening(void) {
     while (pn_proto_waiting()) feed("OK\n");
     np_nsent = 0;
     app_go("#/table/9");
-    feed("TAB 9 backgammon/1 standard 1/2 open ann,- turn=86400 bot=0\nOK\n");
-    feed("CHL MODE open\nOK 0\n");
-    CHECK(sent("VUE 9 GMTC"));
-    feed("V 9 3\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Waiting for players\nOK\n");
-    CHECK(sent("SIN 9 0") && !tb_started());
+    feed("TABLE 9 backgammon/1 standard 1/2 open ann,- turn=86400 bot=0\nOK\n");
+    feed("CHATMODE MODE open\nOK 0\n");
+    CHECK(sent("EVENTS\t9\t0\tkinds=*\tflags=MC"));
+    /* a waiting table has its static data and no board yet */
+    feed("EVENT 9 1 RULES 1\nBRD 24\nEVENT 9 2 JOIN 0 ann\nOK 2\n");
+    CHECK(!tb_started());
     np_nsent = 0;
-    feed("EVT 9 1 JOIN 1 bot\nEVT 9 2 START\nOK\n");
-    CHECK(count_sent("LST") == 1 && sent("VUE 9 GMTC"));     /* the history changed the table: it is read again */
-    feed("TAB 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
-    feed("V 9 4\nP 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\nCA 1 0\nOK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t2\tkinds=*\tflags=MC") && count_sent("LIST\ttable=9") == 1);
+    feed("EVENT 9 3 JOIN 1 bot\nEVENT 9 4 START\nEVENT 9 5 NEXT 1\n");
+    feed_board(9, 6, "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 1\nQ roll\nS bot to move\n", "OK 6\n");
+    CHECK(count_sent("LIST\ttable=9") == 2);     /* the events changed the table: it is read again */
+    feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
     np_now += 2000;
     pn_frame();
     pn_frame();
     CHECK(tb_started());
-    /* a refusal of an invitation reads the table again, as a waiting table does every second */
+    /* a table that is playing is not read again every second, as a waiting one is */
     np_nsent = 0;
     pn_timer(T_POLL);
-    CHECK(count_sent("LST") == 0);
+    CHECK(count_sent("LIST\ttable=9") == 0 && sent("EVENTS\t9\t6\tkinds=*\tflags=MC"));
     while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
+/* A reply with a gap, or with a body that is cut short, lost a line: none of it is taken, and the next request
+ * names the same number again. Events already taken are not taken twice. */
+static void lost_lines(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t6\tkinds=*\tflags=MC"));
+    feed("EVENT 9 8 CHAT 1 hello\nOK 8\n");                       /* event 7 is missing */
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t6\tkinds=*\tflags=MC"));
+    feed("EVENT 9 7 CHAT 1 hello\nEVENT 9 8 BOARD 3\nW 0\nOK 8\n");  /* a body of three lines, with one */
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t6\tkinds=*\tflags=MC"));
+    /* a run of placeholders is one line, and events already seen are skipped */
+    feed("EVENT 9 7..8 -\nEVENT 9 9 CHAT 1 hi\nOK 9\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t9\tkinds=*\tflags=MC"));
+    feed("EVENT 9 9 CHAT 1 hi\nOK 9\n");                          /* an old reply that came late */
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t9\tkinds=*\tflags=MC"));
+    feed("OK 9\n");
+    /* an event that is a placeholder in the middle of the reply */
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    feed("EVENT 9 10 CHAT 0 one\nEVENT 9 11..12 -\nEVENT 9 13 CHAT 0 two\nOK 13\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t13\tkinds=*\tflags=MC"));
+    feed("OK 13\n");
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 5000;
+    pn_frame();
+    CHECK(tb_events_waiting() == 0);
+    /* the lines that were said are in the table talk, which counted them while it was closed */
+    CHECK(press("Table talk, new messages"));
+    pn_frame();
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
     CHECK(gl_errors == 0);
 }
 
@@ -357,17 +476,16 @@ static void table_fills_while_opening(void) {
  * that follows waits for the last of them, so the turn never jumps to its result. */
 static void opponent_turn(void) {
     while (pn_proto_waiting()) feed("OK\n");
-    CHECK(bg_event_ms("STEP 1 24 18", 0) == 480 && bg_event_ms("STEP 0 24 18", 0) == 0);    /* the other player's step takes time, our own none */
-    CHECK(bg_event_ms("STEP 1 24 18", 6) < 480 && bg_event_ms("STEP 1 24 18", 12) == 0);    /* a backlog is played faster, then not shown */
-    CHECK(bg_event_ms("ROLL 1 3 1", 0) > 1000 && bg_event_ms("ROLL 1 3 1", 9) == 0);
+    CHECK(bg_event_ms("STEP\t1\t24\t18", 0) == 480 && bg_event_ms("STEP\t0\t24\t18", 0) == 0);    /* the other player's step takes time, our own none */
+    CHECK(bg_event_ms("STEP\t1\t24\t18", 6) < 480 && bg_event_ms("STEP\t1\t24\t18", 12) == 0);    /* a backlog is played faster, then not shown */
+    CHECK(bg_event_ms("ROLL\t1\t3\t1", 0) > 1000 && bg_event_ms("ROLL\t1\t3\t1", 9) == 0);
     np_nsent = 0;
     np_now += 1000;
     pn_timer(T_POLL);
-    CHECK(sent("SIN 9"));
-    feed("EVT 9 10 ROLL 1 3 1\nEVT 9 11 STEP 1 1 4\nEVT 9 12 STEP 1 1 2\nEVT 9 13 TURN 0\nOK\n");
+    CHECK(sent("EVENTS\t9\t13\tkinds=*\tflags=MC"));
+    feed("EVENT 9 14 ROLL 1 3 1\nEVENT 9 15 STEP 1 1 4\nEVENT 9 16 STEP 1 1 2\nEVENT 9 17 NEXT 0\n");
+    feed_board(9, 18, "P 1 -1 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\nCA 1 0\n", "OK 18\n");
     CHECK(tb_events_waiting() == 4);
-    feed("OK\n");                                         /* the turns, asked for first */
-    feed("V 9 9\nP 1 -1 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\nCA 1 0\nOK\n");
     pn_frame();                                         /* the roll */
     CHECK(tb_events_waiting() == 3 && !tb_my_turn());
     np_now += 600;
@@ -383,19 +501,19 @@ static void opponent_turn(void) {
     pn_frame();                                         /* the turn passes, and the view that waited is taken */
     CHECK(tb_events_waiting() == 0 && tb_my_turn());
     while (pn_proto_waiting()) feed("OK\n");
-    /* the end of the game is announced after the last step is played and the view that follows it is in */
+    /* the end of the game is announced after the last step is played and the board that follows it is in */
     np_nsent = 0;
     np_now += 1000;
     pn_timer(T_POLL);
-    feed("EVT 9 14 STEP 1 1 3\nEVT 9 15 END win 1 1 single\nOK\n");
-    feed("OK\n");                                         /* the turns */
-    feed("TAB 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");    /* the end changes the table */
+    feed("EVENT 9 19 STEP 1 1 3\nEVENT 9 20 END win 1 1 single\n");
+    feed_board(9, 21, "P 1 0 0 -1 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW -\nQ over\nS Game over: bot wins\n", "OK 21\n");
+    feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");    /* the end changes the table */
     pn_frame();                                         /* the step */
     CHECK(tb_events_waiting() == 1 && !tb_over());
     np_now += 500;
-    pn_frame();                                         /* the end is reached, but the view after it is not in yet */
-    CHECK(tb_events_waiting() == 0 && !tb_over());
-    feed("V 9 10\nP 1 0 0 -1 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW -\nQ over\nS Game over: bot wins\nOK\n");
+    pn_frame();                                         /* the end is reached, with the board after it waiting */
+    CHECK(tb_events_waiting() == 0);
+    np_now += 2000;
     pn_frame();
     pn_frame();
     CHECK(tb_over());
@@ -404,12 +522,12 @@ static void opponent_turn(void) {
      * seconds at most; our own play does not hold the table, and a backlog is not shown flying */
     {
         const game_def *g = game_for("gridwords/1");
-        g->event("PLAY 1 8 8 H FEEDING 12", 0);
-        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E 11 8 D 12 8 I 13 8 N 14 8 G", 0) == 6 * 150 + 420);
-        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E 11 8 D 12 8 I 13 8 N 14 8 G", 0) <= 2000);
-        CHECK(g->event_ms("X 8 8 F", 3) == 0);
-        g->event("PLAY 0 8 8 H FEE 12", 0);
-        CHECK(g->event_ms("X 8 8 F 9 8 E 10 8 E", 0) == 0);
+        g->event("PLAY\t1\t8\t8\tH\tFEEDING\t12", 0);
+        CHECK(g->event_ms("X\t8\t8\tF\t9\t8\tE\t10\t8\tE\t11\t8\tD\t12\t8\tI\t13\t8\tN\t14\t8\tG", 0) == 6 * 150 + 420);
+        CHECK(g->event_ms("X\t8\t8\tF\t9\t8\tE\t10\t8\tE\t11\t8\tD\t12\t8\tI\t13\t8\tN\t14\t8\tG", 0) <= 2000);
+        CHECK(g->event_ms("X\t8\t8\tF", 3) == 0);
+        g->event("PLAY\t0\t8\t8\tH\tFEE\t12", 0);
+        CHECK(g->event_ms("X\t8\t8\tF\t9\t8\tE\t10\t8\tE", 0) == 0);
     }
     CHECK(gl_errors == 0);
 }
@@ -420,8 +538,8 @@ static void chat_modes(void) {
     while (pn_proto_waiting()) feed("OK\n");
     np_nsent = 0;
     app_ask_chat();
-    CHECK(sent("CHL"));
-    feed("CHL MODE preset\nCHL 1 Hello!\nCHL 2 Good luck!\nCHL 3 Your turn.\nOK 3\n");
+    CHECK(sent("CHATMODE"));
+    feed("CHATMODE MODE preset\nCHATMODE 1 Hello!\nCHATMODE 2 Good luck!\nCHATMODE 3 Your turn.\nOK 3\n");
     CHECK(A.chat_mode == APP_CHAT_PRESET && A.nphr == 3 && !strcmp(A.phr[1], "Good luck!"));
     pn_frame();
     CHECK(press("Table talk"));
@@ -431,17 +549,17 @@ static void chat_modes(void) {
     pn_frame();
     np_nsent = 0;
     CHECK(press("2. Good luck!"));
-    CHECK(sent("CHT 9 2"));
+    CHECK(sent("CHAT\t9\t2"));
     while (pn_proto_waiting()) feed("OK\n");
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
     app_ask_chat();
-    feed("CHL MODE off\nOK 0\n");
+    feed("CHATMODE MODE off\nOK 0\n");
     pn_frame();
     pn_frame();
     CHECK(A.chat_mode == APP_CHAT_OFF && !press("Table talk") && !press("Table talk, new messages"));
     app_ask_chat();
-    feed("CHL MODE open\nOK 0\n");
+    feed("CHATMODE MODE open\nOK 0\n");
     pn_frame();
     CHECK(A.chat_mode == APP_CHAT_OPEN && A.nphr == 0 && press("Table talk"));
     pn_key(PN_K_ESC, 0, 0);
@@ -450,7 +568,7 @@ static void chat_modes(void) {
     CHECK(gl_errors == 0);
 }
 
-/* Safety: the report window sends the reason as RPM lines and then RPT, whatever the chat mode, ignoring and the privacy
+/* Safety: the report window sends the reason as REPORTTEXT lines and then REPORT, whatever the chat mode, ignoring and the privacy
  * options are asked for and set, a refusal of a chat line is shown to the player, and a long answer to a command opens
  * a window that scrolls. */
 static void safety(void) {
@@ -469,7 +587,7 @@ static void safety(void) {
     pn_text("he was rude to me all game", 26);
     np_nsent = 0;
     CHECK(press("Send"));
-    CHECK(sent("RPM he was rude to me all game") && sent("RPT 9 bob"));
+    CHECK(sent("REPORTTEXT\the was rude to me all game") && sent("REPORT\t9\tbob"));
     feed("OK\nOK\n");
     pn_frame();
     pn_key(PN_K_ESC, 0, 0);                              /* ends the typing */
@@ -480,7 +598,7 @@ static void safety(void) {
     /* a refused chat line, in open mode */
     A.chat_mode = APP_CHAT_OPEN;
     app_ask_chat();
-    feed("CHL MODE open\nOK 0\n");
+    feed("CHATMODE MODE open\nOK 0\n");
     pn_frame();
     while (pn_proto_waiting()) feed("OK\n");
     pn_frame();
@@ -490,8 +608,8 @@ static void safety(void) {
     np_nsent = 0;
     pn_key(PN_K_ENTER, 0, 1);
     pn_frame();
-    CHECK(sent("CHT 9 hello"));
-    feed("ERR MUTED Your chat is turned off.\n");
+    CHECK(sent("CHAT\t9\thello"));
+    feed("ERROR MUTED Your chat is turned off.\n");
     pn_frame();
     CHECK(strstr(tb_chat_note(), "chat is turned off") != 0);
     /* a long answer to a command is read in a window that scrolls */
@@ -500,7 +618,7 @@ static void safety(void) {
     pn_key(PN_K_ENTER, 0, 1);
     pn_frame();
     feed("OK\n");                                         /* what polling asked for first */
-    feed("INF 1 Hello!  2 Good luck!  3 Have fun!\nINF 4 Thanks for the game!  5 Your turn.\nINF 6 Take your time.\nOK\n");
+    feed("INFO 1 Hello!  2 Good luck!  3 Have fun!\nINFO 4 Thanks for the game!  5 Your turn.\nINFO 6 Take your time.\nOK\n");
     pn_frame();
     CHECK(app_text_is_open());
     pn_key(PN_K_ESC, 0, 0);                              /* the first Escape ends the typing in the chat line */
@@ -514,39 +632,53 @@ static void safety(void) {
     /* ignoring, and the privacy options in Settings */
     np_nsent = 0;
     app_ignore_set("bob", 1);
-    CHECK(sent("IGN ADD bob"));
+    CHECK(sent("IGNORE\tADD\tbob"));
     feed("OK\n");
-    CHECK(sent("IGN LST"));
-    feed("IGN bob\nOK 1\n");
+    CHECK(sent("IGNORE\tLIST"));
+    feed("IGNORE bob\nOK 1\n");
     CHECK(app_ignored("bob") && !app_ignored("cy"));
     np_nsent = 0;
     settings_open();
-    CHECK(sent("PRV") && sent("IGN LST"));
-    feed("PRV invites.known off\nPRV stats.hidden off\nOK\n");
-    feed("IGN bob\nOK 1\n");
+    CHECK(sent("PROFILE") && sent("IGNORE\tLIST"));
+    feed("PROFILE invites.known off\nPROFILE stats.hidden off\nOK\n");
+    feed("IGNORE bob\nOK 1\n");
     pn_frame();
     pn_frame();
     np_nsent = 0;
     CHECK(!press("Email me when someone invites me to a table"));     /* this server does not mail invitations: no such option */
     CHECK(press("Hide my statistics from other players"));
-    CHECK(sent("PRV SET stats.hidden on"));
+    CHECK(sent("PROFILE\tSET\tstats.hidden\ton"));
     CHECK(press("Stop ignoring"));
-    CHECK(sent("IGN DEL bob"));
+    CHECK(sent("IGNORE\tDELETE\tbob"));
     while (pn_proto_waiting()) feed("OK\n");
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
     CHECK(gl_errors == 0);
 }
 
-/* A table of a game Play has no board for: it says so, and asks for no view's moves */
+/* A table's number that is after the server's newest event (the server started over): the table opens again from the start. */
+static void server_started_over(void) {
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    CHECK(sent("EVENTS\t9\t21\tkinds=*\tflags=MC"));
+    feed("ERROR RANGE 21 is after the last event\n");
+    CHECK(sent("LIST\ttable=9") && sent("CHATMODE"));
+    feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
+    CHECK(sent("EVENTS\t9\t0\tkinds=*\tflags=MC"));
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
+/* A table of a game Play has no board for: it says so, and reads none of its events */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
     np_nsent = 0;
     app_go("#/table/3");
-    feed("TAB 3 checkers/1 american 1/2 open bot,- turn=86400 bot=0\nOK\n");
-    CHECK(sent("SEE 3"));
-    feed("V 3 1\nS Waiting for players\nOK\n");
-    CHECK(!sent("SIN 3 0"));
+    feed("TABLE 3 checkers/1 american 1/2 open bot,- turn=86400 bot=0\nOK\n");
+    CHECK(sent("WATCH\t3"));
+    CHECK(!sent("EVENTS\t3\t0\tkinds=*\tflags=MC"));
     pn_frame();
     CHECK(gl_errors == 0);
 }
@@ -575,7 +707,7 @@ static gx_stats game_frame(int g, int detail, int w, int h) {
     np_w = 64; np_h = 64; gx_begin(0); gx_end();
     gx_set_detail(detail);
     np_w = w; np_h = h;
-    strcpy(text, VIEWS[g][1]);
+    tabify(VIEWS[g][1], text);
     for (p = strtok(text, "\n"); p && n < 80; p = strtok(0, "\n")) lines[n++] = p;
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = 3000;
@@ -675,31 +807,31 @@ static void card_limits(void) {
     CHECK(gl_errors == 0);
 }
 
-/* the invitation mail option: listed by PRV only while the server mails, on until the player turns it off */
+/* the invitation mail option: listed by PROFILE only while the server mails, on until the player turns it off */
 static void invitation_mail(void) {
     while (pn_proto_waiting()) feed("OK\n");
     while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
     np_nsent = 0;
     settings_open();
-    CHECK(sent("PRV"));
-    feed("PRV invites.known off\nPRV stats.hidden off\nPRV mail.invites on\nOK\n");
-    feed("IGN bob\nOK 1\n");
+    CHECK(sent("PROFILE"));
+    feed("PROFILE invites.known off\nPROFILE stats.hidden off\nPROFILE mail.invites on\nOK\n");
+    feed("IGNORE bob\nOK 1\n");
     pn_frame();
     pn_frame();
     np_nsent = 0;
     CHECK(press("Email me when someone invites me to a table"));
-    CHECK(sent("PRV SET mail.invites off"));
+    CHECK(sent("PROFILE\tSET\tmail.invites\toff"));
     feed("OK\n");
-    CHECK(sent("PRV"));
-    feed("PRV invites.known off\nPRV stats.hidden off\nPRV mail.invites off\nOK\n");
+    CHECK(sent("PROFILE"));
+    feed("PROFILE invites.known off\nPROFILE stats.hidden off\nPROFILE mail.invites off\nOK\n");
     pn_frame();
     pn_frame();
     np_nsent = 0;
     CHECK(press("Email me when someone invites me to a table"));       /* it is off now, so this turns it on */
-    CHECK(sent("PRV SET mail.invites on"));
+    CHECK(sent("PROFILE\tSET\tmail.invites\ton"));
     /* the server stops mailing: the next reading leaves the option out */
     feed("OK\n");
-    feed("PRV invites.known off\nPRV stats.hidden off\nOK\n");
+    feed("PROFILE invites.known off\nPROFILE stats.hidden off\nOK\n");
     pn_frame();
     pn_frame();
     CHECK(!press("Email me when someone invites me to a table"));
@@ -835,6 +967,22 @@ static void motd_window(void) {
     CHECK(gl_errors == 0);
 }
 
+/* A platform that keeps no session keeps the sign-in key itself, and signs in with it after the greeting. A key the
+ * server refuses is forgotten and the sign-in screen asks for the password. */
+static void kept_key(void) {
+    char v[48];
+    np_feats = PF_LINKS;
+    pf_store_set("key", "ann.Kd8sV0q2LmZx7yTq4wR1nA");
+    np_nsent = 0;
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");                                  /* IDENTIFY and GET motd */
+    CHECK(sent("SIGNIN\tann\tcaps=tsyim\tkey=Kd8sV0q2LmZx7yTq4wR1nA"));
+    feed("ERROR NOKEY This computer was signed out. Sign in again\n");
+    CHECK(A.screen == SC_SIGNIN && pf_store_get("key", v, sizeof v) <= 0);
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -844,10 +992,12 @@ int main(void) {
     table();
     chat_commands();
     table_fills_while_opening();
+    lost_lines();
     opponent_turn();
     chat_modes();
     safety();
     invitation_mail();
+    server_started_over();
     stack_numbers();
     coming_soon();
     agreement();
@@ -855,6 +1005,7 @@ int main(void) {
     budgets();
     dirty_rectangles();
     card_limits();
+    kept_key();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;
