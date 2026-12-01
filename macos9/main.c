@@ -92,9 +92,10 @@ static void alert(int id, const char *a, const char *b) {
 }
 
 static void about(void) {
-    char line[200];
-    snprintf(line, sizeof line, "Draws with OpenGL, using %s. Connects with Open Transport to %s.",
-             pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_conn_has_server() ? "the parlor you chose" : "no parlor");
+    char line[240];
+    snprintf(line, sizeof line, "Draws with OpenGL using %s, %s. Connects to %s.",
+             pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
+             pm_conn_has_server() ? "the parlor you chose" : "no parlor");
     alert(ALERT_ABOUT, "ParlorNet Play " PN_VERSION " for Mac OS 9", line);
 }
 
