@@ -436,7 +436,7 @@ void pn_conn_bytes(const char *bytes, int n) {
 }
 
 /* A readout the platform asked for (pn_readout), drawn last in the top right corner on a dark panel, a line at a time. */
-static char readout[320];
+static char readout[1024];
 void pn_readout(const char *text) { s_cpy(readout, text, sizeof readout); }
 static void draw_readout(float W, float s) {
     char line[160];

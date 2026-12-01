@@ -8,7 +8,6 @@
 #define OUTMAX 16384
 #define CONNECT_MS 30000.0
 #define LOOKUP_MS 20000.0
-#define ELLIPSIS "\xE2\x80\xA6"
 #define READ_MAX 65536L
 
 enum { IDLE, CONNECTING, UP, CLOSING };
@@ -47,6 +46,7 @@ void pm_conn_init(const pm_transport *t, const pm_conn_events *e) {
     net = t;
     ev = *e;
     state = IDLE;
+    looking = 0;
     server[0] = 0;
     error[0] = 0;
 }
@@ -112,6 +112,7 @@ void pm_conn_open(void) {
     out_head = out_tail = 0;
     error[0] = 0;
     if (state != IDLE) return;
+    looking = 0;
     if (!pm_parse_server(server, host, sizeof host, &port)) {
         say("There is no server address.");
         state = CLOSING;
@@ -170,14 +171,14 @@ void pm_conn_idle(double now_ms) {
         int s = net->state();
         if (started < 0) started = now_ms;
         if (s == PM_NET_RESOLVING) {
-            if (!looking) { looking = 1; note_about("Looking up ", ELLIPSIS); }
+            if (!looking) { looking = 1; note_about("Looking up ", PM_ELLIPSIS); }
             if (now_ms - started > LOOKUP_MS) lookup_failed();
             return;
         }
         if (looking) {
             looking = 0;
             started = now_ms;               /* the time to connect counts from the end of the lookup */
-            if (s != PM_NET_NAME_FAILED) note_about("Connecting to ", ELLIPSIS);
+            if (s != PM_NET_NAME_FAILED) note_about("Connecting to ", PM_ELLIPSIS);
         }
         if (s == PM_NET_NAME_FAILED) {
             lookup_failed();

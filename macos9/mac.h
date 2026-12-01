@@ -12,7 +12,8 @@ void pm_gl_swap(void);
 int pm_gl_attach(void *window);              /* draw into another window; 1 on success */
 void pm_gl_resized(void);                   /* the window moved or changed size */
 const char *pm_gl_renderer(void);           /* the renderer's name, or "" */
-const char *pm_gl_format(void);             /* the pixel format it gave, in words, such as "double buffered, accelerated, 24-bit depth" */
+const char *pm_gl_format(void);             /* the pixel format it gave, in words, such as "double buffered, accelerated, 24-bit depth buffer" */
+const char *pm_gl_color(void);              /* its color bits in words, such as "16-bit color (red 5, green 5, blue 5, alpha 0)" */
 const char *pm_gl_error(void);              /* why pm_gl_load or pm_gl_open failed, in words */
 
 /* net.c: Open Transport. */
@@ -37,6 +38,10 @@ void pm_cursor_draw(int shape, int x, int y, int w, int h);   /* a PF_CUR_ shape
 /* platform.c: whether a text field has the keyboard, and whether it holds a password */
 int pm_typing(void);
 int pm_typing_secret(void);
+
+/* main.c: a call or an event for the ring of what the program did (evlog.c); pm_trace_repeat makes one line of many in a row */
+void pm_trace(const char *kind, const char *text);
+void pm_trace_repeat(const char *kind, const char *text);
 
 /* main.c */
 void *pm_window(void);
