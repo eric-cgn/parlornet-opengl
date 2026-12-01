@@ -5,12 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 #include "../core/platform.h"
+#include "../core/gfx.h"
 #include "mac.h"
 
 #include "version.h"
 
 enum { ALERT_ERROR = 128, ALERT_ABOUT = 129, DIALOG_SERVER = 130 };
-enum { MENU_APPLE = 128, MENU_FILE = 129, MENU_EDIT = 130 };
+enum { MENU_APPLE = 128, MENU_FILE = 129, MENU_EDIT = 130, MENU_VIEW = 131 };
+enum { VIEW_RATE = 1 };
 enum { FILE_SERVER = 1, FILE_QUIT = 3 };
 enum { EDIT_CUT = 3, EDIT_COPY = 4, EDIT_PASTE = 5, EDIT_CLEAR = 6 };
 #define ZOOM_DOC_PROC 8
@@ -29,17 +31,33 @@ static int own_pointer;                 /* the system's pointer is hidden and th
 static Point own_at = {-1, -1};
 
 /* what the title bar says, when the player turned the report on with Command-D: the last mouse event, where it was in
- * the screen's and the window's coordinates, what the core was given, and how many frames a second the program draws */
-static int debug_on, debug_events, debug_dirty, frames, shown_fps;
+ * the screen's and the window's coordinates, and what the core was given. It is set when an event comes, at most once a second. */
+static int debug_on, debug_events, debug_dirty;
 static char debug_text[120];
-static double fps_since;
+static double title_since;
+
+/* The readout in the corner of the frame (View > Show Frame Rate, Command-F), which is on until the player turns it off.
+ * It counts the frames the program presented with the swap, and, apart from them, the requests for a frame. */
+static int perf_on = 1, perf_refresh;
+static long perf_frames, perf_requests;
+static double perf_ms, perf_since;
+static char perf_shown[320];
+static pm_view sent_view;               /* the window as the context was last told about it */
+static int sent_have;
+static pm_watch watch;                  /* what the driver would hold for, counted while the readout is on */
+
+/* a frame is wanted: counted, so that the readout can say whether the program idles */
+static void want_frame(void) {
+    need_frame = 1;
+    perf_requests++;
+}
 
 /* ---- the platform's own calls ---- */
 double pf_now_ms(void) { return (double)TickCount() * (1000.0 / 60.0); }
-void pf_redraw(void) { need_frame = 1; }
+void pf_redraw(void) { want_frame(); }
 void pf_timer(int id, int ms) { pm_timer_set(id, pf_now_ms() + ms); }
 void pf_cursor(int shape) {
-    if (shape != cursor_shape) { cursor_shape = shape; if (own_pointer) need_frame = 1; }
+    if (shape != cursor_shape) { cursor_shape = shape; if (own_pointer) want_frame(); }
 }
 void pf_conn_open(void) { pm_conn_open(); }
 void pf_conn_send(const char *line) { pm_conn_send(line); }
@@ -67,9 +85,55 @@ void pm_set_title(const char *text) {
 /* ---- messages ---- */
 /* A menu, a dialog or an alert was on the screen over the window. The program draws its whole frame again, and the
  * context is told that the window's visible region may have changed. */
+static void read_view(pm_view *v) {
+    GrafPtr save;
+    Point o;
+    RgnHandle vis;
+    volatile unsigned long where = 0x9D6;         /* the address goes through a variable so that it is not taken for a null pointer */
+    memset(v, 0, sizeof *v);
+    v->front = *(volatile long *)where;           /* WindowList, the front window */
+    if (!win) return;
+    GetPort(&save);
+    SetPort(win);
+    o.h = win->portRect.left;
+    o.v = win->portRect.top;
+    LocalToGlobal(&o);
+    SetPort(save);
+    v->left = o.h;
+    v->top = o.v;
+    v->width = win->portRect.right - win->portRect.left;
+    v->height = win->portRect.bottom - win->portRect.top;
+    vis = win->visRgn;
+    if (vis && *vis) {
+        v->vis_size = (*vis)->rgnSize;
+        v->vis_top = (*vis)->rgnBBox.top;
+        v->vis_left = (*vis)->rgnBBox.left;
+        v->vis_bottom = (*vis)->rgnBBox.bottom;
+        v->vis_right = (*vis)->rgnBBox.right;
+    }
+}
+
+static int menu_is_down(void) {
+    volatile unsigned long where = 0xA26;         /* TheMenu, the number of the menu that is pulled down, or 0 */
+    return *(volatile short *)where != 0;
+}
+
+/* The context is told about the window only when its size, place or visible region really changed. Each call can make
+ * the driver look at the window again, so a menu, a dialog or an update that changed nothing does not make one. */
+static void tell_context_if_changed(void) {
+    pm_view v;
+    if (!win) return;
+    read_view(&v);
+    if (!sent_have || !pm_view_same(&v, &sent_view)) {
+        sent_view = v;
+        sent_have = 1;
+        pm_gl_resized();
+    }
+}
+
 static void redraw_after_system(void) {
-    pm_gl_resized();
-    need_frame = 1;
+    tell_context_if_changed();
+    want_frame();
 }
 
 static void pstr(Str255 out, const char *text) {
@@ -146,6 +210,10 @@ static void make_menus(void) {
     m = NewMenu(MENU_EDIT, "\pEdit");
     AppendMenu(m, "\p(Undo/Z;(-;(Cut/X;(Copy/C;(Paste/V;(Clear");
     InsertMenu(m, 0);
+    m = NewMenu(MENU_VIEW, "\pView");
+    AppendMenu(m, "\pShow Frame Rate/F");
+    CheckItem(m, VIEW_RATE, perf_on);
+    InsertMenu(m, 0);
     DrawMenuBar();
 }
 
@@ -187,6 +255,57 @@ static void paste(void) {
     DisposeHandle(h);
 }
 
+/* The readout on or off, kept in the preferences. */
+static void set_readout(int on) {
+    MenuHandle m = GetMenuHandle(MENU_VIEW);
+    perf_on = on;
+    if (m) CheckItem(m, VIEW_RATE, on);
+    pf_store_set("framerate", on ? "1" : "0");
+    perf_shown[0] = 0;
+    if (!on) pn_readout("");
+    perf_since = pf_now_ms();
+    perf_frames = perf_requests = 0;
+    perf_ms = 0;
+    memset(&watch, 0, sizeof watch);
+    perf_refresh = 1;
+    need_frame = 1;                    /* the frame that shows it or takes it away is not counted */
+}
+
+/* The clock is the system's tick, a sixtieth of a second, so a single frame is measured to that, and a second of them is
+ * averaged. */
+static double microseconds(void) { return pf_now_ms() * 1000.0; }
+
+/* Once a second: the frames a second, the milliseconds a frame, what the core drew, and what the driver was told. */
+static void perf_tick(double now) {
+    char text[320], mode[24];
+    long fps10, ms10, rq10;
+    const gx_stats *g;
+    double secs;
+    int idle;
+    volatile unsigned long where = 0x8CC;         /* CrsrVis: not 0 while the system's pointer is drawn */
+    char looks[100];
+    if (!perf_on || now - perf_since < 1000) return;
+    secs = (now - perf_since) / 1000.0;
+    fps10 = (long)(perf_frames * 10.0 / secs + 0.5);
+    ms10 = perf_frames ? (long)(perf_ms * 10.0 / perf_frames / 1000.0 + 0.5) : 0;
+    rq10 = (long)(perf_requests * 10.0 / secs + 0.5);
+    idle = perf_frames == 0;
+    g = gx_stats_last();
+    strcpy(mode, gx_detail() == GX_LOW ? "Low" : gx_detail() == GX_HIGH ? "High" : "Extreme");
+    pm_watch_text(&watch, looks, sizeof looks);
+    snprintf(text, sizeof text, "%ld.%ld frames a second, %ld.%ld ms a frame\n%s detail, %ld draw calls, %ld triangles a frame\n%ld.%ld redraw requests a second\n%s, %s\n%s, pointer flag %d",
+             fps10 / 10, fps10 % 10, ms10 / 10, ms10 % 10, mode, g->calls, g->tris, rq10 / 10, rq10 % 10,
+             pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
+             looks, (int)*(volatile signed char *)where);
+    perf_since = now;
+    perf_frames = perf_requests = 0;
+    perf_ms = 0;
+    if (!strcmp(text, perf_shown)) return;
+    strcpy(perf_shown, text);
+    pn_readout(text);
+    if (idle) perf_refresh = need_frame = 1;     /* an idle program shows that it is idle; this frame is not counted */
+}
+
 static void do_menu(long result) {
     int menu = (int)(result >> 16), item = (int)(result & 0xFFFF);
     if (menu == MENU_APPLE) {
@@ -201,6 +320,8 @@ static void do_menu(long result) {
         else if (item == FILE_QUIT) running = 0;
     } else if (menu == MENU_EDIT) {
         if (item == EDIT_PASTE) paste();
+    } else if (menu == MENU_VIEW) {
+        if (item == VIEW_RATE) set_readout(!perf_on);
     }
     HiliteMenu(0);
     redraw_after_system();
@@ -208,9 +329,9 @@ static void do_menu(long result) {
 
 /* ---- the window ---- */
 static void window_changed(void) {
-    pm_gl_resized();
+    tell_context_if_changed();
     pn_resize();
-    need_frame = 1;
+    want_frame();
 }
 
 /* The color of the core's background, UI_BG in core/ui.h. What the Toolbox paints in the window itself, when it erases an
@@ -290,27 +411,18 @@ static void pointer(int kind, Point where, int mods, Point global, const char *s
 static void toggle_debug(void) {
     debug_on = !debug_on;
     debug_events = 0;
-    frames = 0;
-    shown_fps = 0;
-    fps_since = pf_now_ms();
+    title_since = 0;
     strcpy(debug_text, "waiting for a mouse event");
     debug_dirty = 1;
     if (!debug_on) update_title();
 }
 
+/* The title is set when a mouse event came, and at most once a second. Setting it draws the title bar with QuickDraw. */
 static void show_debug(double now) {
-    char line[200];
-    if (!debug_on) return;
-    if (now - fps_since >= 1000) {
-        shown_fps = (int)(frames * 1000.0 / (now - fps_since) + 0.5);
-        frames = 0;
-        fps_since = now;
-        debug_dirty = 1;
-    }
-    if (!debug_dirty) return;
+    if (!debug_on || !debug_dirty || now - title_since < 1000) return;
     debug_dirty = 0;
-    snprintf(line, sizeof line, "%s, %d frames a second", debug_text, shown_fps);
-    pm_set_title(line);
+    title_since = now;
+    pm_set_title(debug_text);
 }
 
 static void mouse_down(EventRecord *e) {
@@ -395,7 +507,7 @@ static void os_event(EventRecord *e) {
         int resume = (int)(e->message & RESUME_FLAG);
         in_front = resume;
         pn_visible(resume);
-        if (resume) need_frame = 1;
+        if (resume) want_frame();
     }
 }
 
@@ -464,11 +576,11 @@ static void poll_mouse(void) {
     /* the system's pointer is hidden, and the program draws its own, only while the pointer is over the contents */
     if (own) {
         pm_cursor_hide();
-        if (!own_pointer || p.h != own_at.h || p.v != own_at.v) need_frame = 1;
+        if (!own_pointer || p.h != own_at.h || p.v != own_at.v) want_frame();
         own_at = p;
     } else if (own_pointer) {
         pm_cursor_show();
-        need_frame = 1;
+        want_frame();
     }
     own_pointer = own;
     /* A press whose event has not come yet, or never comes (a driver can keep the events of a button to itself), is
@@ -498,17 +610,33 @@ static void run(void) {
         pm_conn_idle(now);
         while ((id = pm_timer_pop(now)) >= 0) pn_timer(id);
         if (need_frame) {
-            int w, h;
+            int w, h, counted = !perf_refresh;
             float scale;
+            double t0 = microseconds();
             need_frame = 0;
+            perf_refresh = 0;
             pn_frame();
             if (own_pointer) {
                 pf_size(&w, &h, &scale);
                 pm_cursor_draw(cursor_shape, own_at.h, own_at.v, w, h);
             }
             pm_gl_swap();
-            frames++;
+            if (counted) {                         /* one swap, one frame */
+                perf_frames++;
+                perf_ms += microseconds() - t0;
+            }
+            if (perf_on) {
+                pm_view v;
+                read_view(&v);
+                pm_watch_baseline(&watch, &v);     /* what the driver compares with, as a swap leaves it */
+            }
         }
+        if (perf_on) {
+            pm_view v;
+            read_view(&v);
+            pm_watch_sample(&watch, &v, menu_is_down());
+        }
+        perf_tick(now);
         show_debug(now);
     }
 }
@@ -529,8 +657,12 @@ int main(void) {
     AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, NewAEEventHandlerUPP(ae_ignore), 0, false);
     AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments, NewAEEventHandlerUPP(ae_ignore), 0, false);
     AEInstallEventHandler(kCoreEventClass, kAEPrintDocuments, NewAEEventHandlerUPP(ae_ignore), 0, false);
-    make_menus();
     pm_prefs_load();
+    {
+        char v[8];
+        perf_on = pf_store_get("framerate", v, sizeof v) > 0 ? v[0] != '0' : 1;     /* on, in this build, until it is turned off */
+    }
+    make_menus();
     if (!pm_gl_load()) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
     if (!pm_ot_start()) { alert(ALERT_ERROR, "Open Transport is not available on this Mac, so the program cannot reach a parlor.", ""); return 1; }
     pm_conn_init(&pm_ot, &events);
@@ -540,6 +672,8 @@ int main(void) {
     make_window();
     if (!pm_gl_open(win)) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
     update_title();
+    read_view(&sent_view);               /* what the context was made with is the window as it is */
+    sent_have = 1;
     pm_sound_start();
     pn_start();
     run();

@@ -434,6 +434,39 @@ void pn_conn_bytes(const char *bytes, int n) {
     pf_redraw();
 }
 
+/* A readout the platform asked for (pn_readout), drawn last in the top right corner on a dark panel, a line at a time. */
+static char readout[320];
+void pn_readout(const char *text) { s_cpy(readout, text, sizeof readout); }
+static void draw_readout(float W, float s) {
+    char line[160];
+    const char *p = readout;
+    float w = 0, h = 0, size = 11 * s, lh = 14 * s, x = 0, y;
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        const char *q = p;
+        y = 4 * s + 6 * s;
+        while (*q) {
+            int n = 0;
+            while (*q && *q != '\n' && n < (int)sizeof line - 1) line[n++] = *q++;
+            line[n] = 0;
+            if (*q == '\n') q++;
+            if (pass == 0) {
+                float m = gx_measure(line, size, 400);
+                if (m > w) w = m;
+                h += lh;
+            } else {
+                gx_text(line, x + 6 * s, y + 7 * s, size, 400, 0xffffff, 1, GX_LEFT);
+                y += lh;
+            }
+        }
+        if (pass == 0) {
+            x = W - w - 12 * s - 6 * s;
+            if (x < 0) x = 0;
+            gx_fill(x, 4 * s, w + 12 * s, h + 12 * s, 0x000000, 0.78f, 4 * s);
+        }
+    }
+}
+
 void pn_conn_note(const char *text) {
     if (A.screen != SC_CONNECT) return;
     s_cpy(status_text, text, sizeof status_text);
@@ -901,6 +934,7 @@ void pn_frame(void) {
         gx_text(t, 10 * s, H - 12 * s, 12 * s, 400, 0xffffff, 1, GX_LEFT);
         pf_redraw();
     }
+    if (readout[0]) draw_readout(W, s);
     auth_frame_end();
     ui_end();
     gx_end();

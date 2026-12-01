@@ -1003,6 +1003,24 @@ static void field_behind_a_window(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The platform's readout is drawn in the corner of every frame, and goes away when it is taken away */
+static void readout_in_the_corner(void) {
+    gx_stats a, b, c;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    pn_readout("");
+    pn_frame();
+    a = *gx_stats_last();
+    pn_readout("12.5 frames/s, 80 ms/frame\ndraw calls 35");
+    pn_frame();
+    b = *gx_stats_last();
+    CHECK(b.tris > a.tris && b.calls >= a.calls);            /* the panel and its text */
+    pn_readout("");
+    pn_frame();
+    c = *gx_stats_last();
+    CHECK(c.tris == a.tris);
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1027,6 +1045,7 @@ int main(void) {
     card_limits();
     kept_key();
     field_behind_a_window();
+    readout_in_the_corner();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

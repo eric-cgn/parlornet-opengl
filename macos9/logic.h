@@ -25,6 +25,24 @@ int pm_shape_runs(int shape, pm_run *out, int max, int *hot_x, int *hot_y);
 /* 1 when the program draws the pointer itself and hides the system's */
 int pm_own_pointer(int in_front, int window_active, int inside);
 
+/* ---- the window's place, and what the driver watches ----------------------------------------------------------- */
+/* The window as the driver sees it: the front window, the window's place on the screen and size, and the size in bytes
+ * and the bounding box of its visible region. */
+typedef struct {
+    long front;
+    short left, top, width, height;
+    short vis_size, vis_top, vis_left, vis_bottom, vis_right;
+} pm_view;
+int pm_view_same(const pm_view *a, const pm_view *b);        /* 1 when the context need not be told that the window changed */
+
+#define PM_WATCH_FRONT 1
+#define PM_WATCH_MENU 2
+#define PM_WATCH_REGION 4
+typedef struct { pm_view base; int have; long samples, front, menu, region, any; } pm_watch;
+void pm_watch_baseline(pm_watch *w, const pm_view *v);       /* what a swap leaves as the thing to compare with */
+int pm_watch_sample(pm_watch *w, const pm_view *v, int menu_down);   /* the PM_WATCH_ bits that differ, and counts them */
+void pm_watch_text(const pm_watch *w, char *out, int size);
+
 /* ---- timers --------------------------------------------------------------------------------------------------- */
 #define PM_TIMERS 128
 void pm_timer_set(int id, double due_ms);           /* due_ms is a time on the platform's clock */

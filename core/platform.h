@@ -168,6 +168,7 @@ void pn_timer(int id);
 void pn_conn_up(void);
 void pn_conn_bytes(const char *bytes, int n);
 void pn_conn_down(void);
+void pn_readout(const char *text);      /* lines of small text for the top right corner of every frame, kept until the next call; "" takes it away. The web never calls it. */
 void pn_conn_note(const char *text);    /* what the platform is doing about the connection ("Looking up the parlor"), said on the connect screen while it is up */
 /* Pointer events, in points: kind PN_DOWN, PN_MOVE, PN_UP, PN_CANCEL, PN_LEAVE; id tells fingers apart; touch is
  * 1 for a finger or a pen. */
