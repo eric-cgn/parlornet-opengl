@@ -36,6 +36,8 @@ GRIDWORDS = ("gridwords/1", 2, "BRD 15 15\nCTR 8 8\nPRM TW 1 1 8 1 15 1 1 8 15 8
              "R AEVMAMD\nK 0 7\nK 1 7\nBAG 86\nT 0 0\nT 1 0\nW 0\nS Your move\n")
 REVERSI = ("reversi/1", 2, "BRD 8 8\nR 1 01010101\nR 2 10101010\nR 3 01010101\nR 4 10101010\nR 5 01010101\nR 6 10101010\nR 7 01010101\nR 8 1010101.\nC 32 31\nW 0\nS Your move\nM h8\n")
 CANNON = ("cannonfire/1", 2, "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n")
+BACKGAMMON = ("backgammon/1", 2, "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
+              "M 13-7\nM 24-18\nM 24-23\nM 8-2\nM 8-7\nM 6-5\nS Your move\n")
 RUMMY = ("rummytile/1", 2, "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
 RUMMY_SETS = ("rummytile/1", 4, "TIL RBKY 13 2 2\nP 40\nC 14 11 13 12\nI 1 1 0 1\nG 0 0 0 0\nW 0\nST 1 r R3 R4 R5\nST 2 g R8 B8 K8\nST 3 r B1 B2 B3 B4\nST 4 g Y11 R11 B11\n"
                "H R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
@@ -314,6 +316,97 @@ class Input(unittest.TestCase):
         self.shows("default", "when the whole table is in view there is nothing to pan")
         self.move(*self.where("new"))
         self.shows("default")
+
+    # ---- Backgammon ----
+    def open_backgammon(self, **kw):
+        """The table, once the page has the board with its legal steps (a click before that does nothing)."""
+        self.open_table(BACKGAMMON, **kw)
+        self.assertTrue(self.b.wait("Array.prototype.some.call((document.getElementById('pn-mirror') || {children: []}).children, function (e) { return (e.getAttribute('aria-label') || e.textContent).indexOf('Steps') >= 0; })", 10), "no steps")
+
+    def test_backgammon_picks_a_checker_up_with_one_click_and_drops_it_with_another(self):
+        self.open_backgammon()
+        b = self.b
+        p13, p7 = self.where("point 13"), self.where("point 7")
+        self.move(*p13)
+        self.shows("grab", "a checker that can move can be picked up")
+        self.click(*p13)
+        self.shows("grabbing", "a checker in hand shows the closed hand")
+        self.assertEqual(len(b.js(SENT)), 0, "picking a checker up sends nothing")
+        self.move(*p7)
+        self.shows("grabbing")
+        self.click(*p7)
+        self.assertTrue(b.wait(SENT + ".length === 1", 5), "the second click sent the step")
+        self.assertTrue(b.js(SENT)[0].endswith("\t13-7"), b.js(SENT))
+        self.assertEqual(b.errors, [])
+
+    def test_backgammon_put_back_by_escape_by_the_same_place_or_by_a_click_elsewhere(self):
+        self.open_backgammon()
+        b = self.b
+        p13, p7, p20 = self.where("point 13"), self.where("point 7"), self.where("point 20")
+        self.click(*p13)
+        self.shows("grabbing")
+        self.escape()
+        self.move(p13[0] + 2, p13[1])
+        self.shows("grab", "Escape put the checker back")
+        self.click(*p7)
+        self.click(*p13)
+        self.click(*p13)                                # a click on its own place puts it back
+        self.move(*p20)
+        self.shows("default")
+        self.click(*p7)
+        self.click(*p13)
+        self.click(*p20)                                # and so does a click on a place with nothing to do
+        self.click(*p7)
+        self.assertEqual(len(b.js(SENT)), 0, "nothing was sent")
+
+    def test_backgammon_a_move_over_both_dice_starts_with_its_first_step(self):
+        self.open_backgammon()
+        b = self.b
+        self.click(*self.where("point 13"))
+        self.click(*self.where("point 6"))              # 13 to 7 with the 6, and 7 to 6 with the 1
+        self.assertTrue(b.wait(SENT + ".length >= 1", 5))
+        self.assertTrue(b.js(SENT)[0].endswith("\t13-7"), b.js(SENT))
+        self.assertEqual(b.errors, [])
+
+    def test_backgammon_a_move_over_both_dice_to_a_blocked_place_is_not_offered(self):
+        self.open_backgammon()
+        self.click(*self.where("point 24"))
+        self.click(*self.where("point 17"))             # 17 holds three of the other side's checkers
+        self.click(*self.where("point 24"))
+        self.click(*self.where("point 17"))
+        self.assertEqual(len(self.b.js(SENT)), 0)
+
+    def test_backgammon_press_drag_release_still_works(self):
+        self.open_backgammon()
+        b = self.b
+        p8, p2 = self.where("point 8"), self.where("point 2")
+        self.move(*p8)
+        self.down(*p8)
+        self.move((p8[0] + p2[0]) / 2, (p8[1] + p2[1]) / 2)
+        self.shows("grabbing", "a checker being dragged shows the closed hand")
+        self.move(*p2)
+        self.up(*p2)
+        self.assertTrue(b.wait(SENT + ".length === 1", 5), "the drop sent the step")
+        self.assertTrue(b.js(SENT)[0].endswith("\t8-2"), b.js(SENT))
+
+    def test_backgammon_a_drag_that_ends_off_the_marked_places_puts_the_checker_back(self):
+        self.open_backgammon()
+        p8, p20 = self.where("point 8"), self.where("point 20")
+        self.drag(p8, p20)
+        self.move(*p8)
+        self.shows("grab", "the checker is back")
+        self.click(*self.where("point 2"))
+        self.assertEqual(len(self.b.js(SENT)), 0, "nothing was held, so nothing was sent")
+
+    def test_backgammon_two_taps_move_a_checker_on_a_touch_screen(self):
+        self.open_backgammon(size=(390, 844), touch=True)
+        b = self.b
+        self.tap(*self.where("point 24"))
+        self.assertEqual(len(b.js(SENT)), 0)
+        self.tap(*self.where("point 18"))
+        self.assertTrue(b.wait(SENT + ".length === 1", 5), "the second tap sent the step")
+        self.assertTrue(b.js(SENT)[0].endswith("\t24-18"), b.js(SENT))
+        self.assertEqual(b.errors, [])
 
     # ---- Reversi, Cannon Fire and the interface ----
     def test_reversi_a_click_plays_and_the_pointer_stays_the_arrow(self):

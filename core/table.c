@@ -943,6 +943,7 @@ int table_spots(char *out, int size) {
     if (T.g == &g_reversi) return rv_spots(out, size);
     if (T.g == &g_gridwords) return gw_spots(out, size);
     if (T.g == &g_rummytile) return rt_spots(out, size);
+    if (T.g == &g_backgammon) return bg_spots(out, size);
     return 0;
 }
 

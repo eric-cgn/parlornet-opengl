@@ -262,6 +262,7 @@ static void agreement(void) {
 static const char *BODY_ROLL = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\n";
 static const char *BODY_MOVE = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nD 5 2\nDR 5 2\nM 13-8\nM 13-11\n";
 static const char *BODY_DONE = "P 1 -2 0 0 0 1 5 0 3 0 0 0 0 -4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nDR 5 2\n";
+static void backgammon_pointer(void);
 static void table(void) {
     feed("OK\nOK\nOK\nOK\nOK\n");        /* the lobby's lists: tables, invitations, who is online, turns, scores */
     CHECK(pn_proto_waiting() == 0);
@@ -311,6 +312,165 @@ static void table(void) {
     feed("EVENT 7 10 NEXT 1\n");
     feed_board(7, 11, "W 1\nQ roll\n", "OK 11\n");
     CHECK(gl_errors == 0);
+    backgammon_pointer();
+}
+
+/* Picking a checker up and dropping it with the pointer, on a board of this player's (seat 0, home board at the bottom
+ * right). The pointer is put where the board's point is drawn. */
+static void bg_pointer_at(int kind, int touch, int point) {
+    int c = point <= 12 ? 12 - point : point - 13;
+    float bx = c < 6 ? 1.0f + (float)c : 8.1f + (float)(c - 6), by = point >= 13 ? 2.0f : 9.6f, px, py;
+    if (tb_bg_left()) bx = 16.0f - bx;
+    gx_project(bx, by, 0, &px, &py);
+    pn_pointer(kind, px, py, 0, touch, 0);
+}
+static void bg_click(int point) { bg_pointer_at(PN_DOWN, 0, point); bg_pointer_at(PN_UP, 0, point); }
+/* the bar is point 0 here */
+static void bg_bar_at(int kind) {
+    float px, py, bx = tb_bg_left() ? 16.0f - 7.05f : 7.05f;
+    gx_project(bx, 5.8f, 0, &px, &py);
+    pn_pointer(kind, px, py, 0, 0, 0);
+}
+static int count_moves(void) { int i, n = 0; for (i = 0; i < np_nsent; i++) if (!strncmp(np_sent[i], "MOVE\t7\t", 7)) n++; return n; }
+static int bgs = 11;                    /* the number of the table's newest event */
+/* the opponent has moved, and it is this player's turn with a 6 and a 1 */
+static void bg_roll(const char *body) {
+    char ev[64];
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 0\nEVENT 7 %d ROLL 0 6 1\n", bgs + 1, bgs + 2);
+    feed(ev);
+    bgs += 3;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+/* the reply to a step: its event and the board after it, the reply that says more steps are left */
+static void bg_step(const char *from_to, const char *body) {
+    char ev[64];
+    s_fmt(ev, sizeof ev, "EVENT 7 %d STEP 0 %s\n", bgs + 1, from_to);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK more %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+static int sent_move(const char *tok) {
+    char l[48];
+    s_fmt(l, sizeof l, "MOVE\t7\t@%d/*/MC\t%s", bgs, tok);
+    return sent(l);
+}
+static void backgammon_pointer_run(void) {
+    static const char *HEAD = "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\n";
+    static const char *ROLL61 = "D 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM 13-7\nM 24-18\nM 24-23\nM 8-2\nM 8-7\nM 6-5\n";
+    static const char *AFTER_13_7 = "P 1 -2 0 0 0 0 5 1 3 0 0 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 1\nC 1 -\nW 0\nQ move\nN 1\nDR 6 1\nM 24-23\nM 8-7\nM 6-5\nM 7-6\n";
+    char body[800], start[800];
+    s_fmt(start, sizeof start, "%s%s", HEAD, ROLL61);
+    bg_roll(start);
+    /* a click on a checker that can move picks it up and sends nothing, and a click on the same place puts it back */
+    np_nsent = 0;
+    bg_pointer_at(PN_MOVE, 0, 13);
+    CHECK(np_cursor == PF_CUR_GRAB);                 /* a checker that can be picked up is the open hand */
+    bg_pointer_at(PN_MOVE, 0, 20);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    bg_click(13);
+    CHECK(count_moves() == 0 && np_cursor == PF_CUR_GRABBING);     /* in hand, it is the closed hand */
+    bg_pointer_at(PN_MOVE, 0, 20);
+    CHECK(np_cursor == PF_CUR_GRABBING);
+    bg_click(13);
+    CHECK(np_cursor == PF_CUR_GRAB);                 /* put back */
+    bg_click(7);
+    CHECK(count_moves() == 0 && np_cursor == PF_CUR_DEFAULT);
+    /* a click on a place that is not marked puts it back, and a click on a marked one then does nothing */
+    bg_click(13);
+    bg_click(20);
+    bg_click(7);
+    CHECK(count_moves() == 0);
+    /* a move over both dice to a place that is blocked is not offered */
+    bg_click(24);
+    bg_click(17);
+    bg_click(18);
+    CHECK(count_moves() == 0);
+    /* one click picks a checker up and the next click drops it on a marked place, which sends the step */
+    bg_click(13);
+    bg_click(7);
+    CHECK(sent_move("13-7") && count_moves() == 1);
+    bg_step("13 7", AFTER_13_7);
+    np_nsent = 0;
+    bg_click(8);
+    bg_click(7);
+    CHECK(sent_move("8-7") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a move over both dice sends its first step at once and its second once the board after the first is in */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_click(13);
+    bg_click(6);
+    CHECK(sent_move("13-7") && count_moves() == 1);
+    bg_step("13 7", AFTER_13_7);
+    CHECK(sent_move("7-6") && count_moves() == 2);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* pressing on a checker, dragging it and letting go on a marked place drops it there, and letting go
+     * anywhere else puts it back */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_pointer_at(PN_DOWN, 0, 8);
+    bg_pointer_at(PN_MOVE, 0, 5);
+    bg_pointer_at(PN_UP, 0, 4);
+    CHECK(count_moves() == 0);
+    bg_click(2);
+    CHECK(count_moves() == 0);
+    bg_pointer_at(PN_DOWN, 0, 8);
+    bg_pointer_at(PN_MOVE, 0, 4);
+    bg_pointer_at(PN_UP, 0, 2);
+    CHECK(sent_move("8-2") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a finger does the same: a tap picks up and a tap drops */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_pointer_at(PN_DOWN, 1, 24);
+    bg_pointer_at(PN_UP, 1, 24);
+    CHECK(count_moves() == 0);
+    bg_pointer_at(PN_DOWN, 1, 18);
+    bg_pointer_at(PN_UP, 1, 18);
+    CHECK(sent_move("24-18") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a checker on the bar is picked up from the bar and dropped on the point it enters */
+    bg_roll("P 1 -2 0 0 0 0 4 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 0 0 0 0 0 2\nB 1 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM bar-19\nM bar-24\n");
+    np_nsent = 0;
+    bg_click(8);
+    bg_click(2);
+    CHECK(count_moves() == 0);                       /* only the bar can move first */
+    bg_bar_at(PN_DOWN);
+    bg_bar_at(PN_UP);
+    CHECK(count_moves() == 0);
+    bg_click(19);
+    CHECK(sent_move("bar-19") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* with a double, a move over three of its dice goes one step after another */
+    s_fmt(body, sizeof body, "%sD 3 3 3 3\nC 1 -\nW 0\nQ move\nN 4\nDR 3 3\nM 13-10\nM 24-21\nM 8-5\nM 6-3\n", HEAD);
+    bg_roll(body);
+    np_nsent = 0;
+    bg_click(13);
+    bg_click(4);
+    CHECK(sent_move("13-10") && count_moves() == 1);
+    bg_step("13 10", "P 1 -2 0 0 0 0 5 0 3 0 1 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 3 3 3\nC 1 -\nW 0\nQ move\nN 3\nDR 3 3\nM 10-7\nM 24-21\nM 8-5\nM 6-3\n");
+    CHECK(sent_move("10-7") && count_moves() == 2);
+    bg_step("10 7", "P 1 -2 0 0 0 0 5 1 3 0 0 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 3 3\nC 1 -\nW 0\nQ move\nN 2\nDR 3 3\nM 7-4\nM 24-21\nM 8-5\nM 6-3\n");
+    CHECK(sent_move("7-4") && count_moves() == 3);
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+static void backgammon_pointer(void) {
+    /* with the home board at the bottom left, as the earlier tests left it, and at the bottom right */
+    backgammon_pointer_run();
+    A.bg_left = 0;
+    backgammon_pointer_run();
 }
 
 /* The chat window: a line that starts with a slash is a command, which the server runs and answers to this player

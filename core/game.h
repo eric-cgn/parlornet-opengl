@@ -120,6 +120,7 @@ int bg_stack_number(int n, int on_bar);
 int rv_spots(char *out, int size);
 int gw_spots(char *out, int size);
 int rt_spots(char *out, int size);
+int bg_spots(char *out, int size);
 extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile;
 const game_def *game_for(const char *key);      /* the game's own board, or 0 */
 
