@@ -32,6 +32,7 @@ static int nclip;
 
 static int pressed, press_touch, activated, hovered, focus, kbd_focus, escaped;
 static float press_y, press_sy;
+static float point_x = -1, point_y = -1;    /* where the pointer was last, for the keys that scroll the area under it */
 static int press_scroll;        /* the scroll area under the press, which a finger can drag */
 static int dragging;
 static ui_field_t *field_on;    /* the field the platform's text input is feeding */
@@ -538,7 +539,7 @@ void ui_end(void) {
     hit *f = focus && kbd_focus ? find(focus) : 0, *hv = hovered ? find(hovered) : 0;
     int shape;
     last_top = top_layer;
-    if (f && f->kind != K_BOARD) {
+    if (f && f->kind != K_BOARD && f->layer == top_layer) {         /* the ring of a field behind a window is not drawn over the window */
         gx_box b;
         memset(&b, 0, sizeof b);
         b.radius = 11 * s; b.line = 3 * s; b.edge = UI_FOCUS; b.fill = GX_NOFILL;
@@ -662,6 +663,7 @@ static void slide_to(hit *t, float x) {
 
 int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     hit *t;
+    point_x = x; point_y = y;
     if (board_down && board_fn) {
         board_fn(kind, x, y, id, touch, mods);
         if (kind == PN_UP || kind == PN_CANCEL) board_down = 0;
@@ -677,7 +679,7 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     if (kind == PN_DOWN) {
         hit *sc = scroll_under(x, y);
         t = under(x, y);
-        pressed = t ? t->id : 0; press_touch = touch;
+        pressed = t ? t->id : 0; press_touch = touch || pf_has(PF_SCROLL_BY_HAND);
         press_y = y; dragging = 0;
         press_scroll = sc ? scroll_slot(sc->id) + 1 : 0;
         press_sy = sc ? scrolls[press_scroll - 1].y : 0;
@@ -743,6 +745,15 @@ int ui_wheel(float x, float y, float dx, float dy) {
     return 1;
 }
 
+/* On a platform with no wheel (PF_SCROLL_BY_HAND) the keys that scroll move the area under the pointer. 1 when used. */
+static int scroll_keys(int key, int mods, int intext) {
+    hit *t;
+    if (!pf_has(PF_SCROLL_BY_HAND) || intext || (mods & (PN_CTRL | PN_ALT | PN_CMD))) return 0;
+    if (key < PN_K_UP || key > PN_K_END) return 0;
+    t = scroll_under(point_x, point_y);
+    return t ? ui_scroll_key(t->id, key, 40 * ui_scale()) : 0;
+}
+
 int ui_key(int key, int mods, int intext) {
     hit *f = focus ? find(focus) : 0;
     if (key == PN_K_TAB) {
@@ -796,7 +807,7 @@ int ui_key(int key, int mods, int intext) {
     }
     if (f && f->kind == K_BUTTON && kbd_focus && (key == PN_K_ENTER || key == ' ')) { activated = f->id; pf_redraw(); return 1; }
     if (f && f->kind == K_FIELD && !intext && (key == PN_K_ENTER || key == ' ')) { field_open(f); return 1; }
-    return 0;
+    return scroll_keys(key, mods, intext);
 }
 
 void ui_text_input(const char *value, int caret) {

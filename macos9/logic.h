@@ -16,6 +16,15 @@
  * take, such as a letter typed with the Option key. */
 int pm_key(int ch, int vk, int mods, int *pn_mods);
 
+/* ---- the pointer ---------------------------------------------------------------------------------------------- */
+/* A shape (PF_CUR_DEFAULT and the others) as runs along a row of its picture: from x for w pixels on row y, black or
+ * white. The pointer's hot spot is at (hot_x, hot_y) in the picture. Returns how many runs it wrote, at most max. */
+typedef struct { short x, y, w; unsigned char white; } pm_run;
+#define PM_SHAPE_RUNS 96
+int pm_shape_runs(int shape, pm_run *out, int max, int *hot_x, int *hot_y);
+/* 1 when the program draws the pointer itself and hides the system's */
+int pm_own_pointer(int in_front, int window_active, int inside);
+
 /* ---- timers --------------------------------------------------------------------------------------------------- */
 #define PM_TIMERS 128
 void pm_timer_set(int id, double due_ms);           /* due_ms is a time on the platform's clock */
@@ -32,6 +41,7 @@ void pm_store_decode(const char *data, long n);
 /* ---- the connection ------------------------------------------------------------------------------------------- */
 /* The line handling of the connection to a parlor's native port, apart from the network under it. */
 #define PM_PORT 6501
+#define PM_DEFAULT_SERVER "parlornet.org"      /* where a first launch connects, until the player chooses another address */
 int pm_parse_server(const char *text, char *host, int hsize, int *port);   /* "host" or "host:port"; 1 when it is one */
 
 typedef struct pm_transport {
@@ -44,12 +54,15 @@ typedef struct pm_transport {
 #define PM_NET_CONNECTING 0
 #define PM_NET_UP 1
 #define PM_NET_DOWN 2
+#define PM_NET_RESOLVING 3          /* the name of the server is being looked up */
+#define PM_NET_NAME_FAILED 4        /* the name was not found */
 
 /* What the connection tells the core. In the program these are pn_conn_up and the others. */
 typedef struct pm_conn_events {
     void (*up)(void);
     void (*bytes)(const char *bytes, int n);
     void (*down)(void);
+    void (*note)(const char *text);                  /* what the program is doing, in words, while it connects or after it failed */
 } pm_conn_events;
 
 void pm_conn_init(const pm_transport *t, const pm_conn_events *ev);

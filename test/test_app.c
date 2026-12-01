@@ -983,6 +983,25 @@ static void kept_key(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The sign-in screen under the message of the day: the window has the keyboard, and the name field behind it does not, so no focus ring is drawn
+ * over the window. */
+static void field_behind_a_window(void) {
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    A.me[0] = 0;
+    signin_show("", 0);
+    pn_frame();
+    CHECK(ui_focused() == ui_id("signin", 3));          /* with nothing over it the name field has the keyboard */
+    A.motd[0] = 0;
+    s_cat(A.motd, "Welcome.", sizeof A.motd);
+    app_motd();
+    pn_frame();
+    pn_frame();
+    CHECK(ui_focused() != ui_id("signin", 3) && ui_focused() == ui_id("motd", 2));
+    pn_key('x', 0, 0);                                    /* a key typed with the window up does not reach the field behind it */
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1006,6 +1025,7 @@ int main(void) {
     dirty_rectangles();
     card_limits();
     kept_key();
+    field_behind_a_window();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

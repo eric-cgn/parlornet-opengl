@@ -378,7 +378,8 @@ void signin_draw(app_area a) {
         top += 24 * s;
     }
     card_end(id, top);
-    if (!ui_focused() && S.stage == 0 && !(web && pw)) ui_focus(ui_id("signin", 3));
+    /* a window over the screen has the focus, not the field behind it */
+    if (!ui_focused() && S.stage == 0 && !(web && pw) && !app_modal_open()) ui_focus(ui_id("signin", 3));
 }
 
 int signin_key(int key, int mods) {

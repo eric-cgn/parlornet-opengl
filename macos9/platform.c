@@ -9,8 +9,9 @@
 #include "version.h"
 
 /* The Mac has no sign-in form of its own, no notifications while the program is closed, no address for each screen, no
- * session kept for it, no way to open a link in another program yet, and no files from the parlor. Typing is the core's own. */
-int pf_has(int feature) { (void)feature; return 0; }
+ * session kept for it, no way to open a link in another program yet, and no files from the parlor. Typing is the core's own.
+ * Its mouse has no wheel that a program with no scroll bars can hear, so a drag and the keys scroll. */
+int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND; }
 
 /* The native clients start at the "high" graphics detail (docs/platform.md). The player's own choice, which Settings
  * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. */

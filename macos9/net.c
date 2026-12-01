@@ -48,6 +48,8 @@ extern OSStatus OTRcvOrderlyDisconnect(EndpointRef ref);
 extern OSStatus OTSndDisconnect(EndpointRef ref, TCall *call);
 extern OSStatus OTSndOrderlyDisconnect(EndpointRef ref);
 extern OSStatus OTInetStringToAddress(InetSvcRef ref, char *name, InetHostInfo *info);
+extern OSStatus OTSetAsynchronous(void *ref);
+extern OSStatus OTInstallNotifier(void *ref, void *notifier, void *context);
 
 static int started;
 /* The client's context, which the glue in Apple's own link libraries keeps and the toolchain here does not have: a block that
@@ -60,6 +62,24 @@ static EndpointRef ep;
 static int net_state = PM_NET_DOWN;
 static int connect_pending;
 static InetAddress peer;
+
+/* The lookup of a name is asynchronous, so the program keeps handling events while the resolver works. Open Transport
+ * calls the notifier when the answer is there, and the notifier only records it. */
+static InetSvcRef svc;
+static InetHostInfo host_info;
+static volatile int lookup_done;
+static volatile long lookup_result;
+static int resolving, name_failed;
+
+static void lookup_notify(void *context, unsigned long code, long result, void *cookie) {
+    (void)context; (void)code;
+    if (cookie == (void *)&host_info) { lookup_result = result; lookup_done = 1; }
+}
+
+static void end_lookup(void) {
+    if (svc) { OTCloseProviderPriv(svc, otctx); svc = 0; }
+    resolving = 0;
+}
 
 int pm_ot_start(void) {
     long v = 0;
@@ -82,6 +102,8 @@ static void drop(void) {
         ep = 0;
     }
     connect_pending = 0;
+    end_lookup();
+    name_failed = 0;
 }
 
 /* "a.b.c.d" as one number, or 0 when the text is a name */
@@ -102,30 +124,13 @@ static int dotted_quad(const char *s, InetHost *out) {
     return 1;
 }
 
-static int ot_open(const char *host, int port) {
+/* Connects to an address, which is known. 0 when it started, or -1. */
+static int start_connect(InetHost addr, int port) {
     OSStatus err = 0;
     TEndpointInfo info;
     OTConfigurationRef cfig;
-    InetSvcRef svc;
-    InetHostInfo hi;
-    InetHost addr = 0;
-    char name[260];
     TCall call;
     OSStatus c;
-    drop();
-    if (!started) return -1;
-    /* the address: four numbers, or a name that the resolver looks up (the program waits for that) */
-    if (!dotted_quad(host, &addr)) {
-        strncpy(name, host, sizeof name - 1);
-        name[sizeof name - 1] = 0;
-        svc = OTOpenInternetServicesPriv(kDefaultInternetServicesPath, 0, &err, otctx);
-        if (!svc || err) return -1;
-        memset(&hi, 0, sizeof hi);
-        err = OTInetStringToAddress(svc, name, &hi);
-        OTCloseProviderPriv(svc, otctx);
-        if (err || !hi.addrs[0]) return -1;
-        addr = hi.addrs[0];
-    }
     memset(&peer, 0, sizeof peer);
     peer.fAddressType = AF_INET_TYPE;
     peer.fPort = (unsigned short)port;
@@ -150,6 +155,33 @@ static int ot_open(const char *host, int port) {
     return 0;
 }
 
+static int wanted_port;
+static char name_buf[260];
+
+static int ot_open(const char *host, int port) {
+    OSStatus err = 0;
+    InetHost addr = 0;
+    drop();
+    if (!started) return -1;
+    wanted_port = port;
+    /* the address: four numbers, or a name that the resolver looks up while the program goes on */
+    if (dotted_quad(host, &addr)) return start_connect(addr, port);
+    svc = OTOpenInternetServicesPriv(kDefaultInternetServicesPath, 0, &err, otctx);
+    if (!svc || err) { svc = 0; return -1; }
+    memset(&host_info, 0, sizeof host_info);
+    lookup_done = 0;
+    lookup_result = 0;
+    OTSetAsynchronous(svc);
+    OTInstallNotifier(svc, (void *)lookup_notify, 0);
+    strncpy(name_buf, host, sizeof name_buf - 1);
+    name_buf[sizeof name_buf - 1] = 0;
+    err = OTInetStringToAddress(svc, name_buf, &host_info);
+    if (err) { end_lookup(); return -1; }
+    resolving = 1;
+    net_state = PM_NET_RESOLVING;
+    return 0;
+}
+
 /* an event that came while a call was made: a disconnect, or the end of the server's side */
 static void handle_look(void) {
     OTResult l = OTLook(ep);
@@ -159,6 +191,18 @@ static void handle_look(void) {
 }
 
 static int ot_state(void) {
+    if (resolving) {
+        if (lookup_done || host_info.addrs[0]) {
+            InetHost addr = host_info.addrs[0];
+            int failed = lookup_result != 0 || !addr;
+            end_lookup();
+            if (failed) { name_failed = 1; return PM_NET_NAME_FAILED; }
+            if (start_connect(addr, wanted_port)) return PM_NET_DOWN;
+            return net_state;
+        }
+        return PM_NET_RESOLVING;
+    }
+    if (name_failed) return PM_NET_NAME_FAILED;
     if (!ep) return PM_NET_DOWN;
     if (connect_pending) {
         OTResult l = OTLook(ep);
@@ -190,10 +234,8 @@ static long ot_recv(char *bytes, long max) {
 }
 
 static void ot_close(void) {
-    if (ep) {
-        if (net_state == PM_NET_UP) OTSndOrderlyDisconnect(ep);
-        drop();
-    }
+    if (ep && net_state == PM_NET_UP) OTSndOrderlyDisconnect(ep);
+    drop();
     net_state = PM_NET_DOWN;
 }
 

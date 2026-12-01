@@ -26,9 +26,11 @@ void pm_prefs_save(void);
 void pm_sound_start(void);
 void pm_sound_stop(void);
 
-/* cursor.c */
-void pm_cursor_start(void);
-void pm_cursor_set(int shape);              /* a PF_CUR_ shape */
+/* cursor.c: the system's pointer is hidden over the window, where the program draws its own */
+void pm_cursor_hide(void);
+void pm_cursor_show(void);                  /* every way out of the window, every dialog and the end of the program call this */
+int pm_cursor_hidden(void);
+void pm_cursor_draw(int shape, int x, int y, int w, int h);   /* a PF_CUR_ shape, its hot spot at x, y, over the frame just drawn */
 
 /* platform.c: whether a text field has the keyboard, and whether it holds a password */
 int pm_typing(void);

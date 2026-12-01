@@ -434,6 +434,13 @@ void pn_conn_bytes(const char *bytes, int n) {
     pf_redraw();
 }
 
+void pn_conn_note(const char *text) {
+    if (A.screen != SC_CONNECT) return;
+    s_cpy(status_text, text, sizeof status_text);
+    pf_label(status_text);
+    pf_redraw();
+}
+
 void pn_conn_down(void) {
     int was = A.up || greeted;
     A.up = 0;
