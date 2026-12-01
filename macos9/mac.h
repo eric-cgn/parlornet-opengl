@@ -11,6 +11,7 @@ void pm_gl_close(void);
 void pm_gl_swap(void);
 void pm_gl_resized(void);                   /* the window moved or changed size */
 const char *pm_gl_renderer(void);           /* the renderer's name, or "" */
+const char *pm_gl_format(void);             /* the pixel format it gave, in words, such as "double buffered, accelerated, 24-bit depth" */
 const char *pm_gl_error(void);              /* why pm_gl_load or pm_gl_open failed, in words */
 
 /* net.c: Open Transport. */
