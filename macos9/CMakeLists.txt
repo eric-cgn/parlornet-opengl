@@ -12,10 +12,10 @@ list(APPEND REZ_INCLUDE_PATH ${CMAKE_CURRENT_BINARY_DIR})
 
 # the core is built with the flags that the tests use; the Toolbox's headers need more of the compiler, so the platform's own files are held to fewer
 set_source_files_properties(${CORE_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=c99;-pedantic;-Wall;-Wextra;-Werror;-Wno-unused-parameter")
-set(PLATFORM_SOURCES main.c gl.c cursor.c platform.c stubs.c
+set(PLATFORM_SOURCES main.c gl.c net.c cursor.c platform.c stubs.c
     keys.c timers.c store.c conn.c charset.c)
 set_source_files_properties(${PLATFORM_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu99;-Wall;-Wextra;-Werror;-Wno-unused-parameter;-Wno-pointer-sign;-Wno-multichar")
 
 add_application(ParlorNetPlay CREATOR "PNPl" ${CORE_SOURCES} ${PLATFORM_SOURCES} Play.r)
 target_include_directories(ParlorNetPlay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(ParlorNetPlay m)
+target_link_libraries(ParlorNetPlay OpenTransportLib OpenTptInternetLib m)
