@@ -1,0 +1,398 @@
+"""The pointer's shapes and the way pieces are moved, in the built page (tools/build.sh, in build/web) in headless Chrome.
+The page talks to a parlor of canned answers (fakeserver.py), so each game's table opens with a board that has the
+player ann to move. The tests move a mouse and tap a touch screen over the page's canvas and read the shape the page
+gives the canvas as its CSS cursor. The core says where the movable things are (pn_spots), in points. Skipped without
+the build or without Chrome."""
+import functools
+import http.server
+import os
+import threading
+import time
+import unittest
+
+from browser import Browser, find_chrome
+import fakeserver
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(ROOT, "build", "web")
+CHROME = find_chrome()
+
+CRED = """(function (n, p) {
+  var f = document.querySelector('form.pn-cred');
+  if (!f) return 0;
+  var u = f.querySelector('input[name=username]'), s = f.querySelector('input[type=password]');
+  if (n !== null) u.value = n;
+  if (p !== null) s.value = p;
+  f.requestSubmit();
+  return 1;
+})(%s, %s)"""
+LAYOUT = "(function(){var p=Module._malloc(12000);Module._pn_layout(p,12000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
+SPOTS = "(function(){var p=Module._malloc(16000);Module._pn_spots(p,16000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
+CURSOR = "document.getElementById('pn').style.cursor"
+SENT = "window.__sent.filter(function (l) { return /^(MOVE|END)\\t/.test(l); })"
+
+GRIDWORDS = ("gridwords/1", 2, "BRD 15 15\nCTR 8 8\nPRM TW 1 1 8 1 15 1 1 8 15 8 1 15 8 15 15 15\nPRM DW 2 2 14 2 3 3 13 3 4 4 12 4 8 8 4 12 12 12 3 13\n"
+             "PRM TL 6 2 10 2 8 4 5 5 11 5 2 6 14 6 4 8 12 8 2 10\nPRM DL 4 1 12 1 7 3 9 3 1 4 15 4 6 6 10 6 3 7 7 7\nTIL A 1 9\nTIL E 1 11\nTIL M 3 2\nTIL V 5 2\nTIL D 2 4\n"
+             "R AEVMAMD\nK 0 7\nK 1 7\nBAG 86\nT 0 0\nT 1 0\nW 0\nS Your move\n")
+REVERSI = ("reversi/1", 2, "BRD 8 8\nR 1 01010101\nR 2 10101010\nR 3 01010101\nR 4 10101010\nR 5 01010101\nR 6 10101010\nR 7 01010101\nR 8 1010101.\nC 32 31\nW 0\nS Your move\nM h8\n")
+CANNON = ("cannonfire/1", 2, "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n")
+RUMMY = ("rummytile/1", 2, "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
+RUMMY_SETS = ("rummytile/1", 4, "TIL RBKY 13 2 2\nP 40\nC 14 11 13 12\nI 1 1 0 1\nG 0 0 0 0\nW 0\nST 1 r R3 R4 R5\nST 2 g R8 B8 K8\nST 3 r B1 B2 B3 B4\nST 4 g Y11 R11 B11\n"
+               "H R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".wasm": "application/wasm"})
+
+    def log_message(self, *a):
+        pass
+
+
+def spots(text):
+    """The page's report of where things are: {name: (x, y)}, with the numbers of the name kept in it."""
+    out = {}
+    for line in text.strip().split("\n"):
+        f = line.split(" ")
+        if len(f) >= 3:
+            out[" ".join(f[:-2])] = (int(f[-2]), int(f[-1]))
+    return out
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(WEB, "play.wasm")), "no build (tools/build.sh)")
+@unittest.skipUnless(CHROME, "no Chrome or Chromium")
+class Input(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=WEB))
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.url = "http://127.0.0.1:%d/index.html" % cls.httpd.server_address[1]
+        cls.b = Browser(CHROME)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.b.close()
+        cls.httpd.shutdown()
+
+    # ---- the page ----
+    def open_table(self, state, size=(1280, 800), touch=False):
+        key, seats, body = state
+        b = self.b
+        ident = fakeserver.install(b, key, body, seats)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=touch)
+        b.size(size[0], size[1], scale=1, mobile=touch)
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
+        self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10), "no sign-in form")
+        time.sleep(0.5)
+        self.assertTrue(b.wait(CRED % ('null', '"Swordfish 1997"'), 10))
+        self.assertTrue(b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10), "no lobby")
+        b.js("location.hash = '#/table/7'; true")
+        self.assertTrue(b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('table 7') >= 0", 10), "no table")
+        fakeserver.remove(b, ident)
+        self.assertTrue(b.wait("document.getElementById('pn').width === %d" % size[0], 10))
+
+    def where(self, wanted):
+        """The point of a named thing on the board, once the page has drawn it and the layout has stopped moving."""
+        end = time.time() + 15
+        last = None
+        while time.time() < end:
+            found = spots(self.b.js(SPOTS))
+            if wanted in found and found == last:
+                return found[wanted]
+            last = found
+            time.sleep(0.4)
+        self.fail("the page has no steady %r: %s" % (wanted, sorted(spots(self.b.js(SPOTS)))[:12]))
+
+    def things(self, prefix):
+        return [k for k in spots(self.b.js(SPOTS)) if k.startswith(prefix)]
+
+    def widgets(self, wanted=None):
+        """The page's buttons, sliders and board, once the layout has stopped moving (and has a button with the name wanted)."""
+        end = time.time() + 15
+        last = None
+        while time.time() < end:
+            out = []
+            for line in self.b.js(LAYOUT).strip().split("\n"):
+                f = line.split(" ", 5)
+                if f[0] in ("b", "s", "g"):
+                    out.append((f[0], tuple(int(v) for v in f[1:5]), f[5] if len(f) > 5 else ""))
+            if out == last and (wanted is None or any(label == wanted for k, r, label in out)):
+                return out
+            last = out
+            time.sleep(0.4)
+        self.fail("the page has no steady layout with %r" % wanted)
+
+    # ---- a mouse and a finger ----
+    def move(self, x, y):
+        self.b.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        time.sleep(0.12)
+
+    def down(self, x, y):
+        self.b.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+        time.sleep(0.08)
+
+    def up(self, x, y):
+        self.b.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+        time.sleep(0.12)
+
+    def click(self, x, y):
+        self.move(x, y)
+        self.down(x, y)
+        self.up(x, y)
+
+    def tap(self, x, y):
+        self.b.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        time.sleep(0.08)
+        self.b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        time.sleep(0.15)
+
+    def drag(self, a, c):
+        self.move(*a)
+        self.down(*a)
+        for i in range(1, 6):
+            self.move(a[0] + (c[0] - a[0]) * i / 5, a[1] + (c[1] - a[1]) * i / 5)
+        self.up(*c)
+
+    def escape(self):
+        for kind in ("keyDown", "keyUp"):
+            self.b.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        time.sleep(0.15)
+
+    def cursor(self):
+        return self.b.js(CURSOR)
+
+    def shows(self, shape, why=None):
+        """Whether the canvas takes the shape within a few seconds (a slow machine draws late)."""
+        end = time.time() + 4
+        while time.time() < end:
+            if self.cursor() == shape:
+                return
+            time.sleep(0.1)
+        self.assertEqual(self.cursor(), shape, why)
+
+    # ---- Grid Words ----
+    def test_grid_words_picks_up_a_tile_with_one_click_and_puts_it_down_with_another(self):
+        self.open_table(GRIDWORDS)
+        rack = self.things("rack ")
+        self.assertEqual(len(rack), 7)
+        r0 = self.where("rack 0")
+        sq = self.where("square 8 8")
+        self.move(*r0)
+        self.shows("grab", "a tile on the rack can be dragged")
+        self.click(*r0)
+        self.shows("grabbing", "a tile in hand shows the closed hand")
+        self.assertEqual(len(self.things("rack ")), 7, "the tile is still the player's until it is put down")
+        self.move(*sq)
+        self.shows("grabbing")
+        self.click(*sq)
+        self.assertEqual(len(self.things("rack ")), 6, "the second click puts the tile on the square")
+        self.assertEqual(len(self.things("laid ")), 1)
+        self.assertEqual(self.where("laid 0"), sq)
+        self.shows("grab", "a tile laid this turn can be picked up again")
+        self.assertEqual(self.b.errors, [])
+
+    def test_grid_words_put_back_by_escape_or_by_a_click_elsewhere(self):
+        self.open_table(GRIDWORDS)
+        r0 = self.where("rack 0")
+        sq = self.where("square 8 8")
+        self.click(*r0)
+        self.shows("grabbing")
+        self.escape()
+        self.move(r0[0] + 2, r0[1] + 2)
+        self.shows("grab", "Escape put the tile back")
+        self.click(*sq)
+        self.assertEqual(len(self.things("laid ")), 0, "nothing is laid after Escape")
+        self.click(*r0)
+        self.shows("grabbing")
+        gx, gy, gw, gh = [r for k, r, label in self.widgets() if k == "g"][0]
+        self.click(gx + 4, gy + gh - 4)                # a corner of the board, where nothing is
+        self.move(*sq)
+        self.shows("default", "a click elsewhere put the tile back")
+        self.click(*sq)
+        self.assertEqual(len(self.things("laid ")), 0)
+        self.assertEqual(len(self.things("rack ")), 7)
+
+    def test_grid_words_a_laid_tile_is_picked_up_and_taken_back_to_the_rack(self):
+        self.open_table(GRIDWORDS)
+        r0 = self.where("rack 0")
+        a, c = self.where("square 8 8"), self.where("square 9 8")
+        self.click(*r0)
+        self.click(*a)
+        self.click(*a)                                 # picks the laid tile up
+        self.shows("grabbing")
+        self.click(*c)                                 # puts it on the next square
+        self.assertEqual(self.where("laid 0"), c)
+        self.click(*c)
+        self.click(*self.where("rack 3"))              # and the rack takes it back
+        self.assertEqual(len(self.things("laid ")), 0)
+        self.assertEqual(len(self.things("rack ")), 7)
+
+    def test_grid_words_press_drag_release_still_works(self):
+        self.open_table(GRIDWORDS)
+        r1 = self.where("rack 1")
+        sq = self.where("square 7 8")
+        self.drag(r1, sq)
+        self.assertEqual(len(self.things("laid ")), 1)
+        self.assertEqual(self.where("laid 0"), sq)
+        # while a tile is dragged the closed hand shows
+        r0 = self.where("rack 0")
+        self.move(*r0)
+        self.down(*r0)
+        self.move(r0[0] + 40, r0[1] - 60)
+        self.shows("grabbing")
+        self.up(r0[0] + 40, r0[1] - 60)
+
+    def test_grid_words_two_taps_move_a_tile_on_a_touch_screen(self):
+        self.open_table(GRIDWORDS, size=(390, 844), touch=True)
+        r0 = self.where("rack 0")
+        sq = self.where("square 8 8")
+        self.tap(*r0)
+        self.assertEqual(len(self.things("rack ")), 7)
+        self.tap(*sq)
+        self.assertEqual(len(self.things("laid ")), 1, "the second tap puts the tile down")
+        self.assertEqual(self.where("laid 0"), sq)
+        self.assertEqual(self.b.errors, [])
+
+    # ---- Rummy Tile ----
+    def test_rummy_tile_picks_a_tile_with_one_click_and_puts_it_in_a_set_with_another(self):
+        self.open_table(RUMMY_SETS)
+        b = self.b
+        r = self.where("rack 3")
+        self.move(*r)
+        self.shows("grab")
+        self.click(*r)
+        self.shows("grabbing", "a tile in hand shows the closed hand")
+        self.assertEqual(len(b.js(SENT)), 0)
+        self.click(*self.where("set 2"))
+        self.assertTrue(b.wait(SENT + ".length === 1", 5), "the second click sent the move")
+        self.assertTrue(b.js(SENT)[0].endswith("-2"), b.js(SENT))
+        self.assertEqual(b.errors, [])
+
+    def test_rummy_tile_put_back_by_escape_and_by_a_click_on_the_empty_table(self):
+        self.open_table(RUMMY_SETS)
+        b = self.b
+        r = self.where("rack 3")
+        self.click(*r)
+        self.shows("grabbing")
+        self.escape()
+        self.move(r[0] + 2, r[1])
+        self.shows("grab")
+        self.click(*r)
+        free = self.where("free")
+        self.click(*free)
+        self.move(*free)
+        self.shows("default", "the click on the empty table put the tile back")
+        self.click(*self.where("set 2"))
+        self.assertEqual(len(b.js(SENT)), 0, "nothing was sent")
+
+    def test_rummy_tile_press_drag_release_still_works(self):
+        self.open_table(RUMMY)
+        b = self.b
+        r = self.where("rack 0")
+        self.move(*r)
+        self.down(*r)
+        n = self.where("new")
+        self.move((r[0] + n[0]) / 2, (r[1] + n[1]) / 2)
+        self.shows("grabbing", "a tile being dragged shows the closed hand")
+        self.move(*n)
+        self.up(*n)
+        self.assertTrue(b.wait(SENT + ".length === 1", 5), "the drop sent the move")
+        self.assertTrue(b.js(SENT)[0].endswith("-n"), b.js(SENT))
+
+    def test_rummy_tile_two_taps_move_a_tile_on_a_touch_screen(self):
+        self.open_table(RUMMY_SETS, size=(844, 390), touch=True)
+        b = self.b
+        self.tap(*self.where("rack 3"))
+        self.assertEqual(len(b.js(SENT)), 0)
+        self.tap(*self.where("set 2"))
+        self.assertTrue(b.wait(SENT + ".length === 1", 5))
+
+    def test_rummy_tile_a_table_that_fits_is_not_panned(self):
+        self.open_table(RUMMY_SETS)
+        free = self.where("free")
+        self.move(*free)
+        self.shows("default", "when the whole table is in view there is nothing to pan")
+        self.move(*self.where("new"))
+        self.shows("default")
+
+    # ---- Reversi, Cannon Fire and the interface ----
+    def test_reversi_a_click_plays_and_the_pointer_stays_the_arrow(self):
+        self.open_table(REVERSI)
+        sq = self.where("square 7 7")
+        self.move(*sq)
+        self.shows("default", "a square to press is the arrow")
+        self.click(*sq)
+        self.assertTrue(self.b.wait(SENT + ".length === 1", 5))
+        self.assertTrue(self.b.js(SENT)[0].endswith("h8"))
+
+    def test_buttons_are_the_arrow_and_sliders_are_the_open_hand(self):
+        self.open_table(CANNON)
+        b = self.b
+        widgets = self.widgets("Fire")
+        buttons = [r for k, r, label in widgets if k == "b" and label == "Fire"]
+        sliders = [r for k, r, label in widgets if k == "s"]
+        self.assertTrue(buttons and sliders)
+        x, y, w, h = buttons[0]
+        self.move(x + w / 2, y + h / 2)
+        self.shows("default", "a button is the arrow")
+        x, y, w, h = sliders[0]
+        self.move(x + w / 2, y + h / 2)
+        self.shows("grab", "a slider can be dragged")
+        self.down(x + w / 2, y + h / 2)
+        self.shows("grabbing")
+        self.up(x + w / 2, y + h / 2)
+        self.shows("grab")
+        board = [r for k, r, label in widgets if k == "g"][0]
+        self.move(board[0] + board[2] / 2, board[1] + board[3] / 2)
+        self.shows("crosshair", "aiming has its own shape")
+        self.assertEqual(b.errors, [])
+
+    # ---- scroll bars ----
+    def lobby(self, size):
+        b = self.b
+        key, seats, body = REVERSI
+        ident = fakeserver.install(b, key, body, seats)
+        b.size(size[0], size[1], scale=1)
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
+        self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10))
+        time.sleep(0.5)
+        self.assertTrue(b.wait(CRED % ('null', '"Swordfish 1997"'), 10))
+        self.assertTrue(b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10), "no lobby")
+        fakeserver.remove(b, ident)
+        self.assertTrue(b.wait("document.getElementById('pn').width === %d" % size[0], 10))
+        time.sleep(0.5)
+
+    def bar_rows(self, w, h, step=6):
+        """The rows at the right edge where the pointer is over a scroll bar's thumb (the open hand)."""
+        rows = []
+        for y in range(4, h - 4, step):
+            self.move(w - 5, y)
+            if self.cursor() == "grab":
+                rows.append(y)
+        return rows
+
+    def test_a_scroll_bar_shows_only_when_the_page_is_longer_than_the_window(self):
+        self.lobby((390, 420))
+        rows = self.bar_rows(390, 420)
+        self.assertTrue(rows, "a lobby longer than the window has a scroll bar")
+        self.lobby((1280, 800))
+        self.assertEqual(self.bar_rows(1280, 800, 20), [], "a lobby that fits has none")
+
+    def test_a_scroll_bar_can_be_dragged(self):
+        self.lobby((390, 420))
+        rows = self.bar_rows(390, 420)
+        self.assertTrue(rows)
+        top = rows[0]
+        self.move(385, top + 3)
+        self.down(385, top + 3)
+        self.shows("grabbing")
+        self.move(385, top + 60)
+        self.move(385, top + 120)
+        self.up(385, top + 120)
+        after = self.bar_rows(390, 420)
+        self.assertTrue(after and after[0] > top + 40, "the bar moved down with the pointer: %s then %s" % (rows, after))
+
+
+if __name__ == "__main__":
+    unittest.main()

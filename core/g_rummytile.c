@@ -1240,7 +1240,7 @@ static void nudge_set(int k, int dc, int dr) {
 /* ---- the pointer ---------------------------------------------------------------------------------------------- */
 static void board_xy(float px, float py, float *x, float *y) { tb_at(px, py, 0, x, y); }
 static int ptr_find(int id) { int i; for (i = 0; i < R.nptrs; i++) if (R.ptrs[i].id == id) return i; return -1; }
-static void rt_pointer(int kind, float px, float py, int id, int touch, int mods) {
+static void pointer_inner(int kind, float px, float py, int id, int touch, int mods) {
     float x, y;
     int at;
     (void)touch; (void)mods;
@@ -1284,7 +1284,6 @@ static void rt_pointer(int kind, float px, float py, int id, int touch, int mods
         return;
     }
     if (kind == PN_MOVE) {
-        hit_t over;
         if (R.pan.on) {
             float dx = px - R.pan.x, dy = py - R.pan.y;
             if (!R.pan.moving && dx * dx + dy * dy > 25) { R.pan.moving = 1; R.down.on = 0; }
@@ -1292,7 +1291,6 @@ static void rt_pointer(int kind, float px, float py, int id, int touch, int mods
                 cam_t z = cam();
                 if (!z.all) set_zoom(&z, z.s, z.cx - dx / z.s, z.cy - dy / z.s);
                 R.pan.x = px; R.pan.y = py;
-                tb_cursor(z.all ? PF_CUR_DEFAULT : PF_CUR_GRABBING);
             }
             return;
         }
@@ -1308,16 +1306,13 @@ static void rt_pointer(int kind, float px, float py, int id, int touch, int mods
                 tb_redraw();
             }
         }
-        over = hit(x, y);
-        tb_cursor(R.drag.on && R.drag.moved ? PF_CUR_GRABBING : over.type == H_SET ? PF_CUR_GRAB :
-                  over.type != H_NONE && over.type != H_TRAY && over.type != H_TABLE ? PF_CUR_POINTER : PF_CUR_DEFAULT);
         return;
     }
     if (kind == PN_UP) {
         int was_drag = R.drag.on && R.drag.moved, was_down = R.down.on, panned = R.pan.on && R.pan.moving;
         hit_t dh = R.down.h;
         R.down.on = 0; R.pan.on = 0;
-        if (panned) { R.drag.on = 0; tb_cursor(PF_CUR_DEFAULT); return; }
+        if (panned) { R.drag.on = 0; return; }
         if (was_drag) {
             if (R.drag.type == H_SET) { const lset *q; int c, r; if (drag_cell(&q, &c, &r)) move_set(q, c, r, 0); }
             else { hit_t h = hit(x, y); drop(R.drag.type, R.drag.k, R.drag.p, R.drag.i, &h); }
@@ -1329,8 +1324,26 @@ static void rt_pointer(int kind, float px, float py, int id, int touch, int mods
     if (kind == PN_LEAVE || kind == PN_CANCEL) {
         if (kind == PN_CANCEL) { R.pan.on = 0; R.pinch.on = 0; R.nptrs = 0; R.down.on = 0; }
         if (R.drag.on && (R.drag.moved || kind == PN_CANCEL)) { R.drag.on = 0; R.down.on = 0; tb_redraw(); }
-        tb_cursor(PF_CUR_DEFAULT);
     }
+}
+/* What the pointer shows: the closed hand while something is dragged or held in hand, the open hand over what can be
+ * picked up and over a table that can be panned, and the arrow everywhere else. */
+static void rt_pointer(int kind, float px, float py, int id, int touch, int mods) {
+    float x, y;
+    hit_t over;
+    cam_t z;
+    int held, panning;
+    pointer_inner(kind, px, py, id, touch, mods);
+    if (kind == PN_LEAVE || kind == PN_CANCEL) { tb_cursor(PF_CUR_DEFAULT); return; }
+    held = R.npick || R.sel_k || R.sel_set;
+    panning = R.pan.on && R.pan.moving;
+    board_xy(px, py, &x, &y);
+    over = hit(x, y);
+    z = cam();
+    if ((R.drag.on && R.drag.moved) || (panning && !z.all) || (held && !panning)) tb_cursor(PF_CUR_GRABBING);
+    else if (over.type == H_RACK || over.type == H_TILE || over.type == H_SET) tb_cursor(PF_CUR_GRAB);
+    else if ((over.type == H_TABLE || over.type == H_NONE || over.type == H_TRAY) && !z.all) tb_cursor(PF_CUR_GRAB);
+    else tb_cursor(PF_CUR_DEFAULT);
 }
 
 /* ---- the keyboard: a frame over everything that can be picked ------------------------------------------------------ */
@@ -1380,6 +1393,36 @@ static void make_spots(void) {
         p->h.type = H_RACK; p->h.i = o->tiles[j].i;
         p->x = o->tiles[j].x; p->y = o->tiles[j].y; p->w = TW; p->hh = TH;
     }
+}
+/* where things are on the surface, in points, for the tests: "rack i", "tile k p" for tile p of set k, "set k" at its grip,
+ * "new" for the place of a new set and "free" for a place on the table where nothing is */
+int rt_spots(char *out, int size) {
+    int i, o = 0;
+    float px, py, bx, by;
+    layout_t *l = lay();
+    out[0] = 0;
+    if (!R.have_layout) return 0;
+    make_spots();
+    for (i = 0; i < nspots && o < size - 40; i++) {
+        const hit_t *h = &spots[i].h;
+        char name[40];
+        if (h->type == H_RACK) s_fmt(name, sizeof name, "rack %d", h->i);
+        else if (h->type == H_TILE) s_fmt(name, sizeof name, "tile %d %d", h->k, h->p);
+        else if (h->type == H_SET) s_fmt(name, sizeof name, "set %d", h->k);
+        else if (h->type == H_NEW) s_cpy(name, "new", sizeof name);
+        else continue;
+        gx_project(spots[i].x, spots[i].y, 0, &px, &py);
+        o += s_fmt(out + o, size - o, "%s %d %d\n", name, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    for (by = l->top; by < l->table_end; by += 0.25f) for (bx = 0.5f; bx < l->BW; bx += 0.25f) {
+        hit_t h = hit(bx, by);
+        if (h.type == H_TABLE && o < size - 40) {
+            gx_project(bx, by, 0, &px, &py);
+            o += s_fmt(out + o, size - o, "free %d %d\n", (int)(px + 0.5f), (int)(py + 0.5f));
+            return o;
+        }
+    }
+    return o;
 }
 static int first_rack_spot(void) {
     int i;

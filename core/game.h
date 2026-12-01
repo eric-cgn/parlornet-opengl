@@ -116,6 +116,10 @@ void tb_store_set(const char *what, const char *value);
 /* the games */
 /* Backgammon: the number on the last checker drawn of a point or of the bar that holds more than it draws, or 0 */
 int bg_stack_number(int n, int on_bar);
+/* where a game's movable things are on the surface, in points, one per line, for the tests of the pointer */
+int rv_spots(char *out, int size);
+int gw_spots(char *out, int size);
+int rt_spots(char *out, int size);
 extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile;
 const game_def *game_for(const char *key);      /* the game's own board, or 0 */
 

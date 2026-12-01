@@ -61,12 +61,12 @@ void pf_store_set(const char *key, const char *value);   /* value 0 removes it *
 void pf_sound(int which);
 
 /* ---- the pointer's shape over the surface, where the platform has one ---------------------------------------------- */
-#define PF_CUR_DEFAULT 0
-#define PF_CUR_POINTER 1        /* over something to press */
-#define PF_CUR_GRAB 2           /* over something to drag */
-#define PF_CUR_GRABBING 3       /* dragging it */
-#define PF_CUR_AIM 4            /* aiming */
-#define PF_CUR_TEXT 5           /* over a text field */
+#define PF_CUR_DEFAULT 0        /* the arrow: over a button, over anything pressed, and over nothing */
+#define PF_CUR_POINTER 1        /* the pointing hand, which the core no longer asks for: a button gets the arrow */
+#define PF_CUR_GRAB 2           /* the open hand: over something to drag */
+#define PF_CUR_GRABBING 3       /* the closed hand: dragging it, or holding a piece that was picked up */
+#define PF_CUR_AIM 4            /* the crosshair: aiming */
+#define PF_CUR_TEXT 5           /* the I-beam: over a text field */
 void pf_cursor(int shape);
 
 /* ---- full screen ------------------------------------------------------------------------------------------------------- */

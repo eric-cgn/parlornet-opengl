@@ -712,16 +712,6 @@ static void draw_motd(void) {
         }
     }
     ui_scroll_end();
-    {
-        /* the scroll bar: a track, and a thumb as long as the part in view is of the whole message */
-        float sy, smax, sh, tx = in.x + in.w - 12 * s;
-        ui_scroll_info(ui_id("motd", 1), &sy, &smax, &sh);
-        gx_fill(tx, top, 5 * s, th, 0x1d242b, 1, 2.5f * s);
-        if (smax > 0) {
-            float bar = th * th / (nl * lh), at = top + (th - bar) * sy / smax;
-            gx_fill(tx, at, 5 * s, bar < 16 * s ? 16 * s : bar, 0x6b7785, 1, 2.5f * s);
-        }
-    }
     if (ui_button(ui_id("motd", 2), in.x + in.w - 100 * s, in.y + th + 40 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
     ui_modal_end();
     if (closed) { motd_seen(); pf_redraw(); }
@@ -897,6 +887,12 @@ int pn_stats(char *out, int size) {
 int pn_layout(char *out, int size) {
     out[0] = 0;
     if (A.screen == SC_TABLE) return table_layout(out, size);
+    return 0;
+}
+
+int pn_spots(char *out, int size) {
+    out[0] = 0;
+    if (A.screen == SC_TABLE) return table_spots(out, size);
     return 0;
 }
 
