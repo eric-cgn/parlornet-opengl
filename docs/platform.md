@@ -41,10 +41,11 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **The address.** `pf_route_get` and `pf_route_set` (with `PF_ROUTE`), and the platform calls `pn_route`.
 - **The session.** `pf_session_keep` and `pf_session_forget` (with `PF_SESSION`).
 - **Notifications.** `pf_push_state`, `pf_push_on`, `pf_push_off` and `pf_push_kinds` (with `PF_PUSH`), answered through `pn_push_state` or `pn_push_error`.
+- **A readout.** `pn_readout(text)` gives lines of small text that the core draws in the top right corner of every frame, on a dark panel, until the next call. An empty text takes it away. A platform uses it to show its frame rate. The web never calls it.
 - **What the connection is doing.** `pn_conn_note(text)` replaces the words on the connect screen while it is up, as when the platform looks up the parlor's name or says why it could not connect. The web never calls it.
 - **What the client is.** `pf_client` gives the program's and the machine's names for `IDENTIFY PROGRAM` and `IDENTIFY MACHINE`.
 
-The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_conn_note`, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
+The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_conn_note`, `pn_readout`, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
 
 ## Graphics detail
 

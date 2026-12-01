@@ -312,6 +312,54 @@ static void test_lookup(void) {
     CHECK(noted[0] == 0);
 }
 
+/* what the driver watches: the front window, a menu, and the size and bounding box of the visible region */
+static void test_watch(void) {
+    pm_view a, b;
+    pm_watch w;
+    char text[200];
+    memset(&a, 0, sizeof a);
+    a.front = 1000; a.left = 77; a.top = 44; a.width = 1280; a.height = 830;
+    a.vis_size = 10; a.vis_top = 44; a.vis_left = 77; a.vis_bottom = 874; a.vis_right = 1357;
+    memset(&w, 0, sizeof w);
+    CHECK(pm_watch_sample(&w, &a, 0) == 0 && w.samples == 0);          /* nothing before the first swap */
+    pm_watch_baseline(&w, &a);
+    CHECK(pm_watch_sample(&w, &a, 0) == 0 && w.samples == 1 && w.any == 0);
+    b = a;
+    b.front = 2000;
+    CHECK(pm_watch_sample(&w, &b, 0) == PM_WATCH_FRONT);
+    CHECK(pm_watch_sample(&w, &a, 1) == PM_WATCH_MENU);
+    b = a;
+    b.vis_size = 24;                                                  /* another window cut a notch out of the region */
+    CHECK(pm_watch_sample(&w, &b, 0) == PM_WATCH_REGION);
+    b = a;
+    b.vis_bottom = 870;
+    CHECK(pm_watch_sample(&w, &b, 0) == PM_WATCH_REGION);
+    b = a;
+    b.front = 2000; b.vis_left = 100;
+    CHECK(pm_watch_sample(&w, &b, 1) == (PM_WATCH_FRONT | PM_WATCH_MENU | PM_WATCH_REGION));
+    CHECK(w.samples == 6 && w.front == 2 && w.menu == 2 && w.region == 3 && w.any == 5);
+    /* a swap takes what the window is then as the thing to compare with */
+    pm_watch_baseline(&w, &b);
+    CHECK(pm_watch_sample(&w, &b, 0) == 0);
+    pm_watch_text(&w, text, sizeof text);
+    CHECK(strstr(text, "front 2") && strstr(text, "menu 2") && strstr(text, "region 3 of 7 looks"));
+    /* the context is told about the window only when its size, place or visible region changed, not for the front window */
+    b = a;
+    CHECK(pm_view_same(&a, &b));
+    b.front = 5;
+    CHECK(pm_view_same(&a, &b));
+    b = a; b.left = 78;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.width = 1279;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.height = 800;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.vis_size = 20;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.vis_right = 1300;
+    CHECK(!pm_view_same(&a, &b));
+}
+
 /* ---- the pointer ---- */
 static void test_pointer(void) {
     int shapes[] = {PF_CUR_DEFAULT, PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM, PF_CUR_TEXT}, k;
@@ -354,6 +402,7 @@ static void test_pointer(void) {
 }
 
 int main(void) {
+    test_watch();
     test_pointer();
     test_lookup();
     test_keys();
