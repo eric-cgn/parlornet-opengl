@@ -1,7 +1,8 @@
 # Every push to main: if VERSION names a version with no release yet, build ParlorNet Play for the web with
-# tools/build.sh (Emscripten in its official image, pinned by digest), run the tests, tag the commit v<version>
-# and publish a GitHub Release with the files a parlor serves at /play/, and their SHA-256 sums (SHA256SUMS, and in
-# the release notes). A push that keeps the version does nothing.
+# tools/build.sh (Emscripten in its official image, pinned by digest), run the tests, build the Mac OS 9 program
+# with macos9/build.sh (Retro68 in its image), tag the commit v<version> and publish a GitHub Release with the files
+# a parlor serves at /play/ and the Mac OS 9 files, and their SHA-256 sums (SHA256SUMS, and in the release notes).
+# A push that keeps the version does nothing.
 # Run it by hand on main to release a version whose push did not run it.
 name: Release
 
@@ -43,6 +44,17 @@ jobs:
       - name: Release files
         if: steps.version.outputs.new == 'yes'
         run: python3 tools/release.py
+      - name: Build for Mac OS 9
+        if: steps.version.outputs.new == 'yes'
+        run: macos9/build.sh
+      - name: Add the Mac OS 9 files to the release files
+        if: steps.version.outputs.new == 'yes'
+        run: |
+          for ext in bin hqx dsk; do
+            cp "build/macos9/release/ParlorNetPlay.$ext" "build/release/parlornet-play-macos9.$ext"
+          done
+          cd build/release
+          sha256sum parlornet-play-macos9.hqx parlornet-play-macos9.bin parlornet-play-macos9.dsk >> SHA256SUMS
       - name: Release
         if: steps.version.outputs.new == 'yes'
         env:
@@ -50,11 +62,15 @@ jobs:
         run: |
           notes="$RUNNER_TEMP/notes.md"
           {
-            echo "ParlorNet Play in OpenGL $VERSION, for today's browsers."
+            echo "ParlorNet Play in OpenGL $VERSION."
             echo
-            echo "A ParlorNet server serves these files at /play/ as they are: play.wasm is the program, play.js starts it in"
+            echo "A ParlorNet server serves the web files at /play/ as they are. play.wasm is the program, play.js starts it in"
             echo "the browser, index.html and play.css are the page around its canvas, sw.js shows notifications, and the"
-            echo "manifest and the icons are for the Home Screen. Each file was built from this commit by tools/build.sh."
+            echo "manifest and the icons are for the Home Screen. Each of them was built from this commit by tools/build.sh."
+            echo
+            echo "The files that start with parlornet-play-macos9 are the program for Mac OS 9 on PowerPC. The .dsk file is an"
+            echo "800K disk image. The .bin file (MacBinary) and the .hqx file (BinHex) hold the same program, for moving it"
+            echo "with StuffIt Expander. Each of them was built from this commit by macos9/build.sh."
             echo
             echo "SHA-256:"
             echo

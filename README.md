@@ -39,7 +39,7 @@ The tests are run with `python3 -m unittest discover test`. They build the core 
 
 The version is in `VERSION`. Changes go into `dev` by pull request, squashed, and `main` takes only merges from `dev`, which is how a release is made. Every pull request and every push to `main` builds and runs the tests (`.github/workflows/ci.yml`). A pull request into `main` fails unless it comes from `dev`. Every push to `dev` publishes a `dev` pre-release that replaces the last one (`.github/workflows/dev.yml`).
 
-A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with the files a parlor serves at `/play/` (`play.wasm`, `play.js`, `index.html`, `play.css`, `sw.js`, `manifest.webmanifest` and the icons), and their SHA-256 sums in `SHA256SUMS`. `tools/release.py` gathers those files from `build/web` into `build/release`.
+A push to `main` whose version has no release yet runs the release (`.github/workflows/release.yml`). It builds, runs the tests, tags the commit `v<version>` and publishes a GitHub Release with the files a parlor serves at `/play/` (`play.wasm`, `play.js`, `index.html`, `play.css`, `sw.js`, `manifest.webmanifest` and the icons), and the Mac OS 9 program as `parlornet-play-macos9.bin`, `.hqx` and `.dsk`, with the SHA-256 sums of every file in `SHA256SUMS`. `tools/release.py` gathers the web files from `build/web` into `build/release`, and the release adds the Mac OS 9 files from `build/macos9/release`.
 
 ## License
 
