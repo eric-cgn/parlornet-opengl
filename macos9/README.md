@@ -1,19 +1,35 @@
 # ParlorNet Play for Mac OS 9
 
-This folder will hold the platform layer for a native Mac OS 9 program, built with Retro68's GCC for PowerPC. It is a stub for now. `platform_stub.c` has every function the core needs, empty, and it compiles and links with the core on every build, so the interface stays whole.
+This folder holds the platform layer of a native Mac OS 9 program for PowerPC Macs. It is built with Retro68's GCC. It fills in `core/platform.h` with the Toolbox and Apple's OpenGL, and it runs the same core as the web build.
 
-The platform draws with Apple's OpenGL itself, version 1.2.1 on Mac OS 9, which includes all of OpenGL 1.1's core. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes Apple's `gl.h`, and the core's calls are Apple's. The drawing contract in `docs/platform.md` keeps the core within OpenGL 1.1's core.
+## Building
 
-What it must fill in, from `core/platform.h`:
+You need Docker. Run:
 
-- the window and its AGL context, the event loop, and `pf_size`, `pf_redraw` and `pf_timer`, which call the core's `pn_frame` and `pn_timer`;
-- the mouse and the keyboard, given to `pn_pointer`, `pn_wheel` and `pn_key`;
-- the connection over Open Transport to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`. The port wants the opening line `PARLORNET/1` first, and each line the program sends ends with the line ending that the opening chose;
-- storage in a preferences file, with `pf_store_get` and `pf_store_set`;
-- sound with the Sound Manager (`pf_sound`), and the glyphs drawn with QuickDraw into an offscreen GWorld (`pf_glyphs`);
-- typing, with `pf_text_begin`, `pf_text_place` and `pf_text_end` calling `pn_text`;
-- `pf_has`, which answers no for the features a browser has and the Mac does not: the sign-in form, notifications, the address, the session, links and the parlor's files;
-- the pointer's shape (`pf_cursor`), and what a screen reader can reach (`pf_mirror`, calling `pn_mirror`) where the system has a reader the program can serve;
-- `pf_param`, which answers "reduce" for "motion" when the system asks for less motion.
+```
+macos9/build.sh
+```
 
-The functions those features need (`pf_cred_`, `pf_push_`, `pf_route_`, `pf_session_`, `pf_fetch` and `pf_open_url`) stay empty, since the core never calls them on a platform without the feature.
+The script builds in the Retro68 image that the project's other classic Mac programs use, pinned by digest, and leaves `ParlorNetPlay.bin` (MacBinary) in `build/macos9`. `RETRO68_IMAGE` names another image to use instead.
+
+## What it has so far
+
+- **The window.** It is a standard document window with a close box, a zoom box and a grow box. Its OpenGL context is made with AGL. The program asks for a double-buffered RGBA pixel format with an accelerated renderer first, with a 24-bit depth buffer, then 16 bits, then none. When no accelerated renderer will do, it asks again for any renderer, which is Apple's software renderer. The About box names the renderer it got.
+- **The event loop.** It is `WaitNextEvent`. Every waiting event is handled before a frame is drawn, since a frame can take a while on a slow card. The program calls `pn_frame` when `pf_redraw` was called and `pn_timer` for the timers. It gives the mouse to `pn_pointer` and the keyboard to `pn_key`. The pointer's moves are found by asking where it is, since the system sends no event for a move. Mac OS 9 has no standard scroll wheel event, so `pn_wheel` is not called. The keys scroll.
+- **The pointer.** It is the system's arrow, I-beam and crosshair, and a pointing hand, an open hand and a closed hand drawn in `cursor.c`.
+- **Typing.** The core edits the text of a field itself, as it does when `pf_has(PF_TEXT)` is false, and the platform gives it the keys. Edit > Paste types the text on the clipboard into the field that has the keyboard.
+- **Graphics detail.** `pf_param("detail")` answers `high`, which is where the native clients start. What the player picks in Settings comes first, and the program never changes it. Mac OS 9 has no setting for less motion, so `pf_param("motion")` answers nothing.
+- **Features of a browser.** `pf_has` answers no to all of them. Mac OS 9 has no screen reader that the program can serve, so `pf_mirror`, `pf_say` and `pf_label` do nothing.
+
+`stubs.c` stands in for the connection, the preferences file, sound and glyphs until they are written.
+
+## Apple's headers
+
+The Retro68 image has no headers for AGL or OpenGL, and no import library for them. `gl.c` looks up the calls it uses in the system's `OpenGLLibrary` when the program starts, with the Code Fragment Manager. The core's own `gl` calls are functions in `gl.c` that pass each call on to Apple's, so `PN_GL_NATIVE` is not defined. If `OpenGLLibrary` is missing, the program says so and quits.
+
+## Files
+
+- `main.c` is the program: the window, the menus, the event loop and the mouse.
+- `gl.c`, `cursor.c` and `platform.c` call the Toolbox.
+- `keys.c`, `timers.c`, `store.c`, `conn.c` and `charset.c` need no Toolbox. `test/test_mac.c` builds and runs them on any machine.
+- `Play.r` has the resources, and `CMakeLists.txt` and `build.sh` the build.

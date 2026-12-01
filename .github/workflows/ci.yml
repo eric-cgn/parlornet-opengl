@@ -1,7 +1,7 @@
 # Every push to main and every pull request: the WebAssembly build (tools/build.sh, Emscripten in Docker), the
 # core's native tests, the boundary checks and the build in headless Chrome, with the release files kept as an
-# artifact. A pull request into main fails unless it comes from dev: features go into dev, and main only takes
-# dev, as a release.
+# artifact, and the Mac OS 9 program (macos9/build.sh, Retro68 in Docker). A pull request into main fails unless it
+# comes from dev: features go into dev, and main only takes dev, as a release.
 name: CI
 
 on:
@@ -37,3 +37,10 @@ jobs:
         with:
           name: parlornet-opengl
           path: build/release/
+
+  macos9:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build for Mac OS 9
+        run: macos9/build.sh

@@ -1,6 +1,6 @@
 """The core's own tests, built natively with the system's C compiler as C99 with every warning an error: the
-protocol reader, the painter, the drawing, the widgets (through a GL that checks the drawing contract). The Mac OS 9,
-Windows and X11 stubs are built with the core too, so the platform interface stays whole."""
+protocol reader, the painter, the drawing, the widgets (through a GL that checks the drawing contract). The Windows and
+X11 stubs are built with the core too, so the platform interface stays whole, and the logic of the Mac OS 9 platform is run on its own."""
 import os
 import shutil
 import subprocess
@@ -61,8 +61,10 @@ class Native(unittest.TestCase):
     def test_the_x11_stub_links_with_the_core(self):
         self.build_and_run("x11", CORE + ["x11/platform_stub.c", "test/null_gl.c"])
 
-    def test_the_mac_stub_links_with_the_core(self):
-        self.build_and_run("macos9", CORE + ["macos9/platform_stub.c", "test/null_gl.c"])
+    def test_mac_platform_logic(self):
+        """The Mac OS 9 platform's keys, timers, preferences, connection and character set, with no Toolbox."""
+        logic = ["macos9/keys.c", "macos9/timers.c", "macos9/store.c", "macos9/conn.c", "macos9/charset.c"]
+        self.assertIn("ok", self.build_and_run("test_mac", ["test/test_mac.c"] + logic))
 
     def test_the_windows_stub_links_with_the_core(self):
         self.build_and_run("windows", CORE + ["windows/platform_stub.c", "test/null_gl.c"])
