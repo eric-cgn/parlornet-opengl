@@ -66,10 +66,23 @@ class Boundary(unittest.TestCase):
 
     def test_the_stubs_have_every_function(self):
         fns = declared("platform.h", "pf_")
-        for d in ("macos9", "windows"):
-            stub = read(d, "platform_stub.c")
-            have = set(re.findall(r"^(?:void|int|double) (pf_\w+)\(", stub, re.M))
-            self.assertEqual(fns, have, d)
+        stub = read("windows", "platform_stub.c")
+        have = set(re.findall(r"^(?:void|int|double) (pf_\w+)\(", stub, re.M))
+        self.assertEqual(fns, have, "windows")
+
+    def test_the_mac_platform_has_every_function(self):
+        fns = declared("platform.h", "pf_")
+        src = "".join(read("macos9", f) for f in sorted(os.listdir(os.path.join(ROOT, "macos9"))) if f.endswith(".c"))
+        have = set(re.findall(r"^(?:void|int|double) (pf_\w+)\(", src, re.M))
+        self.assertEqual(fns - have, set())
+
+    def test_the_mac_platform_passes_on_every_gl_call(self):
+        """macos9/gl.c defines each call of core/pn_gl.h and passes it to Apple's OpenGLLibrary."""
+        h = re.sub(r"/\*.*?\*/", "", read("core", "pn_gl.h"), flags=re.S)
+        calls = set(re.findall(r"^\w[\w ]* \**(gl\w+)\(", h, re.M))
+        src = read("macos9", "gl.c")
+        have = set(re.findall(r"\b(?:V|R)\((?:\w+, )?(gl\w+),", src))
+        self.assertEqual(calls - have, set())
 
 
 if __name__ == "__main__":

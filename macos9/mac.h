@@ -1,0 +1,41 @@
+/* Mac OS 9 platform: what its files share. */
+#ifndef PM_MAC_H
+#define PM_MAC_H
+
+#include "logic.h"
+
+/* gl.c: OpenGL and AGL, looked up in the system's OpenGLLibrary when the program starts. */
+int pm_gl_load(void);                       /* 1 when the library is there and has every call the core uses */
+int pm_gl_open(void *window);               /* makes a context that draws into the window, and makes it current; 1 on success */
+void pm_gl_close(void);
+void pm_gl_swap(void);
+void pm_gl_resized(void);                   /* the window moved or changed size */
+const char *pm_gl_renderer(void);           /* the renderer's name, or "" */
+const char *pm_gl_error(void);              /* why pm_gl_load or pm_gl_open failed, in words */
+
+/* net.c: Open Transport. */
+extern const pm_transport pm_ot;
+int pm_ot_start(void);                      /* 1 when Open Transport is there */
+void pm_ot_stop(void);
+
+/* prefs.c: the preferences file. */
+void pm_prefs_load(void);
+void pm_prefs_save(void);
+
+/* sound.c */
+void pm_sound_start(void);
+void pm_sound_stop(void);
+
+/* cursor.c */
+void pm_cursor_start(void);
+void pm_cursor_set(int shape);              /* a PF_CUR_ shape */
+
+/* platform.c: whether a text field has the keyboard, and whether it holds a password */
+int pm_typing(void);
+int pm_typing_secret(void);
+
+/* main.c */
+void *pm_window(void);
+void pm_set_title(const char *text);
+
+#endif

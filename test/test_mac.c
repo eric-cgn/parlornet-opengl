@@ -1,0 +1,274 @@
+/* Tests of the Mac OS 9 platform's logic (macos9/): the keys, the timers, the preferences, the line handling of the
+ * connection, and the character set. The network under the connection is a fake that records what is sent. */
+#include <stdio.h>
+#include <string.h>
+#include "../core/platform.h"
+#include "../macos9/logic.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* ---- a fake network ---- */
+static int net_state, open_fails, opened, closed, send_room = 1000000, send_error, recv_closed;
+static char net_host[64];
+static int net_port;
+static char sent[4096];
+static long nsent;
+static char pending[4096];
+static long npending;
+
+static int fake_open(const char *host, int port) {
+    strcpy(net_host, host); net_port = port; opened++;
+    if (open_fails) return -1;
+    net_state = PM_NET_CONNECTING;
+    return 0;
+}
+static int fake_state(void) { return net_state; }
+static long fake_send(const char *bytes, long n) {
+    if (send_error) return -1;
+    if (n > send_room) n = send_room;
+    send_room -= (int)n;
+    memcpy(sent + nsent, bytes, (size_t)n);
+    nsent += n;
+    return n;
+}
+static long fake_recv(char *bytes, long max) {
+    long n = npending < max ? npending : max;
+    if (n == 0) return recv_closed ? -1 : 0;
+    memcpy(bytes, pending, (size_t)n);
+    memmove(pending, pending + n, (size_t)(npending - n));
+    npending -= n;
+    return n;
+}
+static void fake_close(void) { closed++; }
+static const pm_transport fake = { fake_open, fake_state, fake_send, fake_recv, fake_close };
+
+static int ups, downs;
+static char got[4096];
+static int ngot;
+static void on_up(void) { ups++; }
+static void on_bytes(const char *b, int n) { memcpy(got + ngot, b, (size_t)n); ngot += n; }
+static void on_down(void) { downs++; }
+static const pm_conn_events events = { on_up, on_bytes, on_down };
+
+static void reset_net(void) {
+    net_state = PM_NET_DOWN; open_fails = 0; opened = closed = 0; send_room = 1000000; send_error = 0; recv_closed = 0;
+    nsent = 0; npending = 0; ups = downs = 0; ngot = 0; sent[0] = 0;
+    pm_conn_init(&fake, &events);
+}
+
+static void test_keys(void) {
+    int m;
+    CHECK(pm_key('a', 0, 0, &m) == 'a' && m == 0);
+    CHECK(pm_key('A', 0, PM_SHIFT, &m) == 'A' && m == PN_SHIFT);
+    CHECK(pm_key('c', 8, PM_CMD, &m) == 'c' && m == PN_CMD);
+    CHECK(pm_key(0x0D, 0x24, 0, &m) == PN_K_ENTER);
+    CHECK(pm_key(0x03, 0x4C, 0, &m) == PN_K_ENTER);
+    CHECK(pm_key(0x1B, 0x35, 0, &m) == PN_K_ESC);
+    CHECK(pm_key(0x09, 0x30, PM_SHIFT, &m) == PN_K_TAB && m == PN_SHIFT);
+    CHECK(pm_key(0x08, 0x33, 0, &m) == PN_K_BACK);
+    CHECK(pm_key(0x7F, 0x75, 0, &m) == PN_K_DEL);
+    CHECK(pm_key(0x1C, 0x7B, 0, &m) == PN_K_LEFT);
+    CHECK(pm_key(0x1D, 0x7C, 0, &m) == PN_K_RIGHT);
+    CHECK(pm_key(0x1E, 0x7E, 0, &m) == PN_K_UP);
+    CHECK(pm_key(0x1F, 0x7D, 0, &m) == PN_K_DOWN);
+    CHECK(pm_key(0x0B, 0x74, 0, &m) == PN_K_PGUP);
+    CHECK(pm_key(0x0C, 0x79, 0, &m) == PN_K_PGDN);
+    CHECK(pm_key(0x01, 0x73, 0, &m) == PN_K_HOME);
+    CHECK(pm_key(0x04, 0x77, 0, &m) == PN_K_END);
+    CHECK(pm_key(' ', 0x31, 0, &m) == ' ');
+    CHECK(pm_key(0xA5, 0x14, PM_OPTION, &m) == 0 && m == PN_ALT);     /* a symbol made with Option is not a key */
+    CHECK(pm_key(0x01, 0x00, PM_CONTROL, &m) == 0 && m == PN_CTRL);
+    CHECK(pm_key(0x7E, 0x32, 0, &m) == '~');
+}
+
+static void test_timers(void) {
+    CHECK(pm_timer_wait(0) < 0);
+    pm_timer_set(5, 100);
+    pm_timer_set(7, 50);
+    pm_timer_set(5, 200);                                   /* the same id replaces the first */
+    CHECK(pm_timer_wait(10) == 40);
+    CHECK(pm_timer_pop(40) == -1);
+    CHECK(pm_timer_pop(60) == 7);
+    CHECK(pm_timer_pop(60) == -1);
+    CHECK(pm_timer_wait(250) == 0);
+    CHECK(pm_timer_pop(250) == 5);
+    CHECK(pm_timer_wait(250) < 0);
+    pm_timer_set(1000, 1);                                  /* an id out of range is ignored */
+    CHECK(pm_timer_wait(0) < 0);
+}
+
+static void test_store(void) {
+    char v[64], file[2048], big[1300];
+    long n;
+    pm_store_clear();
+    CHECK(pm_store_get("sound", v, sizeof v) == -1);
+    CHECK(pm_store_set("sound", "off") == 1);
+    CHECK(pm_store_set("sound", "off") == 0);               /* the same value changes nothing */
+    CHECK(pm_store_get("sound", v, sizeof v) == 3 && !strcmp(v, "off"));
+    CHECK(pm_store_get("sound", v, 3) == 2 && !strcmp(v, "of"));   /* cut to the room given */
+    CHECK(pm_store_set("key", "abc.def\\x\nline") == 1);
+    CHECK(pm_store_set("detail", "high") == 1);
+    n = pm_store_encode(file, sizeof file);
+    CHECK(n > 0);
+    CHECK(pm_store_encode(file, 4) == -1);
+    pm_store_clear();
+    CHECK(pm_store_get("sound", v, sizeof v) == -1);
+    pm_store_decode(file, n);
+    CHECK(pm_store_get("sound", v, sizeof v) == 3 && !strcmp(v, "off"));
+    CHECK(pm_store_get("key", v, sizeof v) > 0 && !strcmp(v, "abc.def\\x\nline"));
+    CHECK(pm_store_get("detail", v, sizeof v) == 4 && !strcmp(v, "high"));
+    CHECK(pm_store_set("sound", 0) == 1);                   /* a null value removes the key */
+    CHECK(pm_store_get("sound", v, sizeof v) == -1);
+    CHECK(pm_store_set("sound", 0) == 0);
+    /* a file with stray lines and a CR LF ending is read as far as it makes sense */
+    pm_store_decode("junk\r\nmotion=less\r\n=nokey\r\nlast=1", 36);
+    CHECK(pm_store_get("motion", v, sizeof v) == 4 && !strcmp(v, "less"));
+    CHECK(pm_store_get("last", v, sizeof v) == 1);
+    CHECK(pm_store_get("junk", v, sizeof v) == -1);
+    memset(big, 'x', sizeof big - 1); big[sizeof big - 1] = 0;
+    CHECK(pm_store_set("big", big) == 1);                   /* a long value is cut, not refused */
+    CHECK(pm_store_get("big", file, sizeof file) == 1023);
+    pm_store_clear();
+}
+
+static void test_server_text(void) {
+    char h[64];
+    int p;
+    CHECK(pm_parse_server("example.org", h, sizeof h, &p) && !strcmp(h, "example.org") && p == 6501);
+    CHECK(pm_parse_server("  10.0.2.2:6502 ", h, sizeof h, &p) && !strcmp(h, "10.0.2.2") && p == 6502);
+    CHECK(pm_parse_server("a-b_c.d:65535", h, sizeof h, &p) && p == 65535);
+    CHECK(!pm_parse_server("", h, sizeof h, &p));
+    CHECK(!pm_parse_server("   ", h, sizeof h, &p));
+    CHECK(!pm_parse_server("host:", h, sizeof h, &p));
+    CHECK(!pm_parse_server(":6501", h, sizeof h, &p));
+    CHECK(!pm_parse_server("host:0", h, sizeof h, &p));
+    CHECK(!pm_parse_server("host:65536", h, sizeof h, &p));
+    CHECK(!pm_parse_server("host:12:34", h, sizeof h, &p));
+    CHECK(!pm_parse_server("ho st", h, sizeof h, &p));
+    CHECK(!pm_parse_server("http://host", h, sizeof h, &p));
+    CHECK(!pm_parse_server("example.org", h, 5, &p));       /* too long for the room given */
+}
+
+static void test_connection(void) {
+    reset_net();
+    CHECK(!pm_conn_has_server());
+    pm_conn_set_server("10.0.2.2:6501");
+    CHECK(pm_conn_has_server());
+
+    /* connecting: nothing is sent and nothing is up until the network says so */
+    pm_conn_open();
+    CHECK(opened == 1 && !strcmp(net_host, "10.0.2.2") && net_port == 6501);
+    pm_conn_idle(0);
+    CHECK(ups == 0 && !pm_conn_is_up() && nsent == 0);
+    net_state = PM_NET_UP;
+    pm_conn_idle(10);
+    CHECK(ups == 1 && pm_conn_is_up());
+    CHECK(nsent == 13 && !memcmp(sent, "PARLORNET/1\r\n", 13));                     /* the opening line, with CR LF */
+
+    /* every line ends the same way, and a TAB inside one is kept */
+    pm_conn_send("SIGNIN\tann\tcaps=tsyim");
+    pm_conn_idle(20);
+    CHECK(!memcmp(sent + 13, "SIGNIN\tann\tcaps=tsyim\r\n", 24));
+    nsent = 0;
+
+    /* a network that takes a few bytes at a time gets the rest on the next calls, in order */
+    send_room = 5;
+    pm_conn_send("LIST");
+    pm_conn_send("WHO");
+    pm_conn_idle(30);
+    CHECK(nsent == 5);
+    send_room = 4;
+    pm_conn_idle(40);
+    CHECK(nsent == 9);
+    send_room = 1000000;
+    pm_conn_idle(60);
+    CHECK(nsent == 11 && !memcmp(sent, "LIST\r\nWHO\r\n", 11));
+
+    /* what is read goes to the core as it comes, in whatever pieces */
+    memcpy(pending, "PARLORNET/1\tx\r\nOK\r\n", 19); npending = 19;
+    pm_conn_idle(70);
+    CHECK(ngot == 19 && !memcmp(got, "PARLORNET/1\tx\r\nOK\r\n", 19));
+
+    /* the server closing the connection is one pn_conn_down */
+    recv_closed = 1;
+    pm_conn_idle(80);
+    CHECK(downs == 1 && !pm_conn_is_up() && closed >= 1);
+    pm_conn_idle(90);
+    CHECK(downs == 1);
+    CHECK(pm_conn_error()[0] != 0);
+
+    /* closing it ourselves is one pn_conn_down too, and a line sent after that goes nowhere */
+    reset_net();
+    pm_conn_set_server("example.org");
+    pm_conn_open();
+    net_state = PM_NET_UP;
+    pm_conn_idle(0);
+    nsent = 0;
+    pm_conn_close();
+    pm_conn_send("LATE");
+    pm_conn_idle(1);
+    CHECK(downs == 1 && nsent == 0 && !pm_conn_is_up());
+    CHECK(net_port == 6501);
+
+    /* a refused connection, one that cannot start, one that never answers, and no address at all */
+    reset_net();
+    pm_conn_set_server("example.org");
+    pm_conn_open();
+    net_state = PM_NET_DOWN;
+    pm_conn_idle(0);
+    CHECK(downs == 1 && ups == 0);
+    reset_net();
+    pm_conn_set_server("example.org");
+    open_fails = 1;
+    pm_conn_open();
+    pm_conn_idle(0);
+    CHECK(downs == 1 && ups == 0);
+    reset_net();
+    pm_conn_set_server("example.org");
+    pm_conn_open();
+    pm_conn_idle(1000);
+    pm_conn_idle(20000);
+    CHECK(downs == 0);
+    pm_conn_idle(40000);
+    CHECK(downs == 1 && ups == 0);
+    reset_net();
+    pm_conn_set_server("not an address");
+    pm_conn_open();
+    pm_conn_idle(0);
+    CHECK(downs == 1 && opened == 0);
+
+    /* a sending error closes it */
+    reset_net();
+    pm_conn_set_server("example.org");
+    pm_conn_open();
+    net_state = PM_NET_UP;
+    send_error = 1;
+    pm_conn_idle(0);
+    CHECK(ups == 1 && downs == 1);
+}
+
+static void test_characters(void) {
+    int c;
+    CHECK(pm_macroman('A') == 'A');
+    CHECK(pm_macroman(0x2026) == 0xC9);          /* the ellipsis */
+    CHECK(pm_macroman(0x2013) == 0xD0);          /* the en dash */
+    CHECK(pm_macroman(0x2022) == 0xA5);          /* the bullet */
+    CHECK(pm_macroman(0x00B0) == 0xA1);          /* the degree sign */
+    CHECK(pm_macroman(0x00B7) == 0xE1);          /* the middle dot */
+    CHECK(pm_macroman(0x00D7) == -1);            /* the multiplication sign has no Mac Roman code */
+    CHECK(pm_macroman(0x2713) == -1);
+    for (c = 0x80; c < 0x100; c++) CHECK(pm_macroman(pm_unicode((unsigned char)c)) == c);
+}
+
+int main(void) {
+    test_keys();
+    test_timers();
+    test_store();
+    test_server_text();
+    test_connection();
+    test_characters();
+    if (fails) { printf("%d failed\n", fails); return 1; }
+    printf("ok\n");
+    return 0;
+}
