@@ -23,6 +23,7 @@
 #define RACK_H 1.5f
 #define TS 0.9f
 #define SLOT 1.12f
+#define PHONE_RACK 1.45f        /* on a tall screen the rack's tiles are this much larger, so that a finger can pick them */
 #define MAXB 26                 /* the most squares a side: a column's name is one letter */
 #define RACK 16
 
@@ -61,11 +62,18 @@ static struct {
 static float ease(float t) { return t < 0 ? 0 : t > 1 ? 1 : 1 - (1 - t) * (1 - t) * (1 - t); }
 static float WB(void) { return G.bw * CELL + 2 * BB; }
 static float HB(void) { return G.bh * CELL + 2 * BB; }
-static float rack_y(void) { return HB() + GAP + RACK_H / 2; }
-static float HALL(void) { return HB() + GAP + RACK_H + 0.1f; }
+/* how much larger than the board's own tiles the rack's are: more on a tall screen, as far as the rack's tiles fit the board's width */
+static float rack_k(void) {
+    int n = G.norder + G.npending > 7 ? G.norder + G.npending : 7;
+    float k = gx_h() > gx_w() * 1.1f ? PHONE_RACK : 1, lim = (G.bw * CELL + 2 * BB - 0.5f) / (n * SLOT);
+    return k < lim ? k : lim < 1 ? 1 : lim;
+}
+static float rack_h(void) { return RACK_H * rack_k(); }
+static float rack_y(void) { return HB() + GAP + rack_h() / 2; }
+static float HALL(void) { return HB() + GAP + rack_h() + 0.1f; }
 static float cell_x(int x) { return BB + (x - 0.5f) * CELL; }
 static float cell_y(int y) { return BB + (y - 0.5f) * CELL; }
-static float slot_x(int i, int n) { return WB() / 2 + (i - (n - 1) / 2.0f) * SLOT; }
+static float slot_x(int i, int n) { return WB() / 2 + (i - (n - 1) / 2.0f) * SLOT * rack_k(); }
 static void sq_name(int x, int y, char *out) { s_fmt(out, 6, "%c%d", 'a' + x - 1, y); }
 static int points(char c) { return c >= 'A' && c <= 'Z' ? G.til[c - 'A'] : c >= 'a' && c <= 'z' ? G.til[c - 'a'] : 0; }
 static laid *pending_at(int x, int y) { int i; for (i = 0; i < G.npending; i++) if (G.pending[i].x == x && G.pending[i].y == y) return &G.pending[i]; return 0; }
@@ -287,7 +295,7 @@ static void gw_event(const char *text, int quiet) {
     if (s_eq(s_word(&w, 0), "X") && !quiet) {
         double now = pf_now_ms();
         int mine = G.play_seat == tb_seat(), fly = tb_motion() && tb_events_waiting() < 3;
-        float sx = WB() / 2, sy = mine ? (tb_seat() >= 0 && G.have_rack ? HB() + RACK_H / 2 : HB()) : 0.4f;
+        float sx = WB() / 2, sy = mine ? (tb_seat() >= 0 && G.have_rack ? HB() + rack_h() / 2 : HB()) : 0.4f;
         for (k = 1; k + 2 < w.n; k += 3, n++) {
             int x = (int)s_num(w.w[k]), y = (int)s_num(w.w[k + 1]);
             if (!on_board(x, y)) continue;
@@ -365,8 +373,8 @@ static int square_at(float bx, float by, int *x, int *y) {
 /* the rack tile under the point: its index, -2 for the rack's empty part, -1 off the rack */
 static int rack_at(float bx, float by) {
     int i;
-    if (fabs(by - rack_y()) > RACK_H / 2) return -1;
-    for (i = 0; i < G.norder; i++) if (fabs(bx - slot_x(i, G.norder)) < SLOT / 2) return i;
+    if (fabs(by - rack_y()) > rack_h() / 2) return -1;
+    for (i = 0; i < G.norder; i++) if (fabs(bx - slot_x(i, G.norder)) < SLOT * rack_k() / 2) return i;
     return -2;
 }
 static int insert_at(float bx) {
@@ -621,13 +629,13 @@ static void paint(pn_image *im, void *ctx) {
     }
 }
 
-static void tile(g_scene *sc, float x, float y, float z, char c, int blank, float lift, float rot) {
+static void tile(g_scene *sc, float x, float y, float z, char c, int blank, float lift, float rot, float k0) {
     static char texts[600][2], subs[600][4];
     static int k;
     const gw_pal *p = pal_gw();
     gx_item *it = g_item(sc, GX_TILE);
     k = (k + 1) % 600;
-    it->x = x; it->y = y; it->z = z; it->w = TS; it->h = TS; it->d = 0.16f; it->a = p->tile; it->lift = lift; it->rot = rot;
+    it->x = x; it->y = y; it->z = z; it->w = TS * k0; it->h = TS * k0; it->d = 0.16f; it->a = p->tile; it->lift = lift; it->rot = rot;
     it->ink = blank ? p->blank : p->letter; it->ink2 = p->points;
     texts[k][0] = c == '_' ? 0 : s_upper(c); texts[k][1] = 0;
     it->text = texts[k];
@@ -675,7 +683,7 @@ static void gw_frame(double now, g_scene *sc) {
             }
         }
         it = g_item(sc, GX_SHADOW); it->x = px; it->y = py; it->r = 0.5f; it->alpha = 0.5f;
-        tile(sc, px, py, z, c, c >= 'a' && c <= 'z', 0, 0);
+        tile(sc, px, py, z, c, c >= 'a' && c <= 'z', 0, 0, 1);
     }
     if (G.have_last) for (i = 0; i < G.last.len; i++) {
         int lx = G.last.x + (G.last.d == 'H' ? i : 0), ly = G.last.y + (G.last.d == 'V' ? i : 0);
@@ -684,7 +692,7 @@ static void gw_frame(double now, g_scene *sc) {
     for (i = 0; i < G.npending; i++) {
         if (G.dragging && G.drag_laid == i) continue;
         quad(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0, 1.02f, 1.02f, GX_ROUND, G.has_preview && !G.preview_good ? 0xea6d62 : 0xffd27a, 0.75f);
-        tile(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0.04f, G.pending[i].c, G.pending[i].blank, 0, 0);
+        tile(sc, cell_x(G.pending[i].x), cell_y(G.pending[i].y), 0.04f, G.pending[i].c, G.pending[i].blank, 0, 0, 1);
     }
     /* the cursor, and the way typing goes */
     if (tb_board_focused() || (tb_seat() >= 0 && !G.npending && tb_my_turn())) {
@@ -695,16 +703,16 @@ static void gw_frame(double now, g_scene *sc) {
     }
     /* the rack */
     if (tb_seat() >= 0 && G.have_rack) {
-        float rw = (G.norder + G.npending > 7 ? G.norder + G.npending : 7) * SLOT + 0.5f;
-        it = g_item(sc, GX_BOX); it->x = WB() / 2; it->y = rack_y(); it->w = rw; it->h = RACK_H; it->d = 0.12f; it->r = 0.12f; it->a = 0x2b3037; it->spec = 0.05f;
+        float rk = rack_k(), rw = (G.norder + G.npending > 7 ? G.norder + G.npending : 7) * SLOT * rk + 0.5f;
+        it = g_item(sc, GX_BOX); it->x = WB() / 2; it->y = rack_y(); it->w = rw; it->h = rack_h(); it->d = 0.12f; it->r = 0.12f; it->a = 0x2b3037; it->spec = 0.05f;
         for (i = 0; i < G.norder; i++) {
             float tx = slot_x(i, G.norder), ty = rack_y(), lift = 0;
             if (G.dragging && G.drag_tile == G.order[i].id && fabs(G.dx - G.sx) + fabs(G.dy - G.sy) > 0.25f) continue;
             if (G.picked == G.order[i].id) lift = 0.25f;
             if (G.exchanging && G.exch[i]) { ty -= 0.35f; lift = 0.15f; }
-            it = g_item(sc, GX_SHADOW); it->x = tx; it->y = ty; it->z = 0.12f; it->r = 0.48f; it->alpha = 0.5f;
-            tile(sc, tx, ty, 0.12f, G.order[i].c, 0, lift, 0);
-            if (G.picked == G.order[i].id) quad(sc, tx, ty, 0.13f, 1.08f, 1.08f, GX_ROUND, 0xffd27a, 0.5f);
+            it = g_item(sc, GX_SHADOW); it->x = tx; it->y = ty; it->z = 0.12f; it->r = 0.48f * rk; it->alpha = 0.5f;
+            tile(sc, tx, ty, 0.12f, G.order[i].c, 0, lift, 0, rk);
+            if (G.picked == G.order[i].id) quad(sc, tx, ty, 0.13f, 1.08f * rk, 1.08f * rk, GX_ROUND, 0xffd27a, 0.5f);
         }
     }
     /* a tile being dragged, and where it would land */
@@ -715,7 +723,7 @@ static void gw_frame(double now, g_scene *sc) {
         else if (G.drag_laid >= 0 && G.drag_laid < G.npending) { c = G.pending[G.drag_laid].c; blank = G.pending[G.drag_laid].blank; }
         if (square_at(G.dx, G.dy, &x, &y) && is_free(x, y)) quad(sc, cell_x(x), cell_y(y), 0, 1, 1, GX_ROUND, 0xffd27a, 0.45f);
         it = g_item(sc, GX_SHADOW); it->x = G.dx + 0.25f; it->y = G.dy + 0.3f; it->r = 0.55f; it->alpha = 0.45f;
-        tile(sc, G.dx, G.dy, 0.6f, c, blank, 0, -0.08f);
+        tile(sc, G.dx, G.dy, 0.6f, c, blank, 0, -0.08f, 1);
     }
     /* the score of the tiles laid, by the last one */
     if (G.has_preview && G.preview_good && G.npending) {

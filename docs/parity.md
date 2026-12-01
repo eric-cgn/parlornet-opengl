@@ -117,7 +117,7 @@ These are the lines marked "Left out", gathered in one place.
 |---|---|
 | The board in the player's colors, its premium squares named, the word squares framed and the center's star. | The same. The board's size, its center, its premium squares and the letters' values all come from the server for each table. |
 | Tiles that fall into place when another player plays, and the last play framed. | Changed: the tiles of a play fly to their squares one after another, 150 ms apart, from the top edge when they are the other player's and from the rack when they are ours. A word of seven tiles takes under 1.5 seconds. The last play is framed. |
-| Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. |
+| Drag tiles to the board, or press a tile and then a square, or press a square and type. | The same. On a tall screen the rack's tiles are 45 percent larger than the board's squares, so that a finger can pick one. |
 | The space bar turns across or down, Backspace takes the last tile back and Escape recalls them all. | The same. |
 | A blank asks which letter it stands for. | The same. |
 | The server scores the tiles laid as they are laid, with the points by the last tile and the words in the panel. | The same, with the words in the line beside the board. |

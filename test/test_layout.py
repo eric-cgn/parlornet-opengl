@@ -72,6 +72,23 @@ WIDER = """(function () {
   };
 })();"""
 
+# for each row of a rectangle, how many pixels in the middle of it are a tile's light face
+FACE = """(function (rx, ry, rw, rh) {
+  var cv = document.getElementById('pn'), c = document.createElement('canvas');
+  c.width = cv.width; c.height = cv.height;
+  var x = c.getContext('2d'); x.drawImage(cv, 0, 0);
+  var d = x.getImageData(0, 0, c.width, c.height).data, rows = [];
+  for (var j = ry | 0; j < ry + rh; j++) {
+    var n = 0;
+    for (var i = (rx + rw / 2 - 40) | 0; i < rx + rw / 2 + 40; i++) {
+      var k = (j * c.width + i) * 4;
+      if (d[k] > 200 && d[k + 1] > 200 && d[k + 2] > 190) n++;
+    }
+    rows.push(n);
+  }
+  return rows;
+})(%s, %s, %s, %s)"""
+
 # a button this small is meant to be quiet (Backgammon's Offer to resign)
 SMALL = {"Offer to resign"}
 
@@ -243,6 +260,22 @@ class Layout(unittest.TestCase):
                                     "%s sent nothing to the parlor" % label)
                     time.sleep(0.5)
             self.assertEqual(b.errors, [])
+
+    def test_the_grid_words_rack_is_big_enough_to_pick_on_a_tall_screen(self):
+        """On a phone held upright the tiles of the rack are larger than the board's squares, so a finger can pick one.
+        The test measures the light face of the tile in the middle of the rack, in rows of the screen."""
+        state = [s for s in STATES if s[0] == "gridwords"][0]
+        self.open_table(state[1], state[2], state[3])
+        for w, h in ((360, 640), (390, 844), (412, 915)):
+            with self.subTest(size="%dx%d" % (w, h)):
+                self.b.size(w, h, scale=1, mobile=True)
+                board = dict(parse(self.settle(w, h))[1])["board"]
+                rows = self.b.js(FACE % (board[0], board[1] + board[3] * 0.75, board[2], board[3] * 0.25))
+                run = best = 0
+                for n in rows:
+                    run = run + 1 if n > 8 else 0
+                    best = max(best, run)
+                self.assertGreaterEqual(best, 0.05 * w, "the rack's tiles are %d points high" % best)
 
     def test_with_wider_text(self):
         """Another computer's fonts may be wider than the ones the layout was drawn with. Text a tenth wider must not
