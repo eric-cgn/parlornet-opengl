@@ -13,7 +13,7 @@
 #define PF_CREDENTIALS   0x01   /* a sign-in form of the platform's own, for password managers (the web) */
 #define PF_PUSH          0x02   /* notifications while the program is closed (the web) */
 #define PF_ROUTE         0x04   /* an address for each screen, such as #/table/12 (the web) */
-#define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SES (the web) */
+#define PF_SESSION       0x08   /* a session the platform keeps between runs, resumed with SESSION (the web) */
 #define PF_FULLSCREEN    0x10   /* a full-screen mode to turn on and off */
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
 #define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
@@ -35,7 +35,9 @@ void pf_timer(int id, int ms);
 /* ---- the connection: one byte stream to the parlor -----------------------------------------------------------------
  * pf_conn_open starts connecting; the platform then calls pn_conn_up(), gives every byte it receives to
  * pn_conn_bytes(), and calls pn_conn_down() when it closes. pf_conn_send sends one request line; the platform adds
- * the line ending its connection needs (none on a WebSocket, where each line is a message). */
+ * the line ending its connection needs (none on a WebSocket, where each line is a message). On the parlor's native
+ * port, the platform first sends the opening line PARLORNET/1 with a line ending, and then ends each line it sends
+ * with the same ending (docs/protocol.md, Connecting, in the server's repository). A line may hold TABs. */
 void pf_conn_open(void);
 void pf_conn_send(const char *line);
 void pf_conn_close(void);
@@ -153,7 +155,7 @@ void pf_push_on(const char *kinds);
 void pf_push_off(void);
 void pf_push_kinds(const char *kinds);
 
-/* ---- what this client says it is (CLI PROG and CLI MACH) ---------------------------------------------------------------- */
+/* ---- what this client says it is (IDENTIFY PROGRAM and IDENTIFY MACHINE) ---------------------------------------------------------------- */
 void pf_client(char *prog, int psize, char *mach, int msize);
 
 /* ---- the core's entry points, called by the platform -------------------------------------------------------------------- */

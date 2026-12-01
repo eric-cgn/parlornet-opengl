@@ -1,5 +1,5 @@
 /* ParlorNet Play's core: Settings, in a window over the screen. Sounds and less motion are kept on this machine
- * (pf_store). The side of the Backgammon home board (PRF bghome), the Grid Words and Rummy Tile colors (PRF gwcolors
+ * (pf_store). The side of the Backgammon home board (PREFS bghome), the Grid Words and Rummy Tile colors (PREFS gwcolors
  * and rtcolors) and the kinds of notification (the server's notify key) are kept with the account. Notifications
  * themselves are turned on in each browser (PF_PUSH). The password is changed here too (PWD). */
 #include <math.h>
@@ -32,10 +32,14 @@ static void on_notify(void *ctx, const pn_reply *r) {
     int i, k;
     if (UNGEN(ctx) != T.gen) return;
     T.kinds[0] = T.kinds[1] = 1; T.kinds[2] = 0;
-    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "PRF notify ")) {
-        const char *v = r->lines[i] + 11;
-        for (k = 0; k < 3; k++) T.kinds[k] = strstr(v, KIND[k]) != 0;
-        s_cpy(A.notify, v, sizeof A.notify);
+    for (i = 0; i < r->n; i++) {
+        s_words w;
+        s_split(&w, r->lines[i]);
+        if (s_eq(s_word(&w, 0), "PREF") && s_eq(s_word(&w, 1), "notify")) {
+            const char *v = s_word(&w, 2);
+            for (k = 0; k < 3; k++) T.kinds[k] = strstr(v, KIND[k]) != 0;
+            s_cpy(A.notify, v, sizeof A.notify);
+        }
     }
     T.kinds_known = 1;
 }
@@ -102,7 +106,7 @@ void settings_open(void) {
     T.push_state = -1;
     if (A.me[0]) safety_settings_ask();
     if (A.me[0] && pf_has(PF_PUSH)) {
-        s_cpy(line, "PRF GET notify", sizeof line);
+        s_cpy(line, "PREFS\tGET\tnotify", sizeof line);
         pn_req(line, on_notify, GEN(T.gen));
         pf_push_state();
     }
@@ -126,14 +130,14 @@ static void save(void) {
     if (A.me[0]) {
         if (T.left != A.bg_left) {
             A.bg_left = T.left;
-            app_send(A.bg_left ? "PRF SET bghome left" : "PRF SET bghome right");
+            app_send(A.bg_left ? "PREFS\tSET\tbghome\tleft" : "PREFS\tSET\tbghome\tright");
             table_bghome_changed();
         }
         for (fam = 0; fam < 2; fam++) {
             pal_encode(fam, T.base[fam], v, sizeof v);
             if (s_eq(v, pal_value(fam)) || (!pal_value(fam)[0] && s_eq(v, pal_default(fam)))) continue;
             if (!pal_have(fam) && s_eq(v, pal_default(fam))) continue;
-            s_fmt(line, sizeof line, "PRF SET %s %s", fam == PAL_GW ? "gwcolors" : "rtcolors", v);
+            s_fmt(line, sizeof line, "PREFS\tSET\t%s\t%s", fam == PAL_GW ? "gwcolors" : "rtcolors", v);
             pn_req(line, on_saved, 0);
             if (fam == PAL_GW) pal_gw_set(v); else pal_rt_set(v);
         }

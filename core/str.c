@@ -76,15 +76,25 @@ int s_isnum(const char *s) {
     return 1;
 }
 
-void s_split(s_words *out, const char *line) {
+static void split_at(s_words *out, const char *line, char sep) {
     char *p = out->buf;
     s_cpy(out->buf, line, sizeof out->buf);
     out->n = 0;
-    while (*p && out->n < S_WORDS) {
+    if (!*p) return;
+    while (out->n < S_WORDS) {
         out->w[out->n++] = p;
-        while (*p && *p != ' ') p++;
-        if (*p) *p++ = 0;
+        while (*p && *p != sep) p++;
+        if (!*p) break;
+        *p++ = 0;
     }
+}
+void s_split(s_words *out, const char *line) { split_at(out, line, '\t'); }
+void s_split_sp(s_words *out, const char *text) {
+    int i, k = 0;
+    split_at(out, text, ' ');
+    /* a run of spaces is one gap, as the words of a sentence are read */
+    for (i = 0; i < out->n; i++) if (out->w[i][0]) out->w[k++] = out->w[i];
+    out->n = k;
 }
 
 const char *s_word(const s_words *ws, int i) { return i >= 0 && i < ws->n ? ws->w[i] : ""; }

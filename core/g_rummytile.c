@@ -568,7 +568,7 @@ static void rt_event(const char *text, int quiet) {
     s_split(&w, text);
     k = s_word(&w, 0);
     if ((s_eq(k, "PUT") || s_eq(k, "MOVE") || s_eq(k, "MERGE") || s_eq(k, "SPLIT")) && (int)s_num(s_word(&w, 1)) != me()) tb_sound(PF_SND_TILE);
-    if (s_eq(k, "TURN")) { R.steps = 0; R.armed = 0; }
+    if (s_eq(k, "NEXT")) { R.steps = 0; R.armed = 0; }
     tb_redraw();
 }
 
@@ -622,7 +622,7 @@ static int rt_describe(const char *text, char *out, int size) {
             s_cat(out, a, size);
         }
         if (w.n > first) s_cat(out, ".", size);
-    } else if (s_eq(k, "SET") || s_eq(k, "DEL") || s_eq(k, "TURN")) { out[0] = 0; return 1; }
+    } else if (s_eq(k, "SET") || s_eq(k, "DEL") || s_eq(k, "NEXT")) { out[0] = 0; return 1; }
     else return 0;
 #undef NM
     return 1;

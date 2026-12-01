@@ -1,5 +1,5 @@
-/* ParlorNet Play's core: what keeps players safe and what tells them things. The report window (RPT, with RPM for a long
- * reason), the players a player ignores (IGN), the two privacy options (PRV), and a window of text that scrolls, for
+/* ParlorNet Play's core: what keeps players safe and what tells them things. The report window (REPORT, with REPORTTEXT for a long
+ * reason), the players a player ignores (IGNORE), the privacy options (PROFILE), and a window of text that scrolls, for
  * what is too long for a line, such as the server's terms or the answer to /ignored. They are in windows over
  * whatever is open, so a table stays open under them. */
 #include <string.h>
@@ -44,18 +44,20 @@ static void text_draw(void) {
     if (closed) { X.up = 0; pf_redraw(); }
 }
 
-/* the terms and privacy statement, asked for as text (TXT terms) and read in the window that scrolls */
+/* the terms and privacy statement, asked for as text (GET terms) and read in the window that scrolls */
 static void on_terms(void *ctx, const pn_reply *r) {
     int i, any = 0;
     (void)ctx;
     if (!pn_ok(r)) { char m[160]; pn_err_text(r->final, m, sizeof m); ui_toast(m, 0); return; }
-    for (i = 0; i < r->n; i++) if (pn_starts(r->lines[i], "TXT")) {
+    for (i = 0; i < r->n; i++) if (pn_is(r->lines[i], "TEXT")) {
+        char t[160];
         if (!any) { app_text_open("Terms and privacy"); any = 1; }
-        app_text_add(r->lines[i][3] ? r->lines[i] + 4 : "");
+        pn_field(r->lines[i], 1, t, sizeof t);
+        app_text_add(t);
     }
     if (!any) ui_toast("This server has no terms and privacy page.", 0);
 }
-void app_show_terms(void) { pn_req("TXT terms", on_terms, 0); }
+void app_show_terms(void) { pn_req("GET\tterms", on_terms, 0); }
 
 /* ---- ignoring ----------------------------------------------------------------------------------------------------- */
 #define IGN_MAX 200
@@ -69,12 +71,12 @@ static void on_ign_list(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n && nign < IGN_MAX; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (s_eq(s_word(&w, 0), "IGN") && w.n >= 2) s_cpy(ign[nign++], w.w[1], sizeof ign[0]);
+        if (s_eq(s_word(&w, 0), "IGNORE") && w.n >= 2) s_cpy(ign[nign++], w.w[1], sizeof ign[0]);
     }
     ign_have = 1;
     pf_redraw();
 }
-void app_ignores_ask(void) { pn_req("IGN LST", on_ign_list, 0); }
+void app_ignores_ask(void) { pn_req("IGNORE\tLIST", on_ign_list, 0); }
 int app_ignored(const char *name) {
     int i;
     for (i = 0; i < nign; i++) if (s_ieq(ign[i], name)) return 1;
@@ -87,7 +89,7 @@ static void on_ign_set(void *ctx, const pn_reply *r) {
 }
 void app_ignore_set(const char *name, int on) {
     char l[48];
-    s_fmt(l, sizeof l, "IGN %s %s", on ? "ADD" : "DEL", name);
+    s_fmt(l, sizeof l, "IGNORE\t%s\t%s", on ? "ADD" : "DELETE", name);
     pn_req(l, on_ign_set, 0);
 }
 
@@ -101,7 +103,7 @@ static void on_prv(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "PRV") || w.n < 3) continue;
+        if (!s_eq(s_word(&w, 0), "PROFILE") || w.n < 3) continue;
         if (s_eq(w.w[1], "invites.known")) prv_known = s_eq(w.w[2], "on");
         else if (s_eq(w.w[1], "stats.hidden")) prv_hidden = s_eq(w.w[2], "on");
         else if (s_eq(w.w[1], "mail.invites")) { prv_mail = s_eq(w.w[2], "on"); prv_mail_listed = 1; }
@@ -112,17 +114,17 @@ static void on_prv(void *ctx, const pn_reply *r) {
 static void on_prv_set(void *ctx, const pn_reply *r) {
     (void)ctx;
     if (!pn_ok(r)) { char m[160]; pn_err_text(r->final, m, sizeof m); ui_toast(m, 0); }
-    pn_req("PRV", on_prv, 0);
+    pn_req("PROFILE", on_prv, 0);
 }
 static void prv_set(const char *option, int on) {
     char l[48];
-    s_fmt(l, sizeof l, "PRV SET %s %s", option, on ? "on" : "off");
+    s_fmt(l, sizeof l, "PROFILE\tSET\t%s\t%s", option, on ? "on" : "off");
     pn_req(l, on_prv_set, 0);
 }
 
 /* what Settings shows of them, asked for when Settings opens */
 void safety_settings_ask(void) {
-    pn_req("PRV", on_prv, 0);
+    pn_req("PROFILE", on_prv, 0);
     app_ignores_ask();
 }
 float safety_settings(float x, float y, float w, int draw) {
@@ -196,20 +198,20 @@ static void send_report(void) {
     n = (int)strlen(who);
     while (n && who[n - 1] == ' ') who[--n] = 0;
     if (!why[0] && !who[0]) { s_cpy(R.msg, "Say who it is about, or what happened.", sizeof R.msg); R.good = 0; return; }
-    /* a long reason goes first as lines of RPM, each at most 74 characters, up to ten */
+    /* a long reason goes first as lines of REPORTTEXT, each at most 67 characters, up to ten */
     while (why[at] && sent < 10) {
-        int take = len - at > 70 ? 70 : len - at;
+        int take = len - at > 67 ? 67 : len - at;
         char part[80];
-        if (take == 70) { int k = take; while (k > 30 && why[at + k] != ' ') k--; if (k > 30) take = k; }
+        if (take == 67) { int k = take; while (k > 30 && why[at + k] != ' ') k--; if (k > 30) take = k; }
         memcpy(part, why + at, (size_t)take);
         part[take] = 0;
         at += take;
         while (why[at] == ' ') at++;
-        s_fmt(l, sizeof l, "RPM %s", part);
+        s_fmt(l, sizeof l, "REPORTTEXT\t%s", part);
         pn_req(l, 0, 0);
         sent++;
     }
-    if (who[0]) s_fmt(l, sizeof l, "RPT %s %s", R.tid, who); else s_fmt(l, sizeof l, "RPT %s", R.tid);
+    if (who[0]) s_fmt(l, sizeof l, "REPORT\t%s\t%s", R.tid, who); else s_fmt(l, sizeof l, "REPORT\t%s", R.tid);
     R.busy = 1; R.msg[0] = 0;
     pn_req(l, on_rpt, 0);
 }

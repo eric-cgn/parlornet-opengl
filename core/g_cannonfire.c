@@ -98,11 +98,13 @@ static int drive_cols(void) { return C.dist >= max_cols() ? 999 : clampi(C.dist,
 static void on_prev(void *ctx, const pn_reply *r) {
     int v = UNGEN(ctx), gen = v >> 1, d = v & 1;
     s_words w;
+    char info[100];
     if (gen != C.prev_gen) return;
-    s_split(&w, r->final);
-    /* OK from x to y used u of b */
-    C.prev[d].ok = pn_ok(r) && s_eq(s_word(&w, 1), "from") && s_eq(s_word(&w, 3), "to");
-    C.prev[d].to = C.prev[d].ok ? (int)s_num(s_word(&w, 4)) : 0;
+    pn_field(r->final, 1, info, sizeof info);
+    s_split_sp(&w, info);
+    /* OK, then "from x to y used u of b" as one field */
+    C.prev[d].ok = pn_ok(r) && s_eq(s_word(&w, 0), "from") && s_eq(s_word(&w, 2), "to");
+    C.prev[d].to = C.prev[d].ok ? (int)s_num(s_word(&w, 3)) : 0;
     tb_redraw();
 }
 static void check_drive(void) {
@@ -192,7 +194,7 @@ static void cf_event(const char *text, int quiet) {
             C.fresh = 0;
             if (st) s_cpy(st->after[st->nafter++], text, 64);
         }
-    } else if (s_eq(k, "TURN") || s_eq(k, "END")) C.building = -1;
+    } else if (s_eq(k, "NEXT") || s_eq(k, "END")) C.building = -1;
     tb_redraw();
 }
 static void apply(const char *text, double now) {

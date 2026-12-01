@@ -313,7 +313,7 @@ var PnWeb = {
     user.name = "username"; user.id = "pn-cred-name"; user.setAttribute("autocomplete", "username");
     user.setAttribute("autocapitalize", "off"); user.setAttribute("spellcheck", "false"); user.maxLength = 12;
     user.setAttribute("aria-label", "Name"); user.value = UTF8ToString(name);
-    pass.type = "password"; pass.name = "password"; pass.id = "pn-cred-secret"; pass.setAttribute("aria-label", UTF8ToString(label));
+    pass.type = "password"; pass.name = "password"; pass.maxLength = 28; pass.id = "pn-cred-secret"; pass.setAttribute("aria-label", UTF8ToString(label));
     pass.setAttribute("autocomplete", kind === 2 ? "new-password" : kind === 1 || kind === 4 ? "current-password" : "one-time-code");
     b.type = "submit"; b.textContent = UTF8ToString(button);
     f.appendChild(user); f.appendChild(pass); f.appendChild(b);
@@ -348,7 +348,7 @@ var PnWeb = {
     if (replace) history.replaceState(null, "", h);
     else if (location.hash !== h) location.hash = h;
   },
-  // ---- the Play extension's session cookie, so a reload resumes (SES) ----
+  // ---- the Play extension's session cookie, so a reload resumes (SESSION) ----
   pf_session_keep: function (h) {
     fetch("/play/session", {method: "POST", credentials: "same-origin", body: "h=" + encodeURIComponent(UTF8ToString(h)),
                             headers: {"Content-Type": "application/x-www-form-urlencoded"}}).catch(function () {});

@@ -1,7 +1,7 @@
 /* ParlorNet Play's core: Backgammon (backgammon/1, docs/types/backgammon-1.md in the server's repository). A wooden
  * board with a beveled frame, felt and points; checkers that slide along an arc; dice that tumble on the side of the
  * player to move, a die grayed once a step used its number; and the doubling cube on the bar, or on its owner's
- * side once doubled. Your home board is at the bottom right, or at the bottom left when you chose that side (PRF
+ * side once doubled. Your home board is at the bottom right, or at the bottom left when you chose that side (PREFS
  * bghome left): then the drawing and the pointer are mirrored, and everything else stays the same.
  *
  * A point holds five checkers a full checker apart. From six on they close up so the column stays within its half
@@ -270,7 +270,7 @@ static void bg_event(const char *text, int quiet) {
             if (B.nev_used < 4) B.ev_used[B.nev_used++] = step_pips(s, s_word(&w, 2), s_word(&w, 3));
         }
         tb_sound(PF_SND_PLACE);
-    } else if (s_eq(k, "TURN")) B.nev_used = 0;
+    } else if (s_eq(k, "NEXT")) B.nev_used = 0;
     tb_redraw();
 }
 

@@ -8,7 +8,7 @@ What it must fill in, from `core/platform.h`:
 
 - the window and its WGL context, the message loop, and `pf_size`, `pf_redraw` and `pf_timer`, which call the core's `pn_frame` and `pn_timer`;
 - the mouse, the keyboard and the touch screen, given to `pn_pointer`, `pn_wheel` and `pn_key`;
-- the connection over Winsock to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`;
+- the connection over Winsock to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`. The port wants the opening line `PARLORNET/1` first, and each line the program sends ends with the line ending that the opening chose;
 - storage in a settings file or the registry, with `pf_store_get` and `pf_store_set`;
 - sound with `PlaySound` or waveOut (`pf_sound`), and the glyphs drawn with GDI into a DIB section (`pf_glyphs`);
 - typing, with an input method's composition (IMM) feeding `pn_text` through `pf_text_begin`, `pf_text_place` and `pf_text_end`;

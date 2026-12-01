@@ -1,8 +1,9 @@
 /* ParlorNet Play's core: the program around the games, and the entry points the platform calls. See app.h.
  *
- * On each new connection Play says which program and machine it is (CLI), asks for the message of the day (MOTD)
- * and, where the platform keeps a session, resumes it (SES). After signing in it reads the games the server hosts
- * (GAM), the account's settings (PRF) and the server's clock (TIM), and opens the screen the address names. */
+ * On each new connection Play says which program and machine it is (IDENTIFY), asks for the message of the day
+ * (GET motd) and, where the platform keeps a session, resumes it (SESSION). After signing in it reads the games the
+ * server hosts (GAMES), the account's settings (PREFS) and the server's clock (TIME), and opens the screen the
+ * address names. */
 #include <string.h>
 #include "platform.h"
 #include "pn_gl.h"
@@ -59,6 +60,22 @@ const char *app_game_name(const char *key) {
     return name;
 }
 
+/* the game of each table the program has listed, since a turn record names a table and no game */
+static struct { char id[12], key[24]; } seen[96];
+static int seen_next;
+void app_remember_game(const char *id, const char *key) {
+    int i;
+    for (i = 0; i < 96; i++) if (s_eq(seen[i].id, id)) { s_cpy(seen[i].key, key, sizeof seen[i].key); return; }
+    s_cpy(seen[seen_next].id, id, sizeof seen[0].id);
+    s_cpy(seen[seen_next].key, key, sizeof seen[0].key);
+    seen_next = (seen_next + 1) % 96;
+}
+const char *app_game_of_table(const char *id) {
+    int i;
+    for (i = 0; i < 96; i++) if (seen[i].id[0] && s_eq(seen[i].id, id)) return seen[i].key;
+    return "";
+}
+
 void app_sound(int which) { if (A.sound) pf_sound(which); }
 int app_motion(void) { return !A.less_motion; }
 
@@ -69,7 +86,7 @@ int app_link_hash(const char *name) {
 }
 
 /* ---- the server's clock and times in words ---------------------------------------------------------------------- */
-/* days since 1970-01-01 of a date, for the time in TIM, TRN and FEED */
+/* days since 1970-01-01 of a date, for the time in TIME and in the turn records */
 static long days_of(long y, long m, long d) {
     long era, yoe, doy, doe;
     y -= m <= 2;
@@ -180,23 +197,19 @@ static void parse_greeting(const char *g) {
         if (s_starts(k, "AUTH=")) { A.auth_none = s_eq(k + 5, "none"); if (A.auth_none) A.cred_label[0] = 0; }
         else if (s_starts(k, "SIGNUP=")) A.signup_email = s_eq(k + 7, "email");
         else if (s_starts(k, "CHAT=")) { A.chat_mode = s_eq(k + 5, "preset") ? APP_CHAT_PRESET : s_eq(k + 5, "off") ? APP_CHAT_OFF : APP_CHAT_OPEN; }
-        else if (s_starts(k, "LABEL=")) {
-            int j;
-            s_cpy(A.cred_label, k + 6, sizeof A.cred_label);
-            for (j = 0; A.cred_label[j]; j++) if (A.cred_label[j] == '_') A.cred_label[j] = ' ';
-        }
+        else if (s_starts(k, "LABEL=")) s_cpy(A.cred_label, k + 6, sizeof A.cred_label);
     }
 }
 
-/* CHL: the chat mode, and in preset mode the numbered phrases */
+/* CHATMODE: the chat mode, and in preset mode the numbered phrases */
 static void on_chl(void *ctx, const pn_reply *r) {
     int i, mode = A.chat_mode, n = 0;
     (void)ctx;
-    if (!pn_ok(r)) return;          /* a server that does not know it is the older one: chat is open */
+    if (!pn_ok(r)) return;
     for (i = 0; i < r->n; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "CHL")) continue;
+        if (!s_eq(s_word(&w, 0), "CHATMODE")) continue;
         if (s_eq(s_word(&w, 1), "MODE")) mode = s_eq(s_word(&w, 2), "preset") ? APP_CHAT_PRESET : s_eq(s_word(&w, 2), "off") ? APP_CHAT_OFF : APP_CHAT_OPEN;
         else if (n < 40) {
             int k = (int)s_num(s_word(&w, 1));
@@ -207,19 +220,19 @@ static void on_chl(void *ctx, const pn_reply *r) {
     A.nphr = mode == APP_CHAT_PRESET ? n : 0;
     pf_redraw();
 }
-void app_ask_chat(void) { pn_req("CHL", on_chl, 0); }
+void app_ask_chat(void) { pn_req("CHATMODE", on_chl, 0); }
 
-/* the reply's lines that start with the word w, without it, as one text with a line for each */
-static void lines_of(const pn_reply *r, const char *w, char *out, int size) {
-    int i, n = (int)strlen(w);
+/* the text of the reply's TEXT lines, with a line for each, and none blank at the ends */
+static void lines_of(const pn_reply *r, char *out, int size) {
+    int i, n;
     out[0] = 0;
     for (i = 0; i < r->n; i++) {
-        const char *l = r->lines[i];
-        if (!s_starts(l, w) || (l[n] && l[n] != ' ')) continue;
+        char t[160];
+        if (!pn_is(r->lines[i], "TEXT")) continue;
+        pn_field(r->lines[i], 1, t, sizeof t);
         if (out[0] || i) s_cat(out, "\n", size);
-        s_cat(out, l[n] ? l + n + 1 : "", size);
+        s_cat(out, t, size);
     }
-    /* no blank lines at the end */
     n = (int)strlen(out);
     while (n && (out[n - 1] == '\n' || out[n - 1] == ' ')) out[--n] = 0;
     while (out[0] == '\n') memmove(out, out + 1, strlen(out));
@@ -249,10 +262,11 @@ static void motd_seen(void) {
 
 static void on_ses(void *ctx, const pn_reply *r) {
     int i;
+    char who[16];
     if (UNGEN(ctx) != conn_gen) return;
-    for (i = 0; i < r->n; i++) if (s_starts(r->lines[i], "HND ")) pf_session_keep(r->lines[i] + 4);
-    if (pn_ok(r) && r->final[2] == ' ' && r->final[3] && r->final[3] != '-') { app_signed_in(r->final + 3); return; }
-    if (s_starts(r->final, "ERR NOKEY")) {
+    for (i = 0; i < r->n; i++) if (pn_is(r->lines[i], "HANDLE")) { char h[40]; pn_field(r->lines[i], 1, h, sizeof h); pf_session_keep(h); }
+    if (pn_ok(r) && pn_field(r->final, 1, who, sizeof who) && who[0] && !s_eq(who, "-")) { app_signed_in(who); return; }
+    if (pn_err_is(r->final, "NOKEY")) {
         char m[120];
         pf_session_forget();
         pn_err_text(r->final, m, sizeof m);
@@ -262,31 +276,30 @@ static void on_ses(void *ctx, const pn_reply *r) {
     signin_show("", 0);
 }
 
-/* The message of the day, and then the session. SES waits for every reply before it, because the Play extension
+/* The message of the day, and then the session. SESSION waits for every reply before it, because the Play extension
  * answers it itself, at once, and its reply would pass theirs. */
 static void on_motd(void *ctx, const pn_reply *r) {
     char h[12], kept[16];
     if (UNGEN(ctx) != conn_gen) return;
     if (pn_ok(r)) {
-        lines_of(r, "MOTD", A.motd, sizeof A.motd);
+        lines_of(r, A.motd, sizeof A.motd);
         hash_text(text_hash(A.motd), h);
         if (A.motd[0] && (pf_store_get("motd", kept, sizeof kept) < 0 || !s_eq(kept, h)) && !app_modal_open()) app_motd();
     }
-    if (pf_has(PF_SESSION)) pn_req("SES", on_ses, GEN(conn_gen));
+    if (pf_has(PF_SESSION)) pn_req("SESSION", on_ses, GEN(conn_gen));
     else if (!auth_try_key()) signin_show("", 0);
 }
 
 static void on_greeting(void) {
-    char prog[48], mach[48], line[96];
+    char prog[48], mach[48], line[128];
     greeted = 1;
     A.up = 1;
     parse_greeting(pn_proto_greeting());
-    app_send("CAN text,secret,yn,info,more");    /* what the sign-in steps may be, and that a long text is read a page at a time */
     pf_client(prog, sizeof prog, mach, sizeof mach);
-    s_fmt(line, sizeof line, "CLI PROG %s", prog);
+    s_fmt(line, sizeof line, "IDENTIFY\tPROGRAM\t%s", prog);
     app_send(line);
-    if (mach[0]) { s_fmt(line, sizeof line, "CLI MACH %s", mach); app_send(line); }
-    pn_req("MOTD", on_motd, GEN(conn_gen));
+    if (mach[0]) { s_fmt(line, sizeof line, "IDENTIFY\tMACHINE\t%s", mach); app_send(line); }
+    pn_req("GET\tmotd", on_motd, GEN(conn_gen));
 }
 
 /* ---- signed in ----------------------------------------------------------------------------------------------- */
@@ -297,12 +310,10 @@ static void on_gam(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n && A.ngam < APP_GAMES; i++) {
         s_words w;
         app_game *g;
-        int j;
         s_split(&w, r->lines[i]);
-        if (!s_eq(s_word(&w, 0), "GAM") || w.n < 4) continue;
+        if (!s_eq(s_word(&w, 0), "GAME") || w.n < 4) continue;
         g = &A.gam[A.ngam++];
         s_cpy(g->key, w.w[1], sizeof g->key); s_cpy(g->rules, w.w[2], sizeof g->rules); s_cpy(g->name, w.w[3], sizeof g->name);
-        for (j = 0; g->name[j]; j++) if (g->name[j] == '_') g->name[j] = ' ';
         g->min = (int)s_num(s_word(&w, 4)); g->max = (int)s_num(s_word(&w, 5));
         if (g->min < 1) g->min = 2;
         if (g->max < g->min) g->max = g->min;
@@ -315,10 +326,12 @@ static void on_prf(void *ctx, const pn_reply *r) {
     int i;
     if (UNGEN(ctx) != conn_gen) return;
     for (i = 0; i < r->n; i++) {
-        const char *l = r->lines[i];
-        if (s_starts(l, "PRF gwcolors ")) pal_gw_set(l + 13);
-        else if (s_starts(l, "PRF rtcolors ")) pal_rt_set(l + 13);
-        else if (s_starts(l, "PRF bghome ")) A.bg_left = s_starts(l + 11, "left");
+        s_words w;
+        s_split(&w, r->lines[i]);
+        if (!s_eq(s_word(&w, 0), "PREF")) continue;
+        if (s_eq(s_word(&w, 1), "gwcolors")) pal_gw_set(s_word(&w, 2));
+        else if (s_eq(s_word(&w, 1), "rtcolors")) pal_rt_set(s_word(&w, 2));
+        else if (s_eq(s_word(&w, 1), "bghome")) A.bg_left = s_starts(s_word(&w, 2), "left");
     }
 }
 
@@ -328,7 +341,7 @@ static void on_tim(void *ctx, const pn_reply *r) {
     for (i = 0; i < r->n; i++) {
         s_words w;
         s_split(&w, r->lines[i]);
-        if (s_eq(s_word(&w, 0), "TIM") && iso_secs(s_word(&w, 2))) {
+        if (s_eq(s_word(&w, 0), "TIME") && iso_secs(s_word(&w, 2))) {
             A.srv_secs = iso_secs(w.w[2]); A.srv_at = pf_now_ms(); srv_year = s_num(w.w[2]);
         }
     }
@@ -353,12 +366,12 @@ void app_signed_in(const char *name) {
     s_cpy(A.me, name, sizeof A.me);
     s_fmt(m, sizeof m, "Signed in as %s", name);
     pf_say(m);
-    pn_req("GAM", on_gam, GEN(conn_gen));
-    pn_req("PRF GET gwcolors", on_prf, GEN(conn_gen));
-    pn_req("PRF GET bghome", on_prf, GEN(conn_gen));
-    pn_req("PRF GET rtcolors", on_prf, GEN(conn_gen));
-    pn_req("TIM", on_tim, GEN(conn_gen));
-    pn_req("TIM", on_ready, GEN(conn_gen));
+    pn_req("GAMES", on_gam, GEN(conn_gen));
+    pn_req("PREFS\tGET\tgwcolors", on_prf, GEN(conn_gen));
+    pn_req("PREFS\tGET\tbghome", on_prf, GEN(conn_gen));
+    pn_req("PREFS\tGET\trtcolors", on_prf, GEN(conn_gen));
+    pn_req("TIME", on_tim, GEN(conn_gen));
+    pn_req("TIME", on_ready, GEN(conn_gen));
     if (pf_has(PF_PUSH)) pf_push_state();
 }
 
@@ -372,7 +385,7 @@ static void out_now(void) {
     table_close();
     lobby_close();
     A.me[0] = 0;
-    pn_req("OUT", on_out, 0);
+    pn_req("SIGNOUT", on_out, 0);
 }
 static int out_pending;
 void settings_push_off_done(void);

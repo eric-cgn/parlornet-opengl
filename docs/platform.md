@@ -25,7 +25,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN`, `PF_LINKS` (opening an address in a browser) and `PF_FILES` (files the parlor serves beside the program, such as its color presets).
 - **The surface.** `pf_size` gives its size in points and the device pixels to a point. `pf_redraw` asks for `pn_frame()` to be called soon.
 - **The clock.** `pf_now_ms` and `pf_timer`, which calls `pn_timer(id)` once.
-- **The connection.** `pf_conn_open`, `pf_conn_send` (one request line), `pf_conn_close` and `pf_conn_open_now`. The platform calls `pn_conn_up`, `pn_conn_bytes` and `pn_conn_down`.
+- **The connection.** `pf_conn_open`, `pf_conn_send` (one request line), `pf_conn_close` and `pf_conn_open_now`. The platform calls `pn_conn_up`, `pn_conn_bytes` and `pn_conn_down`. A request line is printable ASCII with a TAB between its fields, at most 127 characters. A WebSocket sends it as one message with no line ending. On the parlor's native port the platform sends the opening line `PARLORNET/1` first, and then ends each line with the line ending that the opening chose. [protocol.md](protocol.md) says how the program uses the protocol.
 - **Storage.** `pf_store_get` and `pf_store_set` keep small values between runs.
 - **Sound.** `pf_sound` plays one of the `PF_SND_` sounds.
 - **Full screen.** `pf_fullscreen` and `pf_is_fullscreen`, with `PF_FULLSCREEN`, which a platform has only where it can take the program full screen. Without it the core shows no full-screen button. A platform that can't, but knows how the player can get there another way, answers `pf_param("homescreen", ...)`, and the table's menu then says: "To play full screen on this device, add this page to the Home Screen." The web asks for full screen on the whole page, with the Fullscreen API and its `webkit` prefix where Safari needs it. Safari on an iPhone has no Fullscreen API for a page, so the web platform has no `PF_FULLSCREEN` there and gives that answer, and a program opened from the Home Screen has no browser bars to hide, so it has neither.
@@ -40,7 +40,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **The address.** `pf_route_get` and `pf_route_set` (with `PF_ROUTE`), and the platform calls `pn_route`.
 - **The session.** `pf_session_keep` and `pf_session_forget` (with `PF_SESSION`).
 - **Notifications.** `pf_push_state`, `pf_push_on`, `pf_push_off` and `pf_push_kinds` (with `PF_PUSH`), answered through `pn_push_state` or `pn_push_error`.
-- **What the client is.** `pf_client` gives the program's and the machine's names for `CLI PROG` and `CLI MACH`.
+- **What the client is.** `pf_client` gives the program's and the machine's names for `IDENTIFY PROGRAM` and `IDENTIFY MACHINE`.
 
 The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
 
