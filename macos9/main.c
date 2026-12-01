@@ -17,17 +17,30 @@ enum { EDIT_CUT = 3, EDIT_COPY = 4, EDIT_PASTE = 5, EDIT_CLEAR = 6 };
 #define SUSPEND_RESUME 1
 #define RESUME_FLAG 1
 
+static void update_title(void);
+
 static WindowPtr win;
 static int running = 1, need_frame = 1, in_front = 1, button_down;
 static Point last_mouse = {-1, -1};
 static int mouse_inside;
 static int cursor_shape;
+static int win_active = 1;              /* the window is the active one, which is not what FrontWindow says when a floating window such as the Control Strip is up */
+static int own_pointer;                 /* the system's pointer is hidden and the program draws one */
+static Point own_at = {-1, -1};
+
+/* what the title bar says, when the player turned the report on with Command-D: the last mouse event, where it was in
+ * the screen's and the window's coordinates, what the core was given, and how many frames a second the program draws */
+static int debug_on, debug_events, debug_dirty, frames, shown_fps;
+static char debug_text[120];
+static double fps_since;
 
 /* ---- the platform's own calls ---- */
 double pf_now_ms(void) { return (double)TickCount() * (1000.0 / 60.0); }
 void pf_redraw(void) { need_frame = 1; }
 void pf_timer(int id, int ms) { pm_timer_set(id, pf_now_ms() + ms); }
-void pf_cursor(int shape) { cursor_shape = shape; }
+void pf_cursor(int shape) {
+    if (shape != cursor_shape) { cursor_shape = shape; if (own_pointer) need_frame = 1; }
+}
 void pf_conn_open(void) { pm_conn_open(); }
 void pf_conn_send(const char *line) { pm_conn_send(line); }
 void pf_conn_close(void) { pm_conn_close(); }
@@ -52,6 +65,13 @@ void pm_set_title(const char *text) {
 }
 
 /* ---- messages ---- */
+/* A menu, a dialog or an alert was on the screen over the window. The program draws its whole frame again, and the
+ * context is told that the window's visible region may have changed. */
+static void redraw_after_system(void) {
+    pm_gl_resized();
+    need_frame = 1;
+}
+
 static void pstr(Str255 out, const char *text) {
     size_t n = strlen(text);
     if (n > 250) n = 250;
@@ -64,9 +84,11 @@ static void alert(int id, const char *a, const char *b) {
     pstr(p0, a);
     pstr(p1, b);
     ParamText(p0, p1, "\p", "\p");
+    pm_cursor_show();
     InitCursor();
     if (id == ALERT_ERROR) StopAlert(id, 0);
     else NoteAlert(id, 0);
+    redraw_after_system();
 }
 
 static void about(void) {
@@ -85,11 +107,14 @@ static int ask_server(void) {
     Str255 text;
     char buf[300], host[260];
     int port, done = 0, chose = 0;
+    pm_cursor_show();
     InitCursor();
     d = GetNewDialog(DIALOG_SERVER, 0, (WindowPtr)-1);
-    if (!d) return 0;
+    if (!d) { redraw_after_system(); return 0; }
     GetDialogItem(d, 4, &type, &h, &box);
-    if (pf_store_get("server", buf, sizeof buf) > 0) { pstr(text, buf); SetDialogItemText(h, text); }
+    if (pf_store_get("server", buf, sizeof buf) <= 0) strcpy(buf, PM_DEFAULT_SERVER);
+    pstr(text, buf);
+    SetDialogItemText(h, text);
     SelectDialogItemText(d, 4, 0, 32767);
     SetDialogDefaultItem(d, 1);
     SetDialogCancelItem(d, 2);
@@ -104,6 +129,7 @@ static int ask_server(void) {
         } else if (item == 2) done = 1;
     }
     DisposeDialog(d);
+    redraw_after_system();
     return chose;
 }
 
@@ -170,12 +196,13 @@ static void do_menu(long result) {
             OpenDeskAcc(name);
         }
     } else if (menu == MENU_FILE) {
-        if (item == FILE_SERVER) { if (ask_server()) pm_conn_close(); }
+        if (item == FILE_SERVER) { if (ask_server()) { update_title(); pm_conn_close(); } }
         else if (item == FILE_QUIT) running = 0;
     } else if (menu == MENU_EDIT) {
         if (item == EDIT_PASTE) paste();
     }
     HiliteMenu(0);
+    redraw_after_system();
 }
 
 /* ---- the window ---- */
@@ -183,6 +210,31 @@ static void window_changed(void) {
     pm_gl_resized();
     pn_resize();
     need_frame = 1;
+}
+
+/* The color of the core's background, UI_BG in core/ui.h. What the Toolbox paints in the window itself, when it erases an
+ * update, and what the OpenGL driver shows while a menu is down or another window is over this one, is then this
+ * color and not white. */
+static void dark(RGBColor *c) {
+    c->red = 0x1414;
+    c->green = 0x1717;
+    c->blue = 0x1B1B;
+}
+
+static void dark_window(void) {
+    RGBColor c;
+    /* a window color table has the layout of a color table: a seed, a reserved word, the number of entries less one, and the entries */
+    CTabHandle t = (CTabHandle)NewHandleClear(sizeof(ColorTable) + 4 * sizeof(ColorSpec));
+    int i;
+    dark(&c);
+    if (t) {
+        (*t)->ctSize = 4;
+        for (i = 0; i < 5; i++) (*t)->ctTable[i].value = (short)i;
+        (*t)->ctTable[0].rgb = c;               /* the contents */
+        SetWinColor(win, t);
+    }
+    RGBBackColor(&c);
+    EraseRect(&win->portRect);
 }
 
 static void make_window(void) {
@@ -193,6 +245,7 @@ static void make_window(void) {
     SetRect(&r, screen.left + (sw - w) / 2, screen.top + 44, screen.left + (sw - w) / 2 + w, screen.top + 44 + h);
     win = NewCWindow(0, &r, "\pParlorNet Play", true, ZOOM_DOC_PROC, (WindowPtr)-1, true, 0);
     SetPort(win);
+    dark_window();
 }
 
 static void update_title(void) {
@@ -201,7 +254,7 @@ static void update_title(void) {
     char text[300];
     if (pm_conn_has_server()) {
         char s[300];
-        pf_store_get("server", s, sizeof s);
+        if (pf_store_get("server", s, sizeof s) <= 0) strcpy(s, PM_DEFAULT_SERVER);
         pm_parse_server(s, host, sizeof host, &port);
         snprintf(text, sizeof text, "ParlorNet Play - %s", host);
     } else snprintf(text, sizeof text, "ParlorNet Play");
@@ -218,8 +271,13 @@ static void to_local(Point global, Point *local) {
     SetPort(save);
 }
 
-static void pointer(int kind, Point where, int mods) {
+static void pointer(int kind, Point where, int mods, Point global, const char *source) {
     int m = 0;
+    if (debug_on && kind != PN_MOVE) {
+        snprintf(debug_text, sizeof debug_text, "%s #%d screen %d,%d window %d,%d given %s", source, ++debug_events, global.h, global.v, where.h, where.v,
+                 kind == PN_DOWN ? "DOWN" : kind == PN_UP ? "UP" : kind == PN_LEAVE ? "LEAVE" : "MOVE");
+        debug_dirty = 1;
+    }
     if (mods & PM_SHIFT) m |= PN_SHIFT;
     if (mods & PM_CONTROL) m |= PN_CTRL;
     if (mods & PM_OPTION) m |= PN_ALT;
@@ -227,12 +285,39 @@ static void pointer(int kind, Point where, int mods) {
     pn_pointer(kind, (float)where.h, (float)where.v, 0, 0, m);
 }
 
+/* Command-D: the title bar reports what arrives, and the title comes back when it is turned off */
+static void toggle_debug(void) {
+    debug_on = !debug_on;
+    debug_events = 0;
+    frames = 0;
+    shown_fps = 0;
+    fps_since = pf_now_ms();
+    strcpy(debug_text, "waiting for a mouse event");
+    debug_dirty = 1;
+    if (!debug_on) update_title();
+}
+
+static void show_debug(double now) {
+    char line[200];
+    if (!debug_on) return;
+    if (now - fps_since >= 1000) {
+        shown_fps = (int)(frames * 1000.0 / (now - fps_since) + 0.5);
+        frames = 0;
+        fps_since = now;
+        debug_dirty = 1;
+    }
+    if (!debug_dirty) return;
+    debug_dirty = 0;
+    snprintf(line, sizeof line, "%s, %d frames a second", debug_text, shown_fps);
+    pm_set_title(line);
+}
+
 static void mouse_down(EventRecord *e) {
     WindowPtr w;
     short part = FindWindow(e->where, &w);
     Rect limit;
     switch (part) {
-    case inMenuBar: adjust_menus(); do_menu(MenuSelect(e->where)); break;
+    case inMenuBar: pm_cursor_show(); own_pointer = 0; adjust_menus(); do_menu(MenuSelect(e->where)); break;
     case inSysWindow: SystemClick(e, w); break;
     case inDrag:
         limit = (*GetGrayRgn())->rgnBBox;
@@ -256,13 +341,14 @@ static void mouse_down(EventRecord *e) {
         }
         break;
     case inContent:
-        if (w != FrontWindow()) { SelectWindow(w); break; }
-        {
+        /* FrontWindow is a floating window, such as the Control Strip, when one is up, so the click is judged by whether this window is active */
+        if (!win_active) { SelectWindow(w); break; }
+        if (!button_down) {         /* a press the poll already gave the core is not given twice */
             Point p;
             to_local(e->where, &p);
             button_down = 1;
             last_mouse = p;
-            pointer(PN_DOWN, p, e->modifiers);
+            pointer(PN_DOWN, p, e->modifiers, e->where, "down");
         }
         break;
     default: break;
@@ -275,13 +361,16 @@ static void mouse_up(EventRecord *e) {
     button_down = 0;
     to_local(e->where, &p);
     last_mouse = p;
-    pointer(PN_UP, p, e->modifiers);
+    pointer(PN_UP, p, e->modifiers, e->where, "up");
 }
 
 static void key_down(EventRecord *e) {
     int ch = (int)(e->message & charCodeMask), vk = (int)((e->message & keyCodeMask) >> 8), mods, k;
+    if ((e->modifiers & cmdKey) && (ch == 'd' || ch == 'D')) { toggle_debug(); return; }
     if (e->modifiers & cmdKey) {
         long r;
+        pm_cursor_show();
+        own_pointer = 0;
         adjust_menus();
         r = MenuKey((CharParameter)ch);
         if (r >> 16) { do_menu(r); return; }
@@ -317,11 +406,27 @@ static void handle(EventRecord *e) {
     case updateEvt: {
         WindowPtr w = (WindowPtr)e->message;
         BeginUpdate(w);
+        if (w == win) {
+            RGBColor c;
+            GrafPtr save;
+            GetPort(&save);
+            SetPort(win);
+            dark(&c);
+            RGBBackColor(&c);
+            EraseRect(&win->portRect);
+            SetPort(save);
+        }
         EndUpdate(w);
-        if (w == win) need_frame = 1;
+        if (w == win) redraw_after_system();
         break;
     }
-    case activateEvt: if ((WindowPtr)e->message == win) need_frame = 1; break;
+    case activateEvt:
+        if ((WindowPtr)e->message == win) {
+            win_active = (e->modifiers & activeFlag) != 0;
+            if (!win_active) { pm_cursor_show(); own_pointer = 0; }
+            redraw_after_system();
+        }
+        break;
     case osEvt: os_event(e); break;
     case kHighLevelEvent: AEProcessAppleEvent(e); break;
     default: break;
@@ -332,32 +437,49 @@ static void handle(EventRecord *e) {
 static void poll_mouse(void) {
     Point g, p;
     WindowPtr over;
+    int own;
     GetMouse(&g);
     LocalToGlobal(&g);
     to_local(g, &p);
     over = 0;
     if (in_front && FindWindow(g, &over) != inContent) over = 0;
+    own = pm_own_pointer(in_front, win_active, over == win);
     if (over == win) {
         if (!mouse_inside) mouse_inside = 1;
         if (p.h != last_mouse.h || p.v != last_mouse.v) {
             last_mouse = p;
-            pointer(PN_MOVE, p, 0);
+            pointer(PN_MOVE, p, 0, g, "move");
         }
-        pm_cursor_set(cursor_shape);
     } else {
         if (mouse_inside) {
             mouse_inside = 0;
-            if (!button_down) pointer(PN_LEAVE, p, 0);
-            pm_cursor_set(PF_CUR_DEFAULT);
+            if (!button_down) pointer(PN_LEAVE, p, 0, g, "leave");
         }
         if (button_down && (p.h != last_mouse.h || p.v != last_mouse.v)) {
             last_mouse = p;
-            pointer(PN_MOVE, p, 0);
+            pointer(PN_MOVE, p, 0, g, "drag");
         }
+    }
+    /* the system's pointer is hidden, and the program draws its own, only while the pointer is over the contents */
+    if (own) {
+        pm_cursor_hide();
+        if (!own_pointer || p.h != own_at.h || p.v != own_at.v) need_frame = 1;
+        own_at = p;
+    } else if (own_pointer) {
+        pm_cursor_show();
+        need_frame = 1;
+    }
+    own_pointer = own;
+    /* A press whose event has not come yet, or never comes (a driver can keep the events of a button to itself), is
+     * found by asking the button, so a click always reaches the core: its press now, and its release when the button is up */
+    if (!button_down && own && win_active && Button()) {
+        button_down = 1;
+        last_mouse = p;
+        pointer(PN_DOWN, p, 0, g, "down (polled)");
     }
     if (button_down && !Button()) {            /* the release was missed, as when a menu or a dialog took it */
         button_down = 0;
-        pointer(PN_UP, p, 0);
+        pointer(PN_UP, p, 0, g, "up (missed)");
     }
 }
 
@@ -375,15 +497,23 @@ static void run(void) {
         pm_conn_idle(now);
         while ((id = pm_timer_pop(now)) >= 0) pn_timer(id);
         if (need_frame) {
+            int w, h;
+            float scale;
             need_frame = 0;
             pn_frame();
+            if (own_pointer) {
+                pf_size(&w, &h, &scale);
+                pm_cursor_draw(cursor_shape, own_at.h, own_at.v, w, h);
+            }
             pm_gl_swap();
+            frames++;
         }
+        show_debug(now);
     }
 }
 
 int main(void) {
-    static const pm_conn_events events = { pn_conn_up, pn_conn_bytes, pn_conn_down };
+    static const pm_conn_events events = { pn_conn_up, pn_conn_bytes, pn_conn_down, pn_conn_note };
     char saved[300];
     InitGraf(&qd.thePort);
     InitFonts();
@@ -403,15 +533,16 @@ int main(void) {
     if (!pm_gl_load()) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
     if (!pm_ot_start()) { alert(ALERT_ERROR, "Open Transport is not available on this Mac, so the program cannot reach a parlor.", ""); return 1; }
     pm_conn_init(&pm_ot, &events);
-    if (pf_store_get("server", saved, sizeof saved) > 0) pm_conn_set_server(saved);
+    /* a first launch connects to the public parlor; the address is stored only when the player chooses another */
+    pm_conn_set_server(pf_store_get("server", saved, sizeof saved) > 0 ? saved : PM_DEFAULT_SERVER);
     if (!pm_conn_has_server() && !ask_server()) return 0;
     make_window();
     if (!pm_gl_open(win)) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
     update_title();
-    pm_cursor_start();
     pm_sound_start();
     pn_start();
     run();
+    pm_cursor_show();
     pm_conn_close();
     pm_sound_stop();
     pm_gl_close();

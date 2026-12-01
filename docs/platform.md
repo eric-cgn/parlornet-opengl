@@ -23,7 +23,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 
 ## Everything else: `platform.h`
 
-- **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN`, `PF_LINKS` (opening an address in a browser) and `PF_FILES` (files the parlor serves beside the program, such as its color presets).
+- **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN`, `PF_LINKS` (opening an address in a browser), `PF_FILES` (files the parlor serves beside the program, such as its color presets) and `PF_SCROLL_BY_HAND` (a pointer with no wheel, which a program with no scroll bars can hear). With `PF_SCROLL_BY_HAND` a press in a scroll area followed by a drag scrolls it, as a finger does, and the arrow keys, Page Up, Page Down, Home and End scroll the area under the pointer.
 - **The surface.** `pf_size` gives its size in points and the device pixels to a point. `pf_redraw` asks for `pn_frame()` to be called soon.
 - **The clock.** `pf_now_ms` and `pf_timer`, which calls `pn_timer(id)` once.
 - **The connection.** `pf_conn_open`, `pf_conn_send` (one request line), `pf_conn_close` and `pf_conn_open_now`. The platform calls `pn_conn_up`, `pn_conn_bytes` and `pn_conn_down`. A request line is printable ASCII with a TAB between its fields, at most 127 characters. A WebSocket sends it as one message with no line ending. On the parlor's native port the platform sends the opening line `PARLORNET/1` first, and then ends each line with the line ending that the opening chose. [protocol.md](protocol.md) says how the program uses the protocol.
@@ -41,9 +41,10 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **The address.** `pf_route_get` and `pf_route_set` (with `PF_ROUTE`), and the platform calls `pn_route`.
 - **The session.** `pf_session_keep` and `pf_session_forget` (with `PF_SESSION`).
 - **Notifications.** `pf_push_state`, `pf_push_on`, `pf_push_off` and `pf_push_kinds` (with `PF_PUSH`), answered through `pn_push_state` or `pn_push_error`.
+- **What the connection is doing.** `pn_conn_note(text)` replaces the words on the connect screen while it is up, as when the platform looks up the parlor's name or says why it could not connect. The web never calls it.
 - **What the client is.** `pf_client` gives the program's and the machine's names for `IDENTIFY PROGRAM` and `IDENTIFY MACHINE`.
 
-The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
+The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_conn_note`, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
 
 ## Graphics detail
 

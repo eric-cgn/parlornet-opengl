@@ -1,102 +1,61 @@
-/* Mac OS 9 platform: the pointer's shapes. The arrow, the I-beam and the crosshair are the system's. The pointing
- * hand, the open hand and the closed hand are drawn here, 16 by 16: # is black, . is white and a blank is clear. */
+/* Mac OS 9 platform: the pointer. Over the window the system's pointer is hidden and the program draws its own into
+ * the frame, because the OpenGL driver of some Macs cuts a box out of the frame around the system's pointer. The
+ * system's pointer comes back whenever the pointer leaves the window, a menu or dialog opens, or the program is put in
+ * the background, and when the program quits. */
 #include <Multiverse.h>
-#include <string.h>
 #include "../core/platform.h"
+#include "../core/pn_gl.h"
 #include "mac.h"
 
-static const char *const POINTER_ART[16] = {
-    "     ##",
-    "    #..#",
-    "    #..#",
-    "    #..#",
-    "    #..###",
-    "    #..#..##",
-    " ## #..#..#.#",
-    "#..##........#",
-    "#...#........#",
-    " #............#",
-    " #...........#",
-    "  #..........#",
-    "  #.........#",
-    "   #........#",
-    "   #.......#",
-    "   #########"
-};
-static const char *const OPEN_ART[16] = {
-    "      ##  ##",
-    "  ##  #..##..#",
-    " #..##..#..#..#",
-    " #..#.....#...#",
-    "  #..#..#..#..#",
-    "   #..#..#..#..#",
-    " ## #........#.#",
-    "#..##.........#",
-    "#.............#",
-    " #............#",
-    "  #...........#",
-    "  #..........#",
-    "   #.........#",
-    "    #.......#",
-    "    #.......#",
-    "    #########"
-};
-static const char *const CLOSED_ART[16] = {
-    "",
-    "",
-    "",
-    "      ## ## ##",
-    "    ##..#..#..#",
-    "   #..#..#..#..#",
-    "   #............#",
-    "   #............#",
-    "    #...........#",
-    "    #..........#",
-    "     #.........#",
-    "     #........#",
-    "      #.......#",
-    "      #########",
-    "",
-    ""
-};
+static int hidden;
 
-static Cursor hand, open_hand, closed_hand;
-static int shape = -1;
-
-static void from_art(Cursor *c, const char *const art[16], int hx, int hy) {
-    int y, x;
-    memset(c, 0, sizeof *c);
-    for (y = 0; y < 16; y++) {
-        unsigned short d = 0, m = 0;
-        for (x = 0; x < 16 && art[y][x]; x++) {
-            char ch = art[y][x];
-            if (ch == '#') { d |= (unsigned short)(0x8000 >> x); m |= (unsigned short)(0x8000 >> x); }
-            else if (ch == '.') m |= (unsigned short)(0x8000 >> x);
-        }
-        c->data[y] = d;
-        c->mask[y] = m;
-    }
-    c->hotSpot.h = hx;
-    c->hotSpot.v = hy;
+void pm_cursor_hide(void) {
+    if (!hidden) { HideCursor(); hidden = 1; }
 }
 
-void pm_cursor_start(void) {
-    from_art(&hand, POINTER_ART, 5, 0);
-    from_art(&open_hand, OPEN_ART, 8, 8);
-    from_art(&closed_hand, CLOSED_ART, 8, 8);
-    shape = -1;
+void pm_cursor_show(void) {
+    if (hidden) { ShowCursor(); hidden = 0; }
 }
 
-void pm_cursor_set(int s) {
-    CursHandle c;
-    if (s == shape) return;
-    shape = s;
-    switch (s) {
-    case PF_CUR_POINTER: SetCursor(&hand); break;
-    case PF_CUR_GRAB: SetCursor(&open_hand); break;
-    case PF_CUR_GRABBING: SetCursor(&closed_hand); break;
-    case PF_CUR_AIM: c = GetCursor(crossCursor); if (c) SetCursor(*c); else InitCursor(); break;
-    case PF_CUR_TEXT: c = GetCursor(iBeamCursor); if (c) SetCursor(*c); else InitCursor(); break;
-    default: InitCursor(); break;
+int pm_cursor_hidden(void) { return hidden; }
+
+/* The pointer's rectangles, two arrays of triangles with two floats to a vertex, one for each color. */
+static float black_v[PM_SHAPE_RUNS * 12];
+static float white_v[PM_SHAPE_RUNS * 12];
+
+static int add_rect(float *v, int n, float x, float y, float w, float h) {
+    float *p = v + n * 2;
+    p[0] = x;     p[1] = y;
+    p[2] = x + w; p[3] = y;
+    p[4] = x;     p[5] = y + h;
+    p[6] = x + w; p[7] = y;
+    p[8] = x + w; p[9] = y + h;
+    p[10] = x;    p[11] = y + h;
+    return n + 6;
+}
+
+/* Draws the shape with its hot spot at (x, y), in the window's pixels from the top left, over the frame that was just
+ * drawn. It leaves the state the core sets at the start of each frame as it finds it, except for what it turns off. */
+void pm_cursor_draw(int shape, int x, int y, int w, int h) {
+    pm_run runs[PM_SHAPE_RUNS];
+    int n, i, nb = 0, nw = 0, hx, hy;
+    n = pm_shape_runs(shape, runs, PM_SHAPE_RUNS, &hx, &hy);
+    for (i = 0; i < n; i++) {
+        float rx = (float)(x - hx + runs[i].x), ry = (float)(y - hy + runs[i].y);
+        if (runs[i].white) nw = add_rect(white_v, nw, rx, ry, (float)runs[i].w, 1);
+        else nb = add_rect(black_v, nb, rx, ry, (float)runs[i].w, 1);
     }
+    glViewport(0, 0, w, h);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_BLEND);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, w, h, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+    glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisableClientState(GL_COLOR_ARRAY);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    if (nw) { glColor4f(1, 1, 1, 1); glVertexPointer(2, GL_FLOAT, 0, white_v); glDrawArrays(GL_TRIANGLES, 0, nw); }
+    if (nb) { glColor4f(0, 0, 0, 1); glVertexPointer(2, GL_FLOAT, 0, black_v); glDrawArrays(GL_TRIANGLES, 0, nb); }
 }

@@ -18,6 +18,7 @@
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
 #define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
 #define PF_TEXT          0x80   /* a native text input (pf_text_begin): the keyboard, selection, paste and composition are the platform's */
+#define PF_SCROLL_BY_HAND 0x100 /* a pointer with no wheel: pressing in a scroll area and dragging scrolls it, and the arrow keys, Page Up, Page Down, Home and End scroll the area under the pointer */
 int pf_has(int feature);
 
 /* ---- the drawing surface ------------------------------------------------------------------------------------------ */
@@ -167,6 +168,7 @@ void pn_timer(int id);
 void pn_conn_up(void);
 void pn_conn_bytes(const char *bytes, int n);
 void pn_conn_down(void);
+void pn_conn_note(const char *text);    /* what the platform is doing about the connection ("Looking up the parlor"), said on the connect screen while it is up */
 /* Pointer events, in points: kind PN_DOWN, PN_MOVE, PN_UP, PN_CANCEL, PN_LEAVE; id tells fingers apart; touch is
  * 1 for a finger or a pen. */
 #define PN_DOWN 1

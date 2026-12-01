@@ -30,7 +30,58 @@ static void frame(void) {
     gx_end();
 }
 
+/* a page 300 high in a box 100 high at (400, 100) */
+static void scroll_frame(void) {
+    gx_begin(UI_BG);
+    ui_begin();
+    ui_scroll_begin(9, 400, 100, 200, 100, 300);
+    ui_scroll_end();
+    ui_end();
+    gx_end();
+}
+static float scrolled(void) {
+    float y;
+    ui_scroll_info(9, &y, 0, 0);
+    return y;
+}
+
+/* what a pointer with no wheel (PF_SCROLL_BY_HAND) can do to a scroll area, and what a platform without the feature cannot */
+static void test_scroll_by_hand(void) {
+    int feats = np_feats;
+    scroll_frame();
+    np_feats = 0;
+    ui_pointer(PN_MOVE, 450, 150, 1, 0, 0);
+    CHECK(ui_key(PN_K_DOWN, 0, 0) == 0 && scrolled() == 0);
+    ui_pointer(PN_DOWN, 450, 150, 1, 0, 0); ui_pointer(PN_MOVE, 450, 110, 1, 0, 0); ui_pointer(PN_UP, 450, 110, 1, 0, 0);
+    scroll_frame();
+    CHECK(scrolled() == 0);
+    np_feats = PF_SCROLL_BY_HAND;
+    /* the keys move the area under the pointer */
+    ui_pointer(PN_MOVE, 450, 150, 1, 0, 0);
+    CHECK(ui_key(PN_K_DOWN, 0, 0) == 1 && scrolled() == 40);
+    CHECK(ui_key(PN_K_UP, 0, 0) == 1 && scrolled() == 0);
+    CHECK(ui_key(PN_K_PGDN, 0, 0) == 1 && scrolled() == 60);
+    CHECK(ui_key(PN_K_END, 0, 0) == 1 && scrolled() == 200);
+    CHECK(ui_key(PN_K_HOME, 0, 0) == 1 && scrolled() == 0);
+    CHECK(ui_key(PN_K_DOWN, PN_CMD, 0) == 0 && ui_key(PN_K_DOWN, 0, 1) == 0 && scrolled() == 0);
+    /* with the pointer elsewhere there is nothing to scroll */
+    ui_pointer(PN_MOVE, 50, 450, 1, 0, 0);
+    CHECK(ui_key(PN_K_DOWN, 0, 0) == 0 && scrolled() == 0);
+    /* a press in the area and a drag up moves the page up, and the release after the drag is no click */
+    ui_pointer(PN_DOWN, 450, 180, 1, 0, 0);
+    ui_pointer(PN_MOVE, 450, 150, 1, 0, 0);
+    CHECK(scrolled() == 30);
+    ui_pointer(PN_MOVE, 450, 160, 1, 0, 0);
+    CHECK(scrolled() == 20);
+    ui_pointer(PN_UP, 450, 160, 1, 0, 0);
+    /* a small movement is not a drag */
+    ui_pointer(PN_DOWN, 450, 150, 1, 0, 0); ui_pointer(PN_MOVE, 450, 145, 1, 0, 0); ui_pointer(PN_UP, 450, 145, 1, 0, 0);
+    CHECK(scrolled() == 20);
+    np_feats = feats;
+}
+
 int main(void) {
+    test_scroll_by_hand();
     frame();
     ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 50, 30, 1, 0, 0);
     frame();

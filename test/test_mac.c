@@ -49,11 +49,13 @@ static int ngot;
 static void on_up(void) { ups++; }
 static void on_bytes(const char *b, int n) { memcpy(got + ngot, b, (size_t)n); ngot += n; }
 static void on_down(void) { downs++; }
-static const pm_conn_events events = { on_up, on_bytes, on_down };
+static char noted[300];
+static void on_note(const char *text) { strcpy(noted, text); }
+static const pm_conn_events events = { on_up, on_bytes, on_down, on_note };
 
 static void reset_net(void) {
     net_state = PM_NET_DOWN; open_fails = 0; opened = closed = 0; send_room = 1000000; send_error = 0; recv_closed = 0;
-    nsent = 0; npending = 0; ups = downs = 0; ngot = 0; sent[0] = 0;
+    nsent = 0; npending = 0; ups = downs = 0; ngot = 0; sent[0] = 0; noted[0] = 0;
     pm_conn_init(&fake, &events);
 }
 
@@ -261,7 +263,99 @@ static void test_characters(void) {
     for (c = 0x80; c < 0x100; c++) CHECK(pm_macroman(pm_unicode((unsigned char)c)) == c);
 }
 
+/* the name of the server is looked up while the program goes on */
+static void test_lookup(void) {
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    CHECK(!strcmp(noted, "Looking up parlornet.org\xE2\x80\xA6") && ups == 0 && downs == 0 && !pm_conn_is_up());
+    pm_conn_idle(15000);
+    CHECK(downs == 0);
+    /* the lookup ends and the connection starts: the time to connect counts from there */
+    net_state = PM_NET_CONNECTING;
+    pm_conn_idle(25000);
+    CHECK(!strcmp(noted, "Connecting to parlornet.org\xE2\x80\xA6") && downs == 0);
+    pm_conn_idle(50000);
+    CHECK(downs == 0);
+    pm_conn_idle(56000);
+    CHECK(downs == 1 && !strcmp(noted, "The server did not answer."));
+    /* a name that is not found says so, and the player can try again */
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    net_state = PM_NET_NAME_FAILED;
+    pm_conn_idle(100);
+    CHECK(downs == 1 && !strcmp(noted, "Cannot find parlornet.org. Check the network connection."));
+    CHECK(!strcmp(pm_conn_error(), noted));
+    net_state = PM_NET_DOWN;
+    pm_conn_open();
+    CHECK(opened == 2 && !pm_conn_is_up());
+    /* a lookup that takes too long ends the same way */
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    pm_conn_idle(19000);
+    CHECK(downs == 0);
+    pm_conn_idle(21000);
+    CHECK(downs == 1 && !strcmp(noted, "Cannot find parlornet.org. Check the network connection."));
+    /* a number needs no lookup */
+    reset_net();
+    pm_conn_set_server("10.0.2.2");
+    pm_conn_open();
+    pm_conn_idle(0);
+    CHECK(noted[0] == 0);
+}
+
+/* ---- the pointer ---- */
+static void test_pointer(void) {
+    int shapes[] = {PF_CUR_DEFAULT, PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM, PF_CUR_TEXT}, k;
+    for (k = 0; k < 6; k++) {
+        pm_run runs[PM_SHAPE_RUNS];
+        int hx = -1, hy = -1, n = pm_shape_runs(shapes[k], runs, PM_SHAPE_RUNS, &hx, &hy), i, black = 0, white = 0, maxx = 0, maxy = 0;
+        CHECK(n > 4 && n < PM_SHAPE_RUNS);
+        for (i = 0; i < n; i++) {
+            CHECK(runs[i].w >= 1 && runs[i].x >= 0 && runs[i].y >= 0);
+            if (runs[i].x + runs[i].w > maxx) maxx = runs[i].x + runs[i].w;
+            if (runs[i].y + 1 > maxy) maxy = runs[i].y + 1;
+            if (runs[i].white) white++; else black++;
+        }
+        CHECK(black > 0 && white > 0);
+        CHECK(hx >= 0 && hx < maxx && hy >= 0 && hy < maxy && maxx <= 20 && maxy <= 20);
+    }
+    {
+        /* the arrow's tip is its hot spot: one black pixel in the top left corner, and nothing is above or left of it */
+        pm_run runs[PM_SHAPE_RUNS];
+        int hx, hy, n = pm_shape_runs(PF_CUR_DEFAULT, runs, PM_SHAPE_RUNS, &hx, &hy), i;
+        CHECK(hx == 0 && hy == 0 && runs[0].x == 0 && runs[0].y == 0 && runs[0].w == 1 && !runs[0].white);
+        for (i = 0; i < n; i++) CHECK(runs[i].x >= 0 && runs[i].y >= 0);
+        /* the runs of a row do not overlap and a row's runs are in order */
+        for (i = 1; i < n; i++) if (runs[i].y == runs[i - 1].y) CHECK(runs[i].x >= runs[i - 1].x + runs[i - 1].w);
+    }
+    {
+        /* the pointer of the hand is the one that was drawn through QuickDraw before: its tip is at (5, 0) */
+        pm_run runs[PM_SHAPE_RUNS];
+        int hx, hy;
+        pm_shape_runs(PF_CUR_POINTER, runs, PM_SHAPE_RUNS, &hx, &hy);
+        CHECK(hx == 5 && hy == 0);
+        pm_shape_runs(PF_CUR_AIM, runs, PM_SHAPE_RUNS, &hx, &hy);
+        CHECK(hx == 7 && hy == 7);
+    }
+    /* the program's own pointer shows only over the window's contents, with the program in front and the window active */
+    CHECK(pm_own_pointer(1, 1, 1) == 1);
+    CHECK(pm_own_pointer(0, 1, 1) == 0);          /* the program is in the background */
+    CHECK(pm_own_pointer(1, 0, 1) == 0);          /* the window is not the active one: a dialog or another window is in front */
+    CHECK(pm_own_pointer(1, 1, 0) == 0);          /* over the menu bar, the title bar or beyond the window */
+}
+
 int main(void) {
+    test_pointer();
+    test_lookup();
     test_keys();
     test_timers();
     test_store();

@@ -12,7 +12,7 @@ list(APPEND REZ_INCLUDE_PATH ${CMAKE_CURRENT_BINARY_DIR})
 
 # the core is built with the flags that the tests use; the Toolbox's headers need more of the compiler, so the platform's own files are held to fewer
 set_source_files_properties(${CORE_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=c99;-pedantic;-Wall;-Wextra;-Werror;-Wno-unused-parameter")
-set(PLATFORM_SOURCES main.c gl.c net.c prefs.c sound.c glyphs.c cursor.c platform.c
+set(PLATFORM_SOURCES main.c gl.c net.c prefs.c sound.c glyphs.c cursor.c shapes.c platform.c
     keys.c timers.c store.c conn.c charset.c)
 set_source_files_properties(${PLATFORM_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=gnu99;-Wall;-Wextra;-Werror;-Wno-unused-parameter;-Wno-pointer-sign;-Wno-multichar")
 
