@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds ParlorNet Play for Mac OS 9 into build/macos9 with Retro68's GCC for PowerPC, in Docker, from the image that
-# the other classic Mac programs of this project are built with, pinned by digest:
+# the other classic Mac programs of this project are built with, pinned by digest. build/macos9/release has the files to
+# hand out: ParlorNetPlay.bin (MacBinary), .hqx (BinHex) and .dsk (an 800K disk image), and SHA256SUMS:
 #   macos9/build.sh
 # RETRO68_IMAGE names another image to use instead. Nothing built is kept in the repository.
 set -eu
@@ -17,4 +18,19 @@ docker run --rm --platform linux/amd64 --network none -u "$(id -u):$(id -g)" -e 
 	cmake --build $OUT
 "
 
-ls -l "$OUT"/ParlorNetPlay.bin
+# The files to hand out, dated to the commit so that the same source gives the same files: the MacBinary, a BinHex
+# of it, and an 800K disk image that holds the program, with their SHA-256 sums.
+DAY=$(git log -1 --format=%cd --date=format:%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)
+REL="$OUT/release"
+rm -rf "$REL"
+mkdir -p "$REL"
+cp "$OUT/ParlorNetPlay.bin" "$OUT/ParlorNetPlay.dsk" "$REL/"
+python3 tools/patcher_dates.py "$DAY" "$REL/ParlorNetPlay.bin" "$REL/ParlorNetPlay.dsk"
+python3 tools/binhex4.py "$REL/ParlorNetPlay.bin" "$REL/ParlorNetPlay.hqx"
+ls -l "$REL"
+(cd "$REL" && python3 -c '
+import hashlib, sys
+for name in sys.argv[1:]:
+    with open(name, "rb") as f:
+        print("%s  %s" % (hashlib.sha256(f.read()).hexdigest(), name))
+' ParlorNetPlay.hqx ParlorNetPlay.bin ParlorNetPlay.dsk | tee SHA256SUMS)

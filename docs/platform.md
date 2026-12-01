@@ -1,6 +1,6 @@
 # The platform interface
 
-The core (`core/`) runs on any platform that fills in two headers. `core/pn_gl.h` lists the OpenGL 1.1 calls the core draws with, and `core/platform.h` lists everything else. The core calls nothing else of a platform's, and a platform reaches the core only through the `pn_` entry points at the end of `platform.h`. The web platform (`web/`) fills them in for browsers. A Mac OS 9 platform (`macos9/`) would fill them in with Apple's OpenGL, Open Transport and the Toolbox, and a Windows platform (`windows/`) with OpenGL 1.1, WGL and Winsock.
+The core (`core/`) runs on any platform that fills in two headers. `core/pn_gl.h` lists the OpenGL 1.1 calls the core draws with, and `core/platform.h` lists everything else. The core calls nothing else of a platform's, and a platform reaches the core only through the `pn_` entry points at the end of `platform.h`. The web platform (`web/`) fills them in for browsers. The Mac OS 9 platform (`macos9/`) fills them in with Apple's OpenGL, Open Transport and the Toolbox, and a Windows platform (`windows/`) would fill them in with OpenGL 1.1, WGL and Winsock.
 
 ## Drawing: OpenGL 1.1's core
 
