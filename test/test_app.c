@@ -1049,36 +1049,48 @@ static const char *VIEWS[5][2] = {
     {"cannonfire/1", "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n"},
     {"rummytile/1", "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n"}};
 
-/* a game's board drawn once at the detail, with the cards textures made anew: what the frame cost */
-static gx_stats game_frame(int g, int detail, int w, int h) {
+/* a game's board drawn n times at the detail the core has now; ups[i] is how many uploads of pixels frame i made, and the last frame's cost comes back */
+static gx_stats scene_frames(int g, int w, int h, int n, int *ups) {
     static gx_item items[3000];
     static char text[4000];
     const char *lines[80];
     const game_def *d = game_for(VIEWS[g][0]);
     g_scene sc;
-    int n = 0, i;
+    int k = 0, i;
     char *p;
     gx_stats st;
-    gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
-    np_w = 64; np_h = 64; gx_begin(0); gx_end();
-    gx_set_detail(detail);
     np_w = w; np_h = h;
     tabify(VIEWS[g][1], text);
-    for (p = strtok(text, "\n"); p && n < 80; p = strtok(0, "\n")) lines[n++] = p;
+    for (p = strtok(text, "\n"); p && k < 80; p = strtok(0, "\n")) lines[k++] = p;
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = 3000;
     d->open();
-    d->view(n, lines);
-    for (i = 0; i < 2; i++) {          /* the second frame, with everything made */
+    d->view(k, lines);
+    for (i = 0; i < n; i++) {
+        int before = gl_up_total;
         sc.n = 0;
         d->frame(100.0 + i, &sc);
         gx_begin(0x14171b);
         gx_scene(0, 0, gx_w(), gx_h(), &sc.view, sc.items, sc.n, sc.bg);
         gx_end();
+        if (ups) ups[i] = gl_up_total - before;
     }
     st = *gx_stats_last();
     d->close();
     return st;
+}
+/* a game's board drawn at the detail, with the card's textures made anew: what the frame cost. The uploads of the frames are in gf_ups, and every upload's size in gl_up. */
+static int gf_ups[2];
+/* the detail, with every texture forgotten */
+static void fresh_detail(int detail) {
+    gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+    np_w = 64; np_h = 64; gx_begin(0); gx_end();
+    gx_set_detail(detail);
+}
+static gx_stats game_frame(int g, int detail, int w, int h) {
+    fresh_detail(detail);
+    gl_up_clear();
+    return scene_frames(g, w, h, 2, gf_ups);        /* the second frame, with everything made */
 }
 static double cpu_ms(const gx_stats *s) { return ((double)s->lit * 100 + (double)(s->verts - s->lit) * 30) / 233000.0; }
 
@@ -1090,12 +1102,13 @@ static void budgets(void) {
         long tri_cap = g == 0 ? 20000 : 10000, vert_cap = g == 0 ? 60000 : 30000;
         if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms, extreme %ld tris\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi), ex.tris);
         /* low: no lighting at all, at most 6,000 triangles and 100 calls for the whole screen (the board takes 5,000 and 40 of them),
-         * the textures within 0.5 MB, and under half of what High draws */
+         * the textures within 1 MB, and under half of what High draws */
         CHECK(lo.lit == 0);
         CHECK(lo.tris > 0 && lo.tris <= 5000);
         CHECK(lo.tris * 2 <= hi.tris);
         CHECK(lo.calls <= 40);
-        CHECK(lo.tex_bytes <= 512 * 1024);
+        CHECK(lo.tex_bytes <= 1024 * 1024);
+        CHECK(lo.tex_bytes <= hi.tex_bytes);
         /* high: lit, within the budgets of a 16 MB card on a 233 MHz CPU */
         if (!(hi.tris <= tri_cap && hi.verts <= vert_cap)) printf("high %s: %ld tris %ld verts\n", VIEWS[g][0], hi.tris, hi.verts);
         CHECK(hi.tris <= tri_cap && hi.verts <= vert_cap);
@@ -1107,6 +1120,135 @@ static void budgets(void) {
         CHECK(g != 0 || (ex.tris > 30000 && ex.tris < 60000));
     }
     CHECK(gl_errors == 0);
+}
+
+/* ---- the textures at each graphics detail -------------------------------------------------------------------------------
+ * Low's pictures are twice as wide and as high as they were and none is larger than 256 by 256, they stay under what High holds,
+ * they are made once, and every upload is a whole number of 4-byte units a row. */
+static int up_count(int w, int h) {
+    int i, n = 0;
+    for (i = 0; i < gl_nup; i++) if (gl_up[i].bpp == 4 && gl_up[i].w == w && gl_up[i].h == h) n++;
+    return n;
+}
+static long up_largest(int *w, int *h, int sub_only) {
+    int i;
+    long best = 0;
+    *w = *h = 0;
+    for (i = 0; i < gl_nup; i++) if (gl_up[i].bpp == 4 && (!sub_only || gl_up[i].sub) && (long)gl_up[i].w * gl_up[i].h > best) { best = (long)gl_up[i].w * gl_up[i].h; *w = gl_up[i].w; *h = gl_up[i].h; }
+    return best;
+}
+static void texture_sizes(void) {
+    int g, w, h;
+    np_scale = 1;
+    for (g = 0; g < 5; g++) {
+        gx_stats lo = game_frame(g, GX_LOW, 640, 480);
+        long lo_area = up_largest(&w, &h, 0);
+        /* a picture is uploaded when it is first drawn, and the next frame uploads nothing. Every row is a whole number of 4-byte units,
+         * so a card left at GL's default alignment reads it right. */
+        CHECK(gl_up_total > 0 && gf_ups[1] == 0 && gl_misaligned == 0);
+        if (g == 0) {
+            /* Backgammon: a board of 500 by 363 in four pieces, the dice's and the cube's faces at 256 by 128, and marks at 128 by 128 */
+            CHECK(up_count(252, 252) == 2 && up_count(252, 115) == 2);
+            CHECK(up_count(256, 128) == 2 && up_count(128, 128) >= 3);
+        }
+        if (g == 1) CHECK(up_count(252, 252) == 4 && up_count(128, 128) >= 1);        /* Reversi: a board of 500 by 500 in four pieces */
+        if (g == 2 || g == 3) CHECK(up_count(252, 252) >= 2);
+        {
+            gx_stats hi = game_frame(g, GX_HIGH, 1024, 768);
+            long hi_area = up_largest(&w, &h, 0);
+            gx_stats ex;
+            CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
+            ex = game_frame(g, GX_EXTREME, 1024, 768);
+            CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
+            /* no picture at Low is larger than 256 by 256 or than High's largest, and the textures held at Low are fewer bytes than High's */
+            CHECK(lo_area <= 256L * 256 && lo_area <= hi_area);
+            CHECK(lo.tex_w <= 256 && lo.tex_h <= 256);
+            CHECK(lo.tex_bytes <= 1024 * 1024 && lo.tex_bytes <= hi.tex_bytes && hi.tex_bytes <= ex.tex_bytes);
+            CHECK(g == 4 || lo.tex_bytes < hi.tex_bytes);
+        }
+    }
+    CHECK(gl_errors == 0);
+}
+
+/* a table of 54 tiles with a face each, drawn at Low on a small and a large screen: the faces are about twice as wide and as high as they
+ * were, they are made once and held within fewer bytes than at High */
+static void paint_test_face(pn_image *im, void *ctx) {
+    pn_paint bg = pn_solid(0xf4efe4, 1);
+    pn_fill_rect(im, 0, 0, (float)im->w, (float)im->h, &bg);
+    tx_paint(im, (const char *)ctx, im->w / 2.0f, im->h * 0.54f, im->w * 0.6f, 700, 0x15181c, 1);
+}
+static gx_stats tile_table(int detail, int w, int h) {
+    static gx_item items[60];
+    static char labels[60][4];
+    gx_view v;
+    gx_stats st;
+    int i, f;
+    fresh_detail(detail);
+    np_w = w; np_h = h;
+    gl_up_clear();
+    for (f = 0; f < 3; f++) {
+        int before = gl_up_total;
+        memset(items, 0, sizeof items);
+        for (i = 0; i < 54; i++) {
+            labels[i][0] = (char)('A' + i % 26); labels[i][1] = (char)('0' + i / 26); labels[i][2] = 0;
+            /* a tile 0.74 by 1, with a face painted by its own function, as Rummy Tile Classic's are */
+            items[i].t = GX_TILE; items[i].x = 1 + (float)(i % 12) * 1.2f; items[i].y = 1 + (float)(i / 12) * 1.5f; items[i].w = 0.74f; items[i].h = 1.0f;
+            items[i].a = 0xfafafa; items[i].key = labels[i]; items[i].paint = paint_test_face; items[i].ctx = labels[i];
+        }
+        memset(&v, 0, sizeof v);
+        v.w = 16; v.h = 11.6f; v.tilt = 20; v.pad = 0.15f; v.z = 0.8f;
+        gx_begin(0x14171b); gx_scene(0, 0, gx_w(), gx_h(), &v, items, 54, 0x121519); gx_end();
+        CHECK(f == 0 || gl_up_total == before);
+    }
+    st = *gx_stats_last();
+    CHECK(gl_misaligned == 0);
+    return st;
+}
+static void tile_faces(void) {
+    gx_stats lo = tile_table(GX_LOW, 640, 480), hi;
+    int faces = up_count(40, 53);
+    CHECK(faces >= 50 && up_count(32, 43) == 0);                /* 40 by 53, where they were 32 by 43: never smaller than the tile is drawn */
+    CHECK(lo.tex_bytes <= 1024 * 1024);
+    hi = tile_table(GX_HIGH, 640, 480);
+    CHECK(lo.tex_bytes < hi.tex_bytes);
+    lo = tile_table(GX_LOW, 1024, 768);
+    faces = up_count(64, 86);
+    CHECK(faces >= 50);                                         /* 64 by 86, which they were */
+    CHECK(lo.tex_bytes <= 1024 * 1024);
+    hi = tile_table(GX_HIGH, 1024, 768);
+    CHECK(lo.tex_bytes < hi.tex_bytes);
+    CHECK(gl_errors == 0);
+}
+
+/* a player who goes from table to table at Low: the sheets fill with the pictures of the tables left, and are made empty when they run out. A board
+ * is drawn from the first frame (from a texture of its own when the sheets are full), and from the third frame nothing is uploaded. */
+static void tables_in_turn(void) {
+    static const int order[10] = {1, 0, 2, 3, 4, 1, 0, 1, 2, 0};
+    int k, ups[4];
+    np_scale = 1;
+    fresh_detail(GX_LOW);
+    for (k = 0; k < 10; k++) {
+        gx_stats st = scene_frames(order[k], 640, 480, 4, ups);
+        CHECK(st.calls > 0 && st.tris > 0);
+        CHECK(ups[3] == 0 && ups[2] == 0);
+        CHECK(st.tex_bytes <= 2 * 1024 * 1024);
+    }
+    CHECK(gl_misaligned == 0 && gl_errors == 0);
+}
+
+/* a change of the detail makes the textures anew, once */
+static void detail_change(void) {
+    int ups[3], k;
+    np_scale = 1;
+    gx_set_detail(GX_HIGH);
+    scene_frames(1, 1024, 768, 2, ups);
+    for (k = 0; k < 3; k++) {
+        static const int steps[3] = {GX_LOW, GX_EXTREME, GX_LOW};
+        gx_set_detail(steps[k]);
+        scene_frames(1, k == 1 ? 1024 : 640, k == 1 ? 768 : 480, 3, ups);
+        CHECK(ups[0] > 0 && ups[1] == 0 && ups[2] == 0);
+    }
+    CHECK(gl_misaligned == 0 && gl_errors == 0);
 }
 
 /* the lowest detail redraws only what changed, where the platform keeps the picture */
@@ -1150,10 +1292,22 @@ static void dirty_rectangles(void) {
 /* a card with a small largest texture, and a card that runs out of memory: pictures come out smaller and text and boards still draw */
 static void card_limits(void) {
     gx_stats st;
+    int i;
     gl_max_texture = 256;
     gx_reread_limits();
     st = game_frame(1, GX_EXTREME, 1024, 768);
     CHECK(st.tris > 0 && st.tex_w <= 256 && st.tex_h <= 256);
+    /* the lowest detail on a card of 256 and one of 128: the sheets and the board's pieces are made no larger, and a board and a table of discs are drawn */
+    for (i = 0; i < 2; i++) {
+        int g, e0 = gl_errors;
+        gl_max_texture = i ? 128 : 256;
+        gx_reread_limits();
+        for (g = 0; g < 2; g++) {
+            st = game_frame(g, GX_LOW, 640, 480);
+            CHECK(st.tris > 0 && gf_ups[1] == 0 && gl_misaligned == 0);
+        }
+        CHECK(gl_errors == e0);
+    }
     gl_max_texture = 1024; gl_oom_above = 70000; gl_oom_count = 0;
     gx_reread_limits();
     st = game_frame(1, GX_EXTREME, 1024, 768);
@@ -1419,6 +1573,10 @@ int main(void) {
     agreement();
     slow_frames();
     budgets();
+    texture_sizes();
+    detail_change();
+    tile_faces();
+    tables_in_turn();
     dirty_rectangles();
     card_limits();
     kept_key();

@@ -104,11 +104,16 @@ static tx_atlas *make(int px, int face, int weight) {
     return a;
 }
 
-int tx_count(void) { return natlases; }
+/* the atlases that are textures: at the lowest detail an atlas is only a coverage image in memory, and its glyphs go into the sheets */
+int tx_count(void) {
+    int i, n = 0;
+    for (i = 0; i < natlases; i++) if (atlases[i]->tex) n++;
+    return n;
+}
 void tx_largest(int *w, int *h) {
     int i;
     *w = *h = 0;
-    for (i = 0; i < natlases; i++) if (atlases[i]->w * atlases[i]->h > *w * *h) { *w = atlases[i]->w; *h = atlases[i]->h; }
+    for (i = 0; i < natlases; i++) if (atlases[i]->tex && atlases[i]->w * atlases[i]->h > *w * *h) { *w = atlases[i]->w; *h = atlases[i]->h; }
 }
 long tx_bytes(void) {
     long n = 0;

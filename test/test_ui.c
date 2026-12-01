@@ -158,8 +158,40 @@ static void test_cursor_and_bar(void) {
     np_feats = feats;
 }
 
+/* Text at each graphics detail: the strings' widths are all kinds of numbers, and every upload carries rows that are whole units of 4 bytes, so a
+ * card left at GL's default row alignment reads them right. At Low a string is a part of a sheet of coverage 1 byte a texel, which is where a row
+ * of an odd width would go wrong. A string is uploaded once. */
+static void test_text_rows(void) {
+    static const char *words[] = {"a", "ab", "abc", "Roll", "Double", "Resign", "Your move", "x", "Waiting for the other player", "7", "Hello there", "ParlorNet Play"};
+    static const int details[3] = {GX_LOW, GX_HIGH, GX_EXTREME};
+    int d, k, f, i;
+    np_w = 640; np_h = 480; np_scale = 1;
+    for (d = 0; d < 3; d++) {
+        int again = 0, sheets = 0;
+        gx_set_detail(details[d] == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+        gx_begin(0); gx_end();
+        gx_set_detail(details[d]);
+        gl_up_clear();
+        for (f = 0; f < 3; f++) {
+            int before = gl_up_total;
+            gx_begin(UI_BG);
+            for (k = 0; k < (int)(sizeof words / sizeof words[0]); k++) {
+                gx_text(words[k], 20, 20 + k * 24, 15, 400, 0xffffff, 1, GX_LEFT);
+                gx_text(words[k], 300, 20 + k * 24, 22, 700, 0xffffff, 1, GX_CENTER);
+            }
+            gx_end();
+            if (f > 0) again += gl_up_total - before;
+        }
+        for (i = 0; i < gl_nup; i++) if (gl_up[i].bpp == 1) { sheets++; CHECK(gl_up[i].w % 4 == 0); }
+        CHECK(gl_up_total > 0 && again == 0 && gl_misaligned == 0);
+        CHECK(details[d] != GX_LOW || sheets > 0);      /* at Low the strings go into a sheet by their own sizes */
+    }
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     test_cursor_and_bar();
+    test_text_rows();
     test_scroll_by_hand();
     frame();
     ui_pointer(PN_DOWN, 50, 30, 1, 0, 0); ui_pointer(PN_UP, 50, 30, 1, 0, 0);
