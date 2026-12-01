@@ -33,6 +33,9 @@ STATES = [
      "PRM TL 6 2 10 2 8 4 5 5 11 5 2 6 14 6 4 8 12 8 2 10\nPRM DL 4 1 12 1 7 3 9 3 1 4 15 4 6 6 10 6 3 7 7 7\nTIL A 1 9\nTIL E 1 11\nTIL M 3 2\nTIL V 5 2\nTIL D 2 4\n"
      "R AEVMAMD\nK 0 7\nK 1 7\nBAG 86\nT 0 0\nT 1 0\nW 0\nS Your move\n"),
     ("cannonfire", "cannonfire/1", 2, "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n"),
+    ("rummytile", "rummytile/1", 2, "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n"),
+    ("rummytile four", "rummytile/1", 4, "TIL RBKY 13 2 2\nP 40\nC 14 11 13 12\nI 1 1 0 1\nG 0 0 0 0\nW 0\nST 1 r R3 R4 R5\nST 2 g R8 B8 K8\nST 3 r B1 B2 B3 B4\nST 4 g Y11 R11 B11\n"
+     "H R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n"),
 ]
 
 CRED = """(function (n, p) {
@@ -211,7 +214,7 @@ class Layout(unittest.TestCase):
         for name, key, seats, body in STATES:
             for w, h in ((390, 844), (412, 915)):
                 self.assertEqual(seen[(name, w, h)][0], "strips", "%s at %dx%d" % (name, w, h))
-        for name in ("cannonfire", "gridwords"):
+        for name in ("cannonfire", "rummytile", "rummytile four", "gridwords"):
             for w, h in ((640, 360), (844, 390), (915, 412)):
                 self.assertIn(seen[(name, w, h)][0], ("sides", "corners"), "%s at %dx%d" % (name, w, h))
 
@@ -224,7 +227,7 @@ class Layout(unittest.TestCase):
         """At the phone sizes the page's own box for a button is where a tap on it reaches the game. The table
         sends the move to the parlor, and the page keeps what it sent."""
         b = self.b
-        for name, label in (("backgammon roll", "Roll"), ("cannonfire", "Fire")):
+        for name, label in (("backgammon roll", "Roll"), ("cannonfire", "Fire"), ("rummytile", "Draw")):
             state = [s for s in STATES if s[0] == name][0]
             self.open_table(state[1], state[2], state[3])
             for w, h in PHONES:

@@ -1274,20 +1274,22 @@ static float chips_h(int n, float w, int draw_gap) {
     for (i = 0; i < n; i++) h += (w < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s + (draw_gap ? 6 * s : 0);
     return h;
 }
-/* The layout is one of three. With corners, on a wide screen, the board has the whole canvas and the way back, the
- * players, the tools and the actions lie over its corners. With sides, on a wide screen where the corners will not
- * do, the way back and the players are in a column at the left, the tools and the actions are in a column at the
- * right, and the board is between them. When the actions are too tall for their column they pack two to a row, and
- * the words over them move to the left column. With strips, on a tall screen or where nothing else fits, one strip
- * across the top holds the way back, the tools and the players, and one under the board holds the actions. */
-static layout_t choose(float W, float H, float aw, float ah, int n, float tilt) {
+/* The layout is one of three. With corners, on a wide screen and a board that does not fill its room, the board has
+ * the whole canvas and the way back, the players, the tools and the actions lie over its corners. With sides, on a
+ * wide screen where the corners will not do or for a board that fills its room, the way back and the players are in
+ * a column at the left, the tools and the actions are in a column at the right, and the board is between them. When
+ * the actions are too tall for their column they pack two to a row, and the words over them move to the left column.
+ * With strips, on a tall screen or where nothing else fits, one strip across the top holds the way back, the tools
+ * and the players, and one under the board holds the actions. A board that fills its room takes all the height
+ * between the strips. */
+static layout_t choose(float W, float H, float aw, float ah, int n, float tilt, int fill) {
     float s = ui_scale(), m = 6 * s, pad = 10 * s;
     layout_t L;
     memset(&L, 0, sizeof L);
     if (W >= H * 1.15f) {
         int pass;
         float tw = 44 * s + 10 * s + gx_measure(app_game_name(T.key), 14 * s, 600 | TX_SERIF) + 6 * s;      /* the way back and the name, at its smaller size */
-        {
+        if (!fill) {
             float f = fit(ui_rect_of(m, m, W - 2 * m, H - 2 * m), aw, ah), sx = (W - aw * f) / 2, lh, rh, over;
             L.cw = clampf(sx - 4 * s, 150 * s, 210 * s);
             L.rw = clampf(sx - 4 * s, 156 * s, 230 * s);
@@ -1371,13 +1373,13 @@ void table_draw(void) {
     ah = sc.view.h + 2 * (sc.view.pad ? sc.view.pad : 0.4f);
     if (n > 8) n = 8;
     nrects = 0;
-    L = choose(W, H, aw, ah, n, sc.view.tilt);
+    L = choose(W, H, aw, ah, n, sc.view.tilt, sc.fill);
     layout_mode = L.strips ? "strips" : L.sides ? "sides" : "corners";
     b = L.board;
     if (L.strips) {
         /* the board takes the height it needs, the actions come right under it, and the two sit in the middle of the room */
         float need = fit(b, aw, ah) * ah, room = H - (L.top - L.chips) - m, acts = L.bottom - m, start;
-        if (b.h > need) {
+        if (!sc.fill && b.h > need) {
             b.h = need;
             start = (L.top - L.chips) + (room - L.chips - need - acts) / 2;
             if (start < L.top - L.chips) start = L.top - L.chips;

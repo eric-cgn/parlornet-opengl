@@ -45,6 +45,7 @@
 #define MAXC 160
 #define MAXR 40
 #define ZOOMMAX 3.5f
+#define ZOOMBAR 56.0f          /* the width, in points, that the zoom buttons take at the right edge */
 
 #define ACCENT UI_FOCUS
 #define BAD UI_DANGER
@@ -722,15 +723,16 @@ static void chip_texts(lchip *out, int *n) {
 /* With flow, the sets lie in rows in table order and wrap. That layout is only measured, since it gives the board's
  * size at the smallest zoom. Otherwise each set lies at its own place on the grid. The head and the rack are W wide
  * either way. */
-static void build(float W, int flow, layout_t *o) {
+static void build(float W, int flow, layout_t *o, float minH) {
     float maxX = W - PADX, x = PADX, y = 0.12f, top, nw = TW * 2 + GX;
+    float chipX = maxX - ZOOMBAR / ((R.vw > 10 ? R.vw : 900) / (W + 0.3f));      /* the zoom buttons lie over the head's right end */
     int i, j;
     o->W = W; o->BW = W; o->nsets = 0; o->ntiles = 0; o->has_tray = 0; o->has_result = 0;
     chip_texts(o->chips, &o->nchips);
     for (i = 0; i < o->nchips; i++) {
         lchip *c = &o->chips[i];
         float w = (float)strlen(c->text) * CHIPTEXT * 0.6f + 0.5f;
-        if (x > PADX && x + w > maxX) { x = PADX; y += CHIP + 0.1f; }
+        if (x > PADX && x + w > chipX) { x = PADX; y += CHIP + 0.1f; }
         c->x = x + w / 2; c->y = y + CHIP / 2; c->w = w;
         x += w + 0.14f;
     }
@@ -803,6 +805,12 @@ static void build(float W, int flow, layout_t *o) {
         y += trayh + 0.2f;
     }
     o->H = y + 0.05f;
+    /* a room taller than the table needs is table too: the rack lies at its bottom and the sets have the room above */
+    if (minH > o->H) {
+        float d = minH - o->H;
+        for (i = 0; i < o->ntiles; i++) if (o->tiles[i].where == 1) o->tiles[i].y += d;
+        o->rlabel_y += d; o->tray_y += d; o->H = minH;
+    }
 }
 /* Tiles that moved since the last layout glide from where they were (the same face, the nearest place), and a tile
  * that was nowhere drops in. */
@@ -833,28 +841,26 @@ static void flip(layout_t *o) {
     memcpy(prev, o->tiles, sizeof prev[0] * (size_t)o->ntiles);
     nprev = o->ntiles;
 }
-/* The room the board has, in points. On a screen taller than wide the table gives the board only the height its
- * shape needs, so the layout (with tall 1) counts on most of the screen's height instead, as if the board could have
- * it. */
-static void room(float *cw, float *ch, int tall) {
+/* The room the board has, in points: what the table gave it, which is all there is between the other parts of the
+ * screen. The layout and the zoom both follow its shape. */
+static void room(float *cw, float *ch) {
     *cw = R.vw > 10 ? R.vw : 900; *ch = R.vh > 10 ? R.vh : 700;
-    if (tall && gx_h() > gx_w() * 1.1f && *ch < gx_h() * 0.55f) *ch = gx_h() * 0.55f;
 }
 static layout_t *lay(void) {
     char key[400];
     float cw, ch, W, best_sc = -1, best_w = 10, best_h = 0, cur_sc = -1, cur_h = 0, minw;
     int i;
-    room(&cw, &ch, 1);
+    room(&cw, &ch);
     s_fmt(key, sizeof key, "%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", R.version, R.sort_number, (int)cw, (int)ch, me(), R.nsets, R.nrack, tb_over(), R.layout_rev, R.started);
     chip_texts(scratch.chips, &scratch.nchips);
     for (i = 0; i < scratch.nchips; i++) { s_cat(key, "|", sizeof key); s_cat(key, scratch.chips[i].text, sizeof key); }
     if (R.have_layout && s_eq(key, R.lay_key)) return &L;
     s_cpy(R.lay_key, key, sizeof R.lay_key);
     /* find the width that shows the tiles largest with the sets in rows, which is the smallest zoom */
-    minw = cw < 560 ? 8.6f : 10;
+    minw = cw < 560 ? 5.4f : 10;
     for (W = minw; W <= 34.001f; W += 0.5f) {
         float sc;
-        build(W, 1, &scratch);
+        build(W, 1, &scratch, 0);
         sc = cw / (W + 0.3f) < ch / (scratch.H + 0.3f) ? cw / (W + 0.3f) : ch / (scratch.H + 0.3f);
         if (sc > best_sc) { best_sc = sc; best_w = W; best_h = scratch.H; }
         if (fabs(W - R.cur_w) < 0.01f) { cur_sc = sc; cur_h = scratch.H; }
@@ -862,8 +868,11 @@ static layout_t *lay(void) {
     /* keep the width unless another shows much more */
     if (cur_sc > best_sc * 0.94f) { best_w = R.cur_w; best_h = cur_h; }
     R.cur_w = best_w;
-    ensure_placed(cols(best_w));
-    build(best_w, 0, &L);
+    if (R.vw > 10) ensure_placed(cols(best_w));      /* the sets are placed once the room is known, for the shape it has */
+    {
+        float s0 = cw / (best_w + 0.3f) < ch / (best_h + 0.3f) ? cw / (best_w + 0.3f) : ch / (best_h + 0.3f);
+        build(best_w, 0, &L, ch / s0 - 0.3f);
+    }
     L.Hf = best_h;
     flip(&L);
     R.have_layout = 1;
@@ -884,7 +893,7 @@ static cam_t cam(void) {
     layout_t *o = lay();
     cam_t z;
     float w, h, a, b;
-    room(&z.cw, &z.ch, 0);
+    room(&z.cw, &z.ch);
     a = z.cw / (o->W + 0.3f); b = z.ch / (o->Hf + 0.3f); z.min_s = a < b ? a : b;
     a = z.cw / (o->BW + 0.3f); b = z.ch / (o->H + 0.3f); z.fit_s = a < b ? a : b;
     z.home = z.min_s > z.fit_s ? z.min_s : z.fit_s;
@@ -1622,7 +1631,7 @@ static void rt_frame(double now, g_scene *sc) {
     z = cam();
     R.animating = 0;
     sc->bg = BG;
-    sc->view.w = o->W; sc->view.h = o->H > o->Hf ? o->H : o->Hf; sc->view.pad = 0.15f; sc->view.tilt = 3; sc->view.z = 0.3f; sc->top_room = 1;
+    sc->view.w = o->W; sc->view.h = o->H > o->Hf ? o->H : o->Hf; sc->view.pad = 0.15f; sc->view.tilt = 3; sc->view.z = 0.3f; sc->top_room = 1; sc->fill = 1;
     sc->view.win = 1; sc->view.wx = z.wx; sc->view.wy = z.wy; sc->view.ww = z.ww; sc->view.wh = z.wh;
     /* the table is a slab in its color with a darker rim, and its edges are shaded */
     {
@@ -1796,7 +1805,7 @@ static int rt_animating(double now) {
     return 0;
 }
 
-/* The zoom's buttons sit in the board's top right corner. The board's rectangle is kept for the zoom. */
+/* The zoom's buttons are in a column at the board's right edge, from the top. The board's rectangle is kept for the zoom. */
 static int rt_wheel(float x, float y, float dx, float dy, int mods) {
     if (!R.started) return 0;
     if (mods & (PN_CTRL | PN_CMD)) { zoom_by(dy < 0 ? 1.1f : 1 / 1.1f, x - R.vx, y - R.vy, 0); return 1; }
@@ -1804,14 +1813,14 @@ static int rt_wheel(float x, float y, float dx, float dy, int mods) {
 }
 
 static void rt_overlay(float x, float y, float w, float h) {
-    float s = ui_scale(), b = 34 * s, gap = 6 * s, bx = x + w - 8 * s - b, by = y + 8 * s;
+    float s = ui_scale(), b = 44 * s, gap = 6 * s, bx = x + w - 6 * s - b, by = y + 6 * s;
     if (x != R.vx || y != R.vy || w != R.vw || h != R.vh) { R.vx = x; R.vy = y; R.vw = w; R.vh = h; tb_redraw(); }
     if (!R.started) return;
-    if (ui_icon_button(ui_id("rtzoom", 3), bx, by, b, GX_I_FIT, "Show the whole table", 0)) fit();
-    bx -= b + gap;
     if (ui_icon_button(ui_id("rtzoom", 2), bx, by, b, GX_I_PLUS, "Zoom in", 0)) zoom_by(1.25f, -1, -1, 1);
-    bx -= b + gap;
+    by += b + gap;
     if (ui_icon_button(ui_id("rtzoom", 1), bx, by, b, GX_I_MINUS, "Zoom out", 0)) zoom_by(0.8f, -1, -1, 1);
+    by += b + gap;
+    if (ui_icon_button(ui_id("rtzoom", 3), bx, by, b, GX_I_FIT, "Show the whole table", 0)) fit();
 }
 
 static void rt_palette(void) { R.have_layout = 0; tb_redraw(); }
