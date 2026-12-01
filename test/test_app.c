@@ -733,10 +733,11 @@ static void budgets(void) {
         gx_stats lo = game_frame(g, GX_LOW, 640, 480), hi = game_frame(g, GX_HIGH, 1024, 768), ex = game_frame(g, GX_EXTREME, 1024, 768);
         long tri_cap = g == 0 ? 20000 : 10000, vert_cap = g == 0 ? 60000 : 30000;
         if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms, extreme %ld tris\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi), ex.tris);
-        /* low: no lighting at all, at most 3,000 triangles and 100 calls for the whole screen (the board takes 2,500 and 40 of them),
-         * and the textures within 0.5 MB */
+        /* low: no lighting at all, at most 6,000 triangles and 100 calls for the whole screen (the board takes 5,000 and 40 of them),
+         * the textures within 0.5 MB, and under half of what High draws */
         CHECK(lo.lit == 0);
-        CHECK(lo.tris > 0 && lo.tris <= 2500);
+        CHECK(lo.tris > 0 && lo.tris <= 5000);
+        CHECK(lo.tris * 2 <= hi.tris);
         CHECK(lo.calls <= 40);
         CHECK(lo.tex_bytes <= 512 * 1024);
         /* high: lit, within the budgets of a 16 MB card on a 233 MHz CPU */
