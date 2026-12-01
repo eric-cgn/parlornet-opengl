@@ -1,19 +1,48 @@
 # ParlorNet Play for Mac OS 9
 
-This folder will hold the platform layer for a native Mac OS 9 program, built with Retro68's GCC for PowerPC. It is a stub for now. `platform_stub.c` has every function the core needs, empty, and it compiles and links with the core on every build, so the interface stays whole.
+This folder holds the platform layer of a native Mac OS 9 program for PowerPC Macs. It is built with Retro68's GCC. It fills in `core/platform.h` with the Toolbox, Open Transport and Apple's OpenGL, and it runs the same core as the web build.
 
-The platform draws with Apple's OpenGL itself, version 1.2.1 on Mac OS 9, which includes all of OpenGL 1.1's core. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes Apple's `gl.h`, and the core's calls are Apple's. The drawing contract in `docs/platform.md` keeps the core within OpenGL 1.1's core.
+## Building
 
-What it must fill in, from `core/platform.h`:
+You need Docker and Python 3. Run:
 
-- the window and its AGL context, the event loop, and `pf_size`, `pf_redraw` and `pf_timer`, which call the core's `pn_frame` and `pn_timer`;
-- the mouse and the keyboard, given to `pn_pointer`, `pn_wheel` and `pn_key`;
-- the connection over Open Transport to the parlor's native port, with `pf_conn_open`, `pf_conn_send` and `pf_conn_close`, and the bytes read given to `pn_conn_bytes`. The port wants the opening line `PARLORNET/1` first, and each line the program sends ends with the line ending that the opening chose;
-- storage in a preferences file, with `pf_store_get` and `pf_store_set`;
-- sound with the Sound Manager (`pf_sound`), and the glyphs drawn with QuickDraw into an offscreen GWorld (`pf_glyphs`);
-- typing, with `pf_text_begin`, `pf_text_place` and `pf_text_end` calling `pn_text`;
-- `pf_has`, which answers no for the features a browser has and the Mac does not: the sign-in form, notifications, the address, the session, links and the parlor's files;
-- the pointer's shape (`pf_cursor`), and what a screen reader can reach (`pf_mirror`, calling `pn_mirror`) where the system has a reader the program can serve;
-- `pf_param`, which answers "reduce" for "motion" when the system asks for less motion.
+```
+macos9/build.sh
+```
 
-The functions those features need (`pf_cred_`, `pf_push_`, `pf_route_`, `pf_session_`, `pf_fetch` and `pf_open_url`) stay empty, since the core never calls them on a platform without the feature.
+The script builds in the Retro68 image that the project's other classic Mac programs use, pinned by digest. `RETRO68_IMAGE` names another image to use instead. It leaves the program in `build/macos9/release` as `ParlorNetPlay.bin` (MacBinary), `ParlorNetPlay.hqx` (BinHex) and `ParlorNetPlay.dsk` (an 800K disk image), with their SHA-256 sums in `SHA256SUMS`. The files are dated to the last commit, so the same source gives the same files. `tools/binhex4.py` and `tools/patcher_dates.py` are the same tools that the GameMaster rulebooks are packaged with.
+
+The core is compiled as C99 with `-pedantic -Wall -Wextra -Werror`, as the tests do. The platform files are compiled with `-Wall -Wextra -Werror`.
+
+## What the program does
+
+- **The window.** It is a standard document window with a close box, a zoom box and a grow box. Its OpenGL context is made with AGL. The program asks for a double-buffered RGBA pixel format with an accelerated renderer first, with a 24-bit depth buffer, then 16 bits, then none. When no accelerated renderer will do, it asks again for any renderer, which is Apple's software renderer. The About box names the renderer it got.
+- **The event loop.** It is `WaitNextEvent`. Every waiting event is handled before a frame is drawn, since a frame can take a while on a slow card. The program calls `pn_frame` when `pf_redraw` was called and `pn_timer` for the timers. It gives the mouse to `pn_pointer` and the keyboard to `pn_key`. The pointer's moves are found by asking where it is, since the system sends no event for a move. Mac OS 9 has no standard scroll wheel event, so `pn_wheel` is not called. The keys scroll.
+- **The connection.** It is one Open Transport TCP endpoint, in synchronous non-blocking mode, which the event loop polls. The program first sends `PARLORNET/1` and a carriage return and line feed, and it ends every line it sends the same way. The parlor's address is asked in a dialog the first time the program runs. File > Parlor Address changes it. An address is a name or a number, with a port after a colon if the port is not 6501. A name is looked up before the connection starts, and the program waits for the answer.
+- **Preferences.** They are in one file, `ParlorNet Play Preferences`, in the Preferences folder, with a `name=value` line for each.
+- **Sound.** The program makes its eight sounds as 8-bit samples when it starts and plays each on a Sound Manager channel of its own. A Mac with no sound output plays nothing and the program goes on.
+- **Glyphs.** QuickDraw draws each size and weight of text once, into an offscreen 1-bit GWorld at two to four times the size, and the program averages the pixels down to a coverage image. That gives smooth edges whether or not the system smooths its fonts. The faces are Helvetica, Times and Courier, which Mac OS 9 has as TrueType. The few characters that Mac Roman lacks, such as the triangles and the star, are drawn by hand.
+- **Typing.** The core edits the text of a field itself, as it does when `pf_has(PF_TEXT)` is false, and the platform gives it the keys. Edit > Paste types the text on the clipboard into the field that has the keyboard.
+- **The pointer.** It is the system's arrow, I-beam and crosshair, and a pointing hand, an open hand and a closed hand drawn in `cursor.c`.
+- **Graphics detail.** `pf_param("detail")` answers `high`, which is where the native clients start. What the player picks in Settings is kept in the preferences and comes first. The program never changes it. Mac OS 9 has no setting for less motion, so `pf_param("motion")` answers nothing.
+- **Features of a browser.** `pf_has` answers no to all of them. Mac OS 9 has no screen reader that the program can serve, so `pf_mirror`, `pf_say` and `pf_label` do nothing. Links are not opened.
+
+## Apple's headers
+
+The Retro68 image has no headers for Open Transport, AGL or OpenGL, and no import library for AGL or OpenGL. The program does without them.
+
+- `gl.c` looks up the calls it uses in the system's `OpenGLLibrary` when the program starts, with the Code Fragment Manager. The core's own `gl` calls are functions in `gl.c` that pass each call on to Apple's, so `PN_GL_NATIVE` is not defined. If `OpenGLLibrary` is missing, the program says so and quits.
+- `net.c` declares the few Open Transport calls and structures it uses and links with the image's `OpenTransportLib` and `OpenTptInternetLib`. The library's calls that make something take a client context, which the link library for applications builds and the image does not have. `net.c` builds the block that Open Transport asks for.
+
+## Files
+
+- `main.c` is the program: the window, the menus, the event loop and the mouse.
+- `gl.c`, `net.c`, `prefs.c`, `sound.c`, `glyphs.c`, `cursor.c` and `platform.c` are the parts that call the Toolbox.
+- `keys.c`, `timers.c`, `store.c`, `conn.c` and `charset.c` need no Toolbox. `test/test_mac.c` builds and runs them on any machine.
+- `Play.r` has the resources, and `CMakeLists.txt` and `build.sh` the build.
+
+## What has been tested
+
+The program has run in QEMU's emulated Power Mac with Mac OS 9.2.2, which has Apple's software renderer only (its name is Generic). There it signed up and signed in at a ParlorNet server built from the server's dev branch, played a whole game of Reversi against the bot with the mouse, typed with the keyboard, played its sounds and quit cleanly. The High and Low steps of Graphics detail ran there.
+
+Nothing has run on a real Mac or a real graphics card. The accelerated path, the drivers of the Rage 128 and the Rage Pro, and the Extreme step are untested, and so is the Low step on a real card.

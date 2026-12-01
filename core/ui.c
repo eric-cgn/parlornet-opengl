@@ -514,6 +514,25 @@ static void send_mirror(void) {
     if (strcmp(m, mirror_sent)) { mirror_next = mirror_sent; mirror_sent = m; pf_mirror(m); }
 }
 
+/* the top layer's buttons, sliders and board as lines "kind x y w h label", for the tests of the layout */
+int ui_layout(char *out, int size) {
+    int i;
+    size_t o = 0;
+    out[0] = 0;
+    for (i = 0; i < nhits[cur]; i++) {
+        hit *t = &hits[cur][i];
+        char line[440];
+        size_t len;
+        if (t->layer != top_layer || (t->kind != K_BUTTON && t->kind != K_SLIDER && t->kind != K_BOARD)) continue;
+        s_fmt(line, sizeof line, "%c %d %d %d %d %s\n", t->kind == K_BOARD ? 'g' : t->kind == K_SLIDER ? 's' : 'b', (int)(t->r.x + 0.5f), (int)(t->r.y + 0.5f), (int)(t->r.w + 0.5f), (int)(t->r.h + 0.5f), t->label);
+        len = strlen(line);
+        if (o + len + 1 >= (size_t)size) break;
+        memcpy(out + o, line, len + 1);
+        o += len;
+    }
+    return (int)o;
+}
+
 void ui_end(void) {
     float s = ui_scale();
     hit *f = focus && kbd_focus ? find(focus) : 0, *hv = hovered ? find(hovered) : 0;
