@@ -1286,6 +1286,19 @@ void gx_project(float bx, float by, float z, float *px, float *py) {
     *px = ((q[0] + 1) / 2 * sr[2] + sr[0]) / S;
     *py = ((1 - q[1]) / 2 * sr[3] + sr[1]) / S;
 }
+void gx_outline(const gx_view *v, float x, float y, float w, float h, float z, float *out) {
+    float sv[16], sp[16], sw[16], si[16], sn = near_, sf = far_, sa = asp_;
+    int sx[4], i, Wd = (int)(w * S + 0.5f), Hd = (int)(h * S + 0.5f);
+    static const int cx[4] = {0, 1, 1, 0}, cy[4] = {0, 0, 1, 1};
+    memcpy(sv, viewm, sizeof sv); memcpy(sp, projm, sizeof sp); memcpy(sw, vp, sizeof sw); memcpy(si, inv, sizeof si);
+    memcpy(sx, sr, sizeof sx);
+    sr[0] = (int)(x * S + 0.5f); sr[1] = (int)(y * S + 0.5f); sr[2] = Wd < 1 ? 1 : Wd; sr[3] = Hd < 1 ? 1 : Hd;
+    cam_fit(v, sr[2], sr[3]);
+    for (i = 0; i < 4; i++) gx_project(cx[i] ? v->w : 0, cy[i] ? v->h : 0, z, out + 2 * i, out + 2 * i + 1);
+    memcpy(viewm, sv, sizeof sv); memcpy(projm, sp, sizeof sp); memcpy(vp, sw, sizeof sw); memcpy(inv, si, sizeof si);
+    memcpy(sr, sx, sizeof sx);
+    near_ = sn; far_ = sf; asp_ = sa;
+}
 static float ppu_of(const gx_view *v) {
     float a, ay, b, by, d;
     gx_project(v->w / 2, v->h / 2, 0, &a, &ay);
