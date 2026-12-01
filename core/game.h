@@ -3,9 +3,9 @@
  * and turns the pointer and the keys into moves, through the functions below. A game keeps its state in its own
  * file; one table is open at a time.
  *
- * The board fills the screen. A game's actions are buttons the table lays over the board's corners on a wide
- * screen and in a strip under it on a tall one, with a line of text over them. The usual next step is primary. A step
- * that ends the turn is never taken by Enter or the space bar while the turn is unfinished, and after a move the
+ * The board fills the screen. A game's actions are buttons the table lays over the board's corners or in a column
+ * beside it on a wide screen and in a strip under it on a tall one, with a line of text over them. The usual next
+ * step is primary. A step that ends the turn is never taken by Enter or the space bar while the turn is unfinished, and after a move the
  * keyboard's focus goes back to the board, never to such a button. */
 #ifndef PN_GAME_H
 #define PN_GAME_H
@@ -20,6 +20,7 @@ typedef struct {
     int n, max;
     unsigned bg;
     int top_room;               /* 1: the board has something at its top edge, so the line about the move goes above it */
+    int fill;                   /* 1: the board lays itself out for the room it is given, whatever its shape (Rummy Tile) */
 } g_scene;
 /* a new item at the end of the scene, zeroed (or a spare one when the scene is full) */
 gx_item *g_item(g_scene *sc, int type);
