@@ -180,6 +180,8 @@ class Layout(unittest.TestCase):
     def open_table(self, key, seats, body, detail=None):
         b = self.b
         ident = fakeserver.install(b, key, body, seats)
+        # a countdown that changes the status line is not what these tests measure
+        b.call("Page.addScriptToEvaluateOnNewDocument", source="try { localStorage.setItem('pn-autoturn', 'off'); } catch (e) {}")
         b.size(390, 844, scale=1, mobile=True)
         b.open(self.url + ("?detail=" + detail if detail else ""))
         self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_layout && document.getElementById('pn').width > 0"))

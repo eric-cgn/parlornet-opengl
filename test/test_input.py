@@ -48,6 +48,8 @@ BACKGAMMON = ("backgammon/1", 2, "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3
               "M 13-7\nM 24-18\nM 24-23\nM 8-2\nM 8-7\nM 6-5\nS Your move\n")
 BACKGAMMON_FULL = ("backgammon/1", 2, "P 1 -2 0 0 0 0 7 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 1\nB 1 1\nO 2 3\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
                    "M bar-19\nM 13-7\nS Your move\n")
+BACKGAMMON_ROLL = ("backgammon/1", 2, "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\nS Your turn: roll or double\n")
+BACKGAMMON_END = ("backgammon/1", 2, "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD\nC 1 -\nW 0\nQ move\nN 0\nDR 6 1\nS Turn complete\n")
 RUMMY = ("rummytile/1", 2, "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
 RUMMY_SETS = ("rummytile/1", 4, "TIL RBKY 13 2 2\nP 40\nC 14 11 13 12\nI 1 1 0 1\nG 0 0 0 0\nW 0\nST 1 r R3 R4 R5\nST 2 g R8 B8 K8\nST 3 r B1 B2 B3 B4\nST 4 g Y11 R11 B11\n"
                "H R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n")
@@ -465,6 +467,43 @@ class Input(unittest.TestCase):
                 self.click(*self.where("rack 3"))
                 self.click(*self.where("set 2"))
                 self.assertTrue(self.b.wait(SENT + ".length === 1", 5), "no move at the %s detail" % detail)
+    # ---- Backgammon's automatic roll and end of turn (the page's own clock: five seconds each) ----
+    def test_backgammon_rolls_by_itself_after_five_seconds(self):
+        self.open_table(BACKGAMMON_ROLL)
+        t0 = time.time()
+        self.assertFalse(self.b.js(SENT), "nothing is sent at the start")
+        self.assertTrue(self.b.wait(SENT + ".length === 1", 12), "the roll was not sent")
+        self.assertGreater(time.time() - t0, 3.5)
+        self.assertTrue(self.b.js(SENT)[0].endswith("\troll"), self.b.js(SENT))
+        self.assertEqual(self.b.errors, [])
+
+    def test_backgammon_a_click_stops_the_automatic_roll(self):
+        self.open_table(BACKGAMMON_ROLL)
+        self.click(*self.where("point 20"))
+        time.sleep(7)
+        self.assertEqual(len(self.b.js(SENT)), 0, "a click left the roll to the player")
+
+    def test_backgammon_a_key_stops_the_automatic_roll(self):
+        self.open_table(BACKGAMMON_ROLL)
+        self.escape()
+        time.sleep(7)
+        self.assertEqual(len(self.b.js(SENT)), 0)
+
+    def test_backgammon_ends_the_turn_by_itself_once_nothing_is_left(self):
+        self.open_table(BACKGAMMON_END)
+        self.assertTrue(self.b.wait(SENT + ".length === 1", 12), "END was not sent")
+        self.assertTrue(self.b.js(SENT)[0].startswith("END\t"), self.b.js(SENT))
+
+    def test_backgammon_the_setting_turns_the_automatic_roll_off(self):
+        self.b.open(self.url)
+        self.assertTrue(self.b.wait("typeof Module !== 'undefined'", 10))
+        self.b.js("localStorage.setItem('pn-autoturn', 'off'); true")
+        try:
+            self.open_table(BACKGAMMON_ROLL)
+            time.sleep(7)
+            self.assertEqual(len(self.b.js(SENT)), 0, "nothing is rolled with the setting off")
+        finally:
+            self.b.js("localStorage.removeItem('pn-autoturn'); true")
 
     # ---- Reversi, Cannon Fire and the interface ----
     def test_reversi_a_click_plays_and_the_pointer_stays_the_arrow(self):

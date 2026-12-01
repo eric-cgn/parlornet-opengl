@@ -173,10 +173,12 @@ static void fly(int seat, const char *from, const char *to, double delay) {
 }
 
 /* ---- the view and the events --------------------------------------------------------------------------------- */
-static void bg_open(void) { memset(&B, 0, sizeof B); B.cube = 1; B.owner = -1; B.turn = -1; }
+static struct { int kind, held, shown; double due; } AU;       /* the automatic roll and end of turn, below */
+static void bg_open(void) { memset(&AU, 0, sizeof AU); memset(&B, 0, sizeof B); B.cube = 1; B.owner = -1; B.turn = -1; }
 static void bg_close(void) {}
 
 static int moves_from(const char *from, int *idx);
+static void auto_update(void);
 static void bg_view(int n, const char **lines) {
     int i, k, new_turn, started = 0, tmp[24];
     char phase[12];
@@ -220,8 +222,10 @@ static void bg_view(int n, const char **lines) {
     /* a checker in hand whose place has nothing to move any more goes back */
     if (B.sel[0] && !moves_from(B.sel, tmp)) { B.sel[0] = 0; B.held = 0; B.hov = 0; B.dragging = 0; }
     if (!(s_eq(B.phase, "move") && tb_my_turn())) B.done = 0;
-    if (s_eq(B.phase, "move") && tb_my_turn() && !B.nmoves && !B.ndice) B.done = 1;
+    /* nothing can be played: the turn is complete, with a die left or not */
+    if (s_eq(B.phase, "move") && tb_my_turn() && !B.nmoves) B.done = 1;
     if (!B.have_dice && B.has_rolled) { B.have_dice = 1; B.dice_seat = B.turn; B.dice_vals[0] = B.rolled[0]; B.dice_vals[1] = B.rolled[1]; B.dice_dur = 0; }
+    auto_update();
 }
 
 /* the pips a step uses: how far it goes, counting the bar as before the first point and off as past the last */
@@ -437,6 +441,65 @@ static void target_at(float x, float y, char *out) {
 static void board_point(float px, float py, float z, float *x, float *y) {
     tb_at(px, py, z, x, y);
     if (mirror()) *x = W - *x;
+}
+
+/* ---- the automatic roll and end of turn ------------------------------------------------------------------------
+ * Like the telnet front end: at the start of the player's turn the dice are rolled after a countdown of five seconds,
+ * and once nothing is left to play the turn is ended after another. A press of the pointer or a key anywhere stops the
+ * countdown and leaves the roll, or Done and Undo, to the player. A countdown that was stopped or that ran does not
+ * start again until the turn moves on. The countdowns run here and leave the server's turn clock alone. */
+#define AUTO_MS 5000
+enum { AU_NONE, AU_ROLL, AU_END };
+static int auto_kind_now(void) {
+    if (!tb_auto_turn() || tb_over() || !tb_my_turn() || B.offer_menu) return AU_NONE;
+    if (s_eq(B.phase, "roll")) return AU_ROLL;
+    if (s_eq(B.phase, "move") && !B.nmoves && !B.dragging) return AU_END;
+    return AU_NONE;
+}
+static int auto_left(double now) {
+    int n = (int)((AU.due - now + 999) / 1000);
+    return n < 1 ? 1 : n > 5 ? 5 : n;
+}
+static void auto_text(char *out, int size) {
+    int n = auto_left(pf_now_ms());
+    char t[16];
+    s_fmt(t, sizeof t, "%d second%s", n, n == 1 ? "" : "s");
+    if (AU.kind == AU_END) s_fmt(out, size, "Ending your turn in %s. Tap or press a key to undo.", t);
+    else s_fmt(out, size, "Rolling in %s. Tap or press a key to %s.", t, B.cube_ok[tb_seat() == 1 ? 1 : 0] ? "double or wait" : "wait");
+}
+/* the next change of the number: the whole second after the start */
+static void auto_wake(double now) {
+    double left = AU.due - now, part = left - (double)((int)(left / 1000)) * 1000;
+    tb_wake(part < 1 ? 1000 : (int)(part + 1));
+}
+static void auto_update(void) {
+    double now = pf_now_ms();
+    int k = auto_kind_now();
+    char t[96];
+    if (!k) { AU.kind = AU.held = 0; return; }
+    if (k == AU.held) { AU.kind = 0; return; }
+    if (AU.kind != k) {
+        AU.kind = k; AU.due = now + AUTO_MS; AU.shown = 5;
+        auto_text(t, sizeof t);
+        tb_say(t);
+        tb_redraw();
+        auto_wake(now);
+        return;
+    }
+    if (now >= AU.due) {
+        AU.held = k; AU.kind = 0;
+        if (k == AU_ROLL) cmd("roll"); else finish();
+        tb_redraw();
+        return;
+    }
+    if (auto_left(now) != AU.shown) { AU.shown = auto_left(now); tb_redraw(); }
+    auto_wake(now);
+}
+static void auto_stop(void) {
+    if (!AU.kind) return;
+    AU.held = AU.kind; AU.kind = 0;
+    tb_say("Automatic play stopped.");
+    tb_redraw();
 }
 
 /* What the pointer shows: a checker in hand is the closed hand, and a checker that can be picked up is the open hand. */
@@ -670,6 +733,7 @@ static void list_steps(char *out, int size) {
 }
 static void bg_hint(char *out, int size) {
     out[0] = 0;
+    if (AU.kind) { auto_text(out, size); return; }
     if (s_eq(B.phase, "roll")) s_cpy(out, "Your turn: roll the dice", size);
     else if (s_eq(B.phase, "take")) s_cpy(out, "Take or drop the double", size);
     else if (s_eq(B.phase, "resign")) s_cpy(out, "Accept or reject the offer", size);
@@ -686,6 +750,7 @@ static void bg_hint(char *out, int size) {
 static void bg_status(char *out, int size) {
     out[0] = 0;
     if (!tb_my_turn()) return;
+    if (AU.kind) { auto_text(out, size); return; }
     if (s_eq(B.phase, "roll")) s_cpy(out, "Roll the dice, or double.", size);
     else if (s_eq(B.phase, "take")) s_cpy(out, "Take or drop the double.", size);
     else if (s_eq(B.phase, "move")) {
@@ -971,6 +1036,14 @@ static void bg_frame(double now, g_scene *sc) {
             it->ink = 0x1d1d1d; it->a = dd[i].used ? 0x9d978b : 0xf7f3ea;
         }
     }
+    /* the countdown before the automatic roll, as a number on the player's side where the dice come, when the cube may be offered */
+    if (AU.kind == AU_ROLL && B.cube_ok[viewer()]) {
+        static char count[4];
+        float cx = (BAR_R + BAR_R + 6) / 2;
+        s_fmt(count, sizeof count, "%d", auto_left(now));
+        quad(sc, cx, H / 2, 0.05f, 1.1f, 1.1f, GX_ROUND, 0x14110d, 0.8f);
+        it = g_item(sc, GX_TEXT); it->x = cx; it->y = H / 2 + 0.05f; it->z = 0.08f; it->text = count; it->size = 0.65f; it->a = 0xf4efe5; it->align = GX_CENTER;
+    }
     /* the doubling cube: on the bar showing its value, or on its owner's side */
     {
         static const int FACE[] = {0, 1, 2, 0, 3, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 5};
@@ -1021,9 +1094,11 @@ int bg_spots(char *out, int size) {
     }
     return o;
 }
+static void bg_tick(void) { auto_update(); }
+static void bg_input(void) { auto_stop(); }
 static int bg_animating(double now) { (void)now; return animating_now || B.nfly > 0; }
 static unsigned bg_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 static void bg_palette(void) { tb_redraw(); }
 
 const game_def g_backgammon = {"backgammon/1", "Backgammon", bg_open, bg_close, bg_view, bg_event, bg_describe, bg_frame, bg_animating,
-                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0, bg_event_ms};
+                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0, bg_event_ms, bg_tick, bg_input};
