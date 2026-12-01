@@ -854,6 +854,12 @@ int pn_stats(char *out, int size) {
     return (int)strlen(out);
 }
 
+int pn_layout(char *out, int size) {
+    out[0] = 0;
+    if (A.screen == SC_TABLE) return table_layout(out, size);
+    return 0;
+}
+
 void pn_frame(void) {
     float W, H, s;
     app_area a;
