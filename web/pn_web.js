@@ -6,7 +6,7 @@
 var PnWeb = {
   $PNW__deps: ['$PNGL', '$stringToUTF8', '$UTF8ToString', '$lengthBytesUTF8'],
   $PNW: {
-    cv: null, ws: null, open: false, live: null, input: null, cred: null, credEls: [], timers: {}, raf: 0, audio: null,
+    cv: null, ws: null, open: false, live: null, input: null, cred: null, credEls: [], timers: {}, raf: 0, at: 0, audio: null,
     // the C strings the core gets are made here: malloc'd, given to the core, freed after the call
     withStr: function (s, fn) {
       var n = lengthBytesUTF8(s) + 1, p = _malloc(n);
@@ -67,8 +67,13 @@ var PnWeb = {
             if (document.activeElement !== PNW.input) cv.focus({preventScroll: true});
             e.preventDefault();
           }
-          var b = cv.getBoundingClientRect();
-          _pn_pointer(i + 1, e.clientX - b.left, e.clientY - b.top, e.pointerId, e.pointerType === "mouse" ? 0 : 1, PNW.mods(e));
+          var b = cv.getBoundingClientRect(), now = performance.now();
+          // the core reads the clock while it handles the event, and a slow frame can come between the event and its
+          // handling, so it gets the time the event happened. That keeps a finger that is still moving from looking
+          // as if it had rested before it let go.
+          PNW.at = e.timeStamp > 0 && e.timeStamp <= now ? e.timeStamp : now;
+          try { _pn_pointer(i + 1, e.clientX - b.left, e.clientY - b.top, e.pointerId, e.pointerType === "mouse" ? 0 : 1, PNW.mods(e)); }
+          finally { PNW.at = 0; }
           // a phone's keyboard opens only for a focus made while the tap is handled: the core has just opened the
           // text input for a field that was tapped, so it takes the focus now
           if (i === 2 && PNW.textOn && PNW.input && document.activeElement !== PNW.input) PNW.input.focus({preventScroll: true});
@@ -201,7 +206,8 @@ var PnWeb = {
     if (PNW.raf) return;
     PNW.raf = requestAnimationFrame(function () { PNW.raf = 0; _pn_frame(); });
   },
-  pf_now_ms: function () { return performance.now(); },
+  pf_now_ms__deps: ['$PNW'],
+  pf_now_ms: function () { return PNW.at || performance.now(); },
   pf_timer__deps: ['$PNW'],
   pf_timer: function (id, ms) {
     clearTimeout(PNW.timers[id]);
