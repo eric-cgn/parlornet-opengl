@@ -405,11 +405,16 @@ void pn_start(void) {
     A.auto_turn = !(pf_store_get("autoturn", v, sizeof v) >= 0 && s_eq(v, "off"));
     if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
-    /* the graphics detail: what the player chose, else what the platform suggests, else extreme */
-    A.detail = GX_EXTREME;
-    if (pf_store_get("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high") || s_eq(v, "extreme"))) A.detail = s_eq(v, "low") ? GX_LOW : s_eq(v, "high") ? GX_HIGH : GX_EXTREME;
-    else if (pf_param("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high") || s_eq(v, "extreme"))) A.detail = s_eq(v, "low") ? GX_LOW : s_eq(v, "high") ? GX_HIGH : GX_EXTREME;
+    /* the graphics detail: what the player chose, else what the platform suggests, else high. The old step "extreme" is read as high. */
+    A.detail = GX_HIGH;
+    if (pf_store_get("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high") || s_eq(v, "extreme"))) A.detail = s_eq(v, "low") ? GX_LOW : GX_HIGH;
+    else if (pf_param("detail", v, sizeof v) >= 0 && (s_eq(v, "low") || s_eq(v, "high"))) A.detail = s_eq(v, "low") ? GX_LOW : GX_HIGH;
     gx_set_detail(A.detail);
+    /* large textures: what the player chose, else what the platform suggests, else off */
+    A.large = 0;
+    if (pf_store_get("large", v, sizeof v) >= 0 && (s_eq(v, "on") || s_eq(v, "off"))) A.large = s_eq(v, "on");
+    else if (pf_param("large", v, sizeof v) >= 0 && s_eq(v, "on")) A.large = 1;
+    gx_set_large(A.large);
     if (pf_store_get("slowmsg", v, sizeof v) >= 0 && s_eq(v, "off")) slow_never = 1;
     if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
     if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;

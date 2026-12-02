@@ -1,6 +1,7 @@
 """The sign-in screen's Stay signed in box, in the built page (tools/build.sh, in build/web) in headless Chrome. The
-first class talks to a parlor of canned answers (fakeserver.py). It checks that the box can be ticked on a fresh
-screen before any name is typed, that the device keeps it, that a password manager's fill and its sign-in use the box
+first class talks to a parlor of canned answers (fakeserver.py). It checks that the box starts checked in the browser
+and can be cleared and ticked on a fresh screen before any name is typed, that the device keeps the player's choice
+and the choice wins over the start, that a password manager's fill and its sign-in use the box
 as it stands, that the form carries the attributes managers look for, and that the box is in sight at the sizes of
 phones, with and without a keyboard. The second class does the sign-in against a real server and checks that the
 sign-in key is saved when the box was ticked and not saved when it was not. SIGNIN_SHOTS names a folder that takes a
@@ -136,6 +137,12 @@ class Pages:
     def checked(self):
         return self.form()["checked"]
 
+    def set_stay(self, on):
+        """Leaves the box checked or clear, pressing it only when it is not so already."""
+        if self.checked() != on:
+            self.click_stay()
+        self.assertEqual(self.checked(), on)
+
     def drawn_on(self):
         """Whether the canvas draws the box as ticked: the box's corner has the accent color."""
         x, y, w, h = self.form()["stayBox"]
@@ -195,19 +202,20 @@ class SignIn(Pages, unittest.TestCase):
         return [l.split("\t")[0] + ("\t" + l.split("\t")[1] if l.startswith("KEY") else "") for l in self.sent()]
 
     # ---- the box before any name is typed ----
-    def test_the_box_can_be_ticked_on_a_fresh_screen_before_a_name_is_typed(self):
+    def test_the_box_starts_checked_and_can_be_cleared_and_ticked_on_a_fresh_screen_before_a_name_is_typed(self):
         f = self.open()
         self.assertEqual(f["name"], "")
-        self.assertEqual(f["checked"], False, "it starts unchecked, as the classic pages' box does")
-        self.assertFalse(self.drawn_on())
-        self.click_stay()
-        f = self.form()
-        self.assertEqual((f["checked"], f["name"], f["secret"]), (True, "", ""))
-        self.assertEqual(f["stored"], "on")
+        self.assertEqual(f["checked"], True, "it starts checked in the browser")
+        self.assertEqual(f["stored"], None, "and nothing is kept until the player chooses")
         self.assertTrue(self.drawn_on(), "the canvas draws the box ticked")
         self.click_stay()
-        self.assertEqual((self.checked(), self.form()["stored"]), (False, None))
+        f = self.form()
+        self.assertEqual((f["checked"], f["name"], f["secret"]), (False, "", ""))
+        self.assertEqual(f["stored"], "off")
         self.assertFalse(self.drawn_on())
+        self.click_stay()
+        self.assertEqual((self.checked(), self.form()["stored"]), (True, "on"))
+        self.assertTrue(self.drawn_on())
 
     def test_the_label_is_part_of_the_hit_area_and_the_box_is_44_points(self):
         f = self.open()
@@ -216,9 +224,9 @@ class SignIn(Pages, unittest.TestCase):
         self.assertGreaterEqual(w, 44)
         # the middle of the words and the far end of the row both press it, and the point is the box's own control
         self.click_stay(0.45)
-        self.assertTrue(self.checked())
-        self.click_stay(0.95)
         self.assertFalse(self.checked())
+        self.click_stay(0.95)
+        self.assertTrue(self.checked())
         self.assertEqual(self.b.js("document.elementFromPoint(%f, %f).type" % (x + w * 0.5, y + h / 2)), "checkbox")
         self.assertEqual(f["label"], "Stay signed in")
 
@@ -226,12 +234,12 @@ class SignIn(Pages, unittest.TestCase):
         self.open()
         self.click_stay()
         f = self.open(fresh=False)
-        self.assertTrue(f["checked"], "the reload keeps the box ticked")
-        self.assertTrue(self.drawn_on())
+        self.assertFalse(f["checked"], "the reload keeps the box clear, where the player cleared it, and does not check it again")
+        self.assertFalse(self.drawn_on())
         self.click_stay()
         f = self.open(fresh=False)
-        self.assertFalse(f["checked"], "and keeps it clear")
-        self.assertFalse(self.drawn_on())
+        self.assertTrue(f["checked"], "and keeps it ticked")
+        self.assertTrue(self.drawn_on())
 
     def test_the_screen_reader_has_one_labeled_check_box(self):
         self.open()
@@ -264,8 +272,8 @@ class SignIn(Pages, unittest.TestCase):
     # ---- what a password manager does ----
     def fill_and_sign_in(self, events, tick, how="submit", stay_before=None):
         f = self.open()
-        if stay_before:
-            self.click_stay()
+        if stay_before is not None:
+            self.set_stay(stay_before)
         self.b.js(FILL % (json.dumps("ann"), json.dumps("Swordfish 1997"), json.dumps(events), json.dumps(tick), json.dumps(how)))
         self.assertTrue(self.b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10), "no lobby")
         return f
@@ -277,8 +285,8 @@ class SignIn(Pages, unittest.TestCase):
         self.assertIn("KEY\tNEW", self.verbs())
         self.assertTrue([l for l in self.sent() if l.startswith("ANSWER\tpassword\tSwordfish 1997")])
 
-    def test_a_fill_with_no_events_and_a_box_left_clear_asks_for_no_key(self):
-        self.fill_and_sign_in(False, None)
+    def test_a_fill_with_no_events_and_a_box_cleared_asks_for_no_key(self):
+        self.fill_and_sign_in(False, None, stay_before=False)
         self.assertIn("ANSWER", self.verbs())
         self.assertNotIn("KEY\tNEW", self.verbs())
 
@@ -287,25 +295,27 @@ class SignIn(Pages, unittest.TestCase):
         self.assertIn("KEY\tNEW", self.verbs())
 
     def test_the_manager_sends_the_form_by_pressing_its_button(self):
-        self.fill_and_sign_in(True, None, how="button")
+        self.fill_and_sign_in(True, None, how="button", stay_before=False)
         self.assertIn("ANSWER", self.verbs())
         self.assertNotIn("KEY\tNEW", self.verbs())
 
     def test_a_manager_that_ticks_the_box_itself_with_no_event_is_heard_when_it_sends_the_form(self):
-        self.fill_and_sign_in(False, True)
+        self.fill_and_sign_in(False, True, stay_before=False)
         self.assertIn("KEY\tNEW", self.verbs())
         self.assertEqual(self.b.js("localStorage.getItem('pn-stay')"), "on", "and the device keeps what it sent")
 
     def test_a_manager_that_clears_the_box_itself_is_heard_too(self):
         f = self.open()
-        self.click_stay()
+        self.assertTrue(self.checked())
         self.b.js(FILL % (json.dumps("ann"), json.dumps("Swordfish 1997"), "false", "false", json.dumps("submit")))
         self.assertTrue(self.b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10))
         self.assertNotIn("KEY\tNEW", self.verbs())
 
     def test_a_box_kept_ticked_is_ticked_for_the_next_fill(self):
         self.open()
-        self.click_stay()
+        self.set_stay(False)
+        self.set_stay(True)
+        self.assertEqual(self.form()["stored"], "on")
         self.open(fresh=False)
         self.b.js(FILL % (json.dumps("ann"), json.dumps("Swordfish 1997"), "false", "null", json.dumps("submit")))
         self.assertTrue(self.b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10))
@@ -314,18 +324,17 @@ class SignIn(Pages, unittest.TestCase):
     # ---- a new account ----
     def test_the_new_account_screen_has_the_box_in_the_state_the_device_keeps(self):
         self.open()
-        self.click_stay()
         self.assertTrue(self.b.js(CLICK_MIRROR % json.dumps("New account")))
         self.say("Make the account")
         self.assertTrue(self.b.wait("document.querySelector('form.pn-cred') === null", 5), "the sign-in form is gone")
-        self.assertIn(["C", "Stay signed in"], self.b.js(MIRROR), "ticked here too")
+        self.assertIn(["C", "Stay signed in"], self.b.js(MIRROR), "checked here too")
         # it is the core's own box here, pressed like any button
         self.assertTrue(self.b.js(CLICK_MIRROR % json.dumps("Stay signed in")))
         end = time.time() + 5
         while time.time() < end and ["c", "Stay signed in"] not in self.b.js(MIRROR):
             time.sleep(0.1)
         self.assertIn(["c", "Stay signed in"], self.b.js(MIRROR))
-        self.assertEqual(self.b.js("localStorage.getItem('pn-stay')"), None)
+        self.assertEqual(self.b.js("localStorage.getItem('pn-stay')"), "off")
         # and the sign-in screen has it as it was left
         self.assertTrue(self.b.js(CLICK_MIRROR % json.dumps("Sign in")))
         self.assertFalse(self.steady()["checked"])
@@ -333,8 +342,7 @@ class SignIn(Pages, unittest.TestCase):
     def test_a_new_account_asks_for_a_key_when_the_box_was_ticked_and_not_when_it_was_not(self):
         for tick in (True, False):
             self.open()
-            if tick:
-                self.click_stay()
+            self.set_stay(tick)
             self.assertTrue(self.b.js(CLICK_MIRROR % json.dumps("New account")))
             self.say("Make the account")
             stack.type_name(self, "dee")
@@ -358,9 +366,11 @@ class SignIn(Pages, unittest.TestCase):
             for part in ("userBox", "passBox"):
                 self.assertLessEqual(f[part][1] + f[part][3], h, "%s %s" % (name, part))
             self.assertGreaterEqual(bh, 44, name)
-            self.click_stay()
             self.assertTrue(self.checked(), name)
             self.assertTrue(self.drawn_on(), name)
+            self.click_stay()
+            self.assertFalse(self.checked(), name)
+            self.assertFalse(self.drawn_on(), name)
             self.shot("signin-" + name)
 
     def test_an_error_message_keeps_the_box_and_the_message_in_sight_on_a_short_screen(self):
@@ -416,8 +426,7 @@ class SignInServer(Pages, unittest.TestCase):
         """A new account through the page: its New account tab, then the name and the password twice."""
         b = self.b
         self.start()
-        if stay:
-            self.click_stay()
+        self.set_stay(stay)
         self.say("New account")
         self.assertTrue(b.js(CLICK_MIRROR % json.dumps("New account")))
         self.say("Make the account")
@@ -460,11 +469,11 @@ class SignInServer(Pages, unittest.TestCase):
         self.sign_out()
         return name, password
 
-    def test_a_manager_fill_with_the_box_ticked_before_saves_the_key(self):
+    def test_a_manager_fill_with_the_box_checked_saves_the_key(self):
         name, password = self.account()
         self.start()
         self.assertEqual(self.keys(), [])
-        self.click_stay()
+        self.assertTrue(self.checked(), "it starts checked")
         self.b.js(FILL % (json.dumps(name), json.dumps(password), "false", "null", json.dumps("submit")))
         self.lobby()
         self.assertTrue(self.b.wait("window.__out.some(function (l) { return l.indexOf('KEY\\tNEW') === 0; })", 10), "no KEY NEW")
@@ -478,6 +487,7 @@ class SignInServer(Pages, unittest.TestCase):
     def test_a_manager_fill_with_the_box_clear_saves_no_key(self):
         name, password = self.account()
         self.start()
+        self.set_stay(False)
         self.b.js(FILL % (json.dumps(name), json.dumps(password), "true", "null", json.dumps("button")))
         self.lobby()
         time.sleep(1)
@@ -487,6 +497,7 @@ class SignInServer(Pages, unittest.TestCase):
     def test_a_manager_that_ticks_the_box_with_no_event_saves_the_key(self):
         name, password = self.account()
         self.start()
+        self.set_stay(False)
         self.b.js(FILL % (json.dumps(name), json.dumps(password), "false", "true", json.dumps("submit")))
         self.lobby()
         end = time.time() + 10
@@ -494,10 +505,22 @@ class SignInServer(Pages, unittest.TestCase):
             time.sleep(0.2)
         self.assertEqual(len(self.keys()), 1)
 
-    def test_the_box_kept_from_the_last_visit_is_used_by_the_next_fill(self):
+    def test_the_box_cleared_at_the_last_visit_stays_clear_for_the_next_fill(self):
         name, password = self.account()
         self.start()
         self.click_stay()
+        self.b.open(self.url())
+        self.assertFalse(self.steady()["checked"], "the player's choice wins over the start")
+        self.b.js(FILL % (json.dumps(name), json.dumps(password), "false", "null", json.dumps("submit")))
+        self.lobby()
+        time.sleep(1)
+        self.assertEqual(self.keys(), [])
+
+    def test_the_box_kept_from_the_last_visit_is_used_by_the_next_fill(self):
+        name, password = self.account()
+        self.start()
+        self.set_stay(False)
+        self.set_stay(True)
         self.b.open(self.url())
         self.assertTrue(self.steady()["checked"])
         self.b.js(FILL % (json.dumps(name), json.dumps(password), "false", "null", json.dumps("submit")))

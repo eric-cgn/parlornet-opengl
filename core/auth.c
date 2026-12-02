@@ -8,9 +8,10 @@
  * fields are the core's own, and a password shows as dots.
  *
  * Stay signed in is a check box on the sign-in screen and on the new account screen, and it can be ticked at any time,
- * before or after the name is typed. The device keeps it as the player left it (the stored "stay", unchecked at
- * first), so a password manager that fills the form and sends it finds the box the way the player set it. On the web
- * the box is the form's own, and the form tells the core about it.
+ * before or after the name is typed. The device keeps it as the player left it (the stored "stay", "on" or "off"). Until
+ * the player has chosen, the platform's pf_param("stay") says whether it starts checked, and it starts unchecked where
+ * the platform says nothing. So a password manager that fills the form and sends it finds the box the way the player
+ * set it. On the web the box is the form's own, and the form tells the core about it.
  *
  * Stay signed in: right after the password, KEY NEW asks the server for a sign-in key for this machine. On the web
  * the reply's handle goes to the platform's session (a cookie the page never reads). Elsewhere the key is kept in
@@ -77,14 +78,17 @@ static void stay_read(void) {
     char v[8];
     if (S.stay_read) return;
     S.stay_read = 1;
-    S.stay = pf_store_get("stay", v, sizeof v) >= 0 && s_eq(v, "on");
+    /* what the player left, "on" or "off", comes first. Without it the platform's suggestion decides, and the box starts unchecked where it says nothing. */
+    if (pf_store_get("stay", v, sizeof v) >= 0 && (s_eq(v, "on") || s_eq(v, "off"))) S.stay = s_eq(v, "on");
+    else S.stay = pf_param("stay", v, sizeof v) >= 0 && s_eq(v, "on");
 }
 static void stay_set(int on) {
     S.stay = on ? 1 : 0;
     S.stay_read = 1;
-    pf_store_set("stay", S.stay ? "on" : 0);
+    pf_store_set("stay", S.stay ? "on" : "off");
 }
 void signin_stay(int on) { stay_set(on); }
+int signin_stay_is(void) { stay_read(); return S.stay; }
 
 /* ---- the replies ---------------------------------------------------------------------------------------------- */
 static void parse_ask(const char *line, ask_t *a) {
@@ -142,6 +146,7 @@ void signin_show(const char *msg, int good) {
     S.good = good;
     S.name.max = 12; S.secret.max = 28; S.secret.kind = 2; S.step.max = 64;
     if (S.flow_name[0] && !S.name.text[0]) ui_field_set(&S.name, S.flow_name);
+    S.stay_read = 0;        /* read again from the device, which may have changed since the last time */
     stay_read();
     S.gen++;
     ui_focus(0);

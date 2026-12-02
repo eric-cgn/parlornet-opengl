@@ -118,7 +118,9 @@ void pf_open_url(const char *url);
 
 /* ---- what the platform was told about this parlor --------------------------------------------------------------------
  * Copies the value of name into out and returns its length, or -1 when the platform has none: "classic", the address
- * of the parlor's classic pages; "motion", "reduce" when the system asks for less motion. */
+ * of the parlor's classic pages; "motion", "reduce" when the system asks for less motion; "detail", the graphics detail a
+ * new player starts at ("low" or "high"); "large", "on" when Large textures start on; "stay", "on" when Stay signed in
+ * starts checked. A player's own choice, once it is stored, comes before all three. */
 int pf_param(const char *name, char *out, int size);
 
 /* ---- files from the parlor (PF_FILES) -------------------------------------------------------------------------------
@@ -133,7 +135,7 @@ void pf_fetch(int id, const char *path);
  * PF_CRED_CURRENT (the current password, with the name for the manager). The platform calls pn_cred_submit(name,
  * secret) when it is sent, and pn_cred_cancel() on Escape. A PF_CRED_SIGNIN form also holds the Stay signed in
  * check box, between the password and the button, which the core draws and the platform's own check box covers. The
- * platform keeps it in step with the core's stored "stay" setting ("on" or nothing), and calls pn_cred_stay(on) when
+ * platform keeps it in step with the core's stored "stay" setting ("on" or "off", and without one the box is as pf_param("stay") says), and calls pn_cred_stay(on) when
  * the box changes and again just before pn_cred_submit, so a manager's sign-in uses the box as it is. */
 #define PF_CRED_SIGNIN 1
 #define PF_CRED_NEW 2

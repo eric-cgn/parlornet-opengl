@@ -293,7 +293,7 @@ static double microseconds(void) { return pf_now_ms() * 1000.0; }
 
 /* Once a second: the frames a second, the milliseconds a frame, what the core drew, and what the driver was told. */
 static void perf_tick(double now) {
-    char text[1000], mode[24];
+    char text[1000], mode[40];
     long fps10, ms10, rq10;
     const gx_stats *g;
     double secs;
@@ -308,7 +308,8 @@ static void perf_tick(double now) {
     rq10 = (long)(perf_requests * 10.0 / secs + 0.5);
     idle = perf_frames == 0;
     g = gx_stats_last();
-    strcpy(mode, gx_detail() == GX_LOW ? "Low" : gx_detail() == GX_HIGH ? "High" : "Extreme");
+    strcpy(mode, gx_detail() == GX_LOW ? "Low" : "High");
+    if (gx_large()) strcat(mode, ", large textures");
     pm_watch_text(&watch, TickCount(), looks, sizeof looks);
     since = pm_evlog_since_update(TickCount());
     if (since < 0) snprintf(ups, sizeof ups, "update events: none");

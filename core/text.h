@@ -53,8 +53,9 @@ void tx_test_font(int on);
 
 /* bytes of glyph atlas textures held */
 long tx_bytes(void);
-/* the graphics detail (0 low, 1 high, 2 extreme, as in gfx.h): at low, fewer sizes of atlas are made, and the text of other sizes is scaled */
-void tx_set_detail(int level);
+/* the graphics detail (0 low, 1 high, as in gfx.h): at low, fewer sizes of atlas are made, and the text of other sizes is scaled. With large textures at high the
+ * atlases keep 8 bits of coverage and not 4. */
+void tx_set_detail(int level, int large);
 /* the card's largest texture: no atlas is made wider or taller. This is a limit of the card and not a quality step. */
 void tx_set_max(int n);
 int tx_count(void);                     /* how many atlases, and the largest one's size */

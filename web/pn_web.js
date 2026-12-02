@@ -332,7 +332,7 @@ var PnWeb = {
       stay = document.createElement("label"); box = document.createElement("input");
       var text = document.createElement("span");
       stay.className = "pn-cred-stay"; box.type = "checkbox"; box.name = "remember"; box.id = "pn-cred-stay"; box.value = "1";
-      box.checked = PNW.stored("stay") === "on";
+      box.checked = PNW.stored("stay") !== "off";      // checked until the player has cleared it
       text.textContent = "Stay signed in";
       stay.appendChild(box); stay.appendChild(text);
       box.addEventListener("change", function () { _pn_cred_stay(box.checked ? 1 : 0); });
@@ -471,7 +471,10 @@ var PnWeb = {
     if (name === "classic") v = PNW.meta("pn-classic") || null;
     else if (name === "terms") v = PNW.meta("pn-terms") || null;
     else if (name === "stats") v = /[?&]stats\b/.test(location.search) ? "1" : null;
-    else if (name === "detail") { var dm = /[?&]detail=(low|high|extreme)\b/.exec(location.search); v = dm ? dm[1] : null; }
+    else if (name === "detail") { var dm = /[?&]detail=(low|high)\b/.exec(location.search); v = dm ? dm[1] : null; }
+    // large textures and Stay signed in start on in the browser, until the player chooses ("?large=off" is for the tests)
+    else if (name === "large") v = /[?&]large=off\b/.test(location.search) ? null : "on";
+    else if (name === "stay") v = "on";
     else if (name === "keep") v = /[?&]keep=0\b/.test(location.search) ? null : "1";
     else if (name === "homescreen") v = PNW.fsInfo().note ? "1" : null;
     else if (name === "motion") v = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : null;

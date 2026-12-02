@@ -142,9 +142,11 @@ static void rgb(unsigned c, float *o) { o[0] = ((c >> 16) & 255) / 255.0f; o[1] 
 static void color(unsigned c, float a) { float v[3]; rgb(c, v); glColor4f(v[0], v[1], v[2], a); }
 static int pot(int n) { int p = 1; while (p < n && p < maxtex) p *= 2; return p; }
 
-static int detail = GX_EXTREME;
+static int detail = GX_HIGH;
 static int want_detail = -1;
+static int large, want_large = -1;      /* Large textures (gfx.h) */
 int gx_detail(void) { return want_detail >= 0 ? want_detail : detail; }
+int gx_large(void) { return want_large >= 0 ? want_large : large; }
 
 /* ---- meshes ------------------------------------------------------------------------------------------------------
  * Each vertex: position (3), normal (3), uv (2), and a tag: 1 on a disc's upper half and a box's top. The
@@ -330,7 +332,7 @@ static mesh *box_mesh(float hx, float hy, float hz, float r) {
     free_mesh(&boxes[old].m);
     memcpy(boxes[old].k, k, sizeof k);
     if (detail == GX_LOW) rounded_box(&boxes[old].m, hx, hy, hz, r, 2, 0);
-    else rounded_box(&boxes[old].m, hx, hy, hz, r, detail == GX_EXTREME ? 4 : 3, 0);
+    else rounded_box(&boxes[old].m, hx, hy, hz, r, 3, 0);
     boxes[old].used = frame_no;
     return &boxes[old].m;
 }
@@ -356,13 +358,13 @@ static int half_image(pn_image *im);
 static GLuint upload(const pn_image *im0) {
     GLuint id;
     pn_image cur;
-    int bpp = detail == GX_EXTREME ? 4 : 2, tries = 0, owned = 0;
+    int wide = large && detail == GX_HIGH, bpp = wide ? 4 : 2, tries = 0, owned = 0;
     const pn_image *im = im0;
     for (;;) {
         glGenTextures(1, &id);
         glBindTexture(GL_TEXTURE_2D, id);
         glGetError();
-        glTexImage2D(GL_TEXTURE_2D, 0, detail == GX_EXTREME ? GL_RGBA : GL_RGBA4, im->w, im->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im->px);
+        glTexImage2D(GL_TEXTURE_2D, 0, wide ? GL_RGBA : GL_RGBA4, im->w, im->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im->px);
         if (glGetError() == GL_NO_ERROR || tries == 4 || im->w < 4 || im->h < 4) break;
         glDeleteTextures(1, &id);
         if (!owned) {
@@ -395,6 +397,8 @@ static int sheet_w = 512, sheet_hc = 256, sheet_ht = 512;     /* a sheet's width
 #define SHEET_HC sheet_hc
 #define SHEET_HT sheet_ht
 #define LOW_BIG (sheet_w >= 512)          /* the sheets are as large as they are meant to be: the pictures are twice as wide and as high as on a card that makes them smaller */
+/* how much of a picture's power-of-two size Low keeps, in eighths: a half, and five eighths with large textures, so a picture is a quarter as wide and as high again */
+#define LOW_EIGHTHS (large && LOW_BIG ? 5 : 4)
 #define NSHEET 8
 #define NCOLOR 5
 #define NTEXT 3
@@ -598,8 +602,8 @@ static tex *texture_b(const char *key, int w, int h, painter paint, void *ctx, i
          * was before: a picture of 128 or more across made a quarter as wide and as high. */
         int mw = SHEET - 2, mh = SHEET_HC - 6, least = LOW_BIG ? 256 : 128, again = LOW_BIG ? 1 : 2, k;
         for (k = 0; k < again; k++) {
-            if (pot(w + 2) >= least) w = pot(w + 2) / 2 - 2;
-            if (pot(h + 2) >= least) h = pot(h + 2) / 2 - 2;
+            if (pot(w + 2) >= least) w = pot(w + 2) * LOW_EIGHTHS / 8 - 2;
+            if (pot(h + 2) >= least) h = pot(h + 2) * LOW_EIGHTHS / 8 - 2;
         }
         if (w > mw || h > mh) {
             float f = (float)mw / w < (float)mh / h ? (float)mw / w : (float)mh / h;
@@ -613,7 +617,7 @@ static tex *texture_b(const char *key, int w, int h, painter paint, void *ctx, i
     if (detail == GX_LOW && base >= 0) over_base(&im, base);
     t = tex_slot(key);
     while (raw && (im.w > maxtex || im.h > maxtex) && !half_image(&im)) {}
-    while (raw && detail == GX_HIGH && im.w > 512 && !half_image(&im)) {}      /* a die's faces of 128 at high, 256 at extreme */
+    while (raw && detail == GX_HIGH && !large && im.w > 512 && !half_image(&im)) {}      /* a die's faces of 512 by 256 at high, 1024 by 512 with large textures */
     if (raw && detail == GX_LOW) {
         /* a picture painted for a fixed grid (the dice's faces) is made in full and made smaller, to 256 by 128 */
         while (im.w > (LOW_BIG ? 256 : 128) && !half_image(&im)) {}
@@ -714,17 +718,18 @@ static const tex *str_tex(const tx_atlas *a, const char *s, int n) {
 
 void gx_invalidate(void);
 static int maxtex_known;
-void gx_reread_limits(void) { want_detail = detail; maxtex_known = 0; detail = -1; }
+void gx_reread_limits(void) { want_detail = detail; want_large = large; maxtex_known = 0; detail = -1; }
 /* the change waits for the next frame to begin: the frame being recorded is drawn with what it was recorded with */
 void gx_set_detail(int level) {
     if (level < 0) level = 0;
-    if (level > 2) level = 2;
+    if (level > GX_HIGH) level = GX_HIGH;
     want_detail = level;
 }
-static void apply_detail(int level) {
+void gx_set_large(int on) { want_large = on ? 1 : 0; }
+static void apply_detail(int level, int wide) {
     int i;
-    if (level == detail) return;
-    detail = level;
+    if (level == detail && wide == large) return;
+    detail = level; large = wide;
     gx_invalidate();
     /* the meshes and the painted pictures are made again at the new detail, as they are wanted */
     free_mesh(&m_quad); free_mesh(&m_disc); free_mesh(&m_disc2); free_mesh(&m_die); free_mesh(&m_terrain);
@@ -736,7 +741,7 @@ static void apply_detail(int level) {
     }
     sheets_free();
     for (i = 0; i < STRN; i++) { free(strtab[i].s); strtab[i].s = 0; }
-    tx_set_detail(level);
+    tx_set_detail(level, wide);
 }
 static void sweep(void) {
     int i;
@@ -928,7 +933,7 @@ static void bq(GLuint tex, const float *v, int n, unsigned c, float a, int kind,
 static float poly[2 * 200], ring[2 * 400];
 static int segs_of(float r) {
     int seg = r > 0 ? (int)(r / 1.5f) : 0;
-    int cap = detail == GX_EXTREME ? 10 : detail == GX_HIGH ? 6 : 5;
+    int cap = detail == GX_HIGH ? 6 : 5;
     if (seg > cap) seg = cap;
     if (r > 0 && seg < 3) seg = 3;
     return seg;
@@ -1477,8 +1482,7 @@ static void draw(const mesh *m, const float *model, unsigned a, unsigned b, int 
 static void build_meshes(void) {
     quad_mesh(&m_quad);
     if (detail == GX_LOW) { disc_low(&m_disc, 20); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 2, 1); }
-    else if (detail == GX_HIGH) { disc_mesh(&m_disc, 20, 3, 0.28f); disc_mesh(&m_disc2, 12, 1, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 4, 1); }
-    else { disc_mesh(&m_disc, 48, 6, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 6, 1); }
+    else { disc_mesh(&m_disc, 20, 3, 0.28f); disc_mesh(&m_disc2, 12, 1, 0.28f); rounded_box(&m_die, 0.5f, 0.5f, 0.5f, 0.11f, 4, 1); }
 }
 
 /* standard textures */
@@ -1585,12 +1589,12 @@ static void board_top(const gx_item *it, float ppu) {
     if (res < 512) res = 512;
     if (res > 4096) res = 4096;
     if (detail == GX_LOW) {
-        /* two pieces across (one on a card with small sheets), each with its gutter 252 across so that it fits a sheet of pictures,
+        /* two pieces across, or two and a half with large textures (one on a card with small sheets), each with its gutter 252 across so that it fits a sheet of pictures,
          * whatever the screen's size */
         if (step > SHEET - 2) step = SHEET - 2;
         if (step > SHEET_HC - 6) step = SHEET_HC - 6;
         if (step > 250) step = 250;
-        res = (LOW_BIG ? 2 : 1) * step;
+        res = LOW_BIG ? step * LOW_EIGHTHS / 2 : step;
     }
     pw = (int)(res * it->w / (it->w > it->h ? it->w : it->h) + 0.5f);
     ph = (int)(res * it->h / (it->w > it->h ? it->w : it->h) + 0.5f);
@@ -1690,7 +1694,7 @@ static void scene_item(const gx_item *it, float ppu) {
             static const int ladder[6] = {32, 40, 48, 64, 72, 84};
             int want = (int)(mx * ppu + 0.5f), j;
             for (j = 0; j < 5 && ladder[j] < want; j++) {}
-            tpx = ladder[j];
+            tpx = ladder[j] * LOW_EIGHTHS / 4;
             if (!LOW_BIG) { tpx = pot((int)(mx * ppu * 0.6f)); if (tpx < 16) tpx = 16; }
         }
         if (it->paint) { keyfmt(key, sizeof key, "P", it->key, tpx); t = texture_b(key, tpx - 2, (int)((tpx - 2) * it->h / it->w + 0.5f), paint_item, &ic, 0, (long)it->a); }
@@ -2048,7 +2052,7 @@ void gx_begin(unsigned bg) {
     W = (int)(w * S + 0.5f); H = (int)(h * S + 0.5f);
     if (W < 1) W = 1;
     if (H < 1) H = 1;
-    if (want_detail >= 0) { apply_detail(want_detail); want_detail = -1; }
+    if (want_detail >= 0 || want_large >= 0) { apply_detail(want_detail >= 0 ? want_detail : detail, want_large >= 0 ? want_large : large); want_detail = want_large = -1; }
     if (detail == GX_LOW && sheet_failed) sheet_reset();
     frame_no++;
     flat_on = 0;
