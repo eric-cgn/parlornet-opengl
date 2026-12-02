@@ -57,6 +57,7 @@ int ui_button_off(int id, float x, float y, float w, float h, const char *label,
 /* a note by the box (x, y, w, h), over everything, for this frame */
 void ui_tip(const char *note, float x, float y, float w, float h);
 int ui_check(int id, float x, float y, float w, const char *label, int on);
+int ui_check_h(int id, float x, float y, float w, float h, const char *label, int on);
 /* a name the player can click (a link) */
 int ui_link(int id, float x, float y, const char *text, float size);
 int ui_link_quiet(int id, float x, float y, const char *text, float size, int show);

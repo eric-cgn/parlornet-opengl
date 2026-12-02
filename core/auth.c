@@ -7,6 +7,11 @@
  * into it, over the fields drawn here, so a password manager can fill them and offer to save them. Elsewhere the
  * fields are the core's own, and a password shows as dots.
  *
+ * Stay signed in is a check box on the sign-in screen and on the new account screen, and it can be ticked at any time,
+ * before or after the name is typed. The device keeps it as the player left it (the stored "stay", unchecked at
+ * first), so a password manager that fills the form and sends it finds the box the way the player set it. On the web
+ * the box is the form's own, and the form tells the core about it.
+ *
  * Stay signed in: right after the password, KEY NEW asks the server for a sign-in key for this machine. On the web
  * the reply's handle goes to the platform's session (a cookie the page never reads). Elsewhere the key is kept in
  * the platform's storage and answers the password question the next time. */
@@ -29,7 +34,7 @@ typedef struct {
 static struct {
     int mode;                   /* 0 sign in, 1 a new account */
     int stage;                  /* 0 the name, 1 a question of the server's */
-    int busy, good, stay;
+    int busy, good, stay, stay_read;
     char msg[200];
     ui_field_t name, secret, step;
     ask_t ask;
@@ -66,6 +71,20 @@ static void cred_reset(void) { if (cred_kind) pf_cred_close(); cred_kind = 0; cr
 const char *auth_info(void) { return S.ask.info; }      /* the explanation shown with the question, for the tests */
 void auth_frame_end(void) { if (cred_kind && !cred_wanted) { pf_cred_close(); cred_kind = 0; cred_name[0] = 0; } }
 static int web_form(void) { return pf_has(PF_CREDENTIALS); }
+
+/* ---- Stay signed in, kept on the device ----------------------------------------------------------------------- */
+static void stay_read(void) {
+    char v[8];
+    if (S.stay_read) return;
+    S.stay_read = 1;
+    S.stay = pf_store_get("stay", v, sizeof v) >= 0 && s_eq(v, "on");
+}
+static void stay_set(int on) {
+    S.stay = on ? 1 : 0;
+    S.stay_read = 1;
+    pf_store_set("stay", S.stay ? "on" : 0);
+}
+void signin_stay(int on) { stay_set(on); }
 
 /* ---- the replies ---------------------------------------------------------------------------------------------- */
 static void parse_ask(const char *line, ask_t *a) {
@@ -123,6 +142,7 @@ void signin_show(const char *msg, int good) {
     S.good = good;
     S.name.max = 12; S.secret.max = 28; S.secret.kind = 2; S.step.max = 64;
     if (S.flow_name[0] && !S.name.text[0]) ui_field_set(&S.name, S.flow_name);
+    stay_read();
     S.gen++;
     ui_focus(0);
     pf_label("ParlorNet Play. Sign in.");
@@ -224,7 +244,7 @@ static void submit(const char *name, const char *secret) {
     if (!name_ok(n)) { s_cpy(S.msg, "Names are letters, digits, - and _, up to 12.", sizeof S.msg); S.good = 0; pf_redraw(); return; }
     if (S.busy) return;
     s_cpy(S.flow_name, n, sizeof S.flow_name);
-    S.flow_stay = S.mode == 0 && S.stay && !A.auth_none;
+    S.flow_stay = S.stay && !A.auth_none;
     S.flow_key = 0;
     s_cpy(S.typed, S.mode == 0 ? secret : "", sizeof S.typed);
     S.busy = 1;
@@ -274,32 +294,39 @@ int auth_try_key(void) {
 }
 
 /* ---- the screen ------------------------------------------------------------------------------------------------- */
-static float label(const char *t, float x, float y) {
+static float label_h(const char *t, float x, float y, float h) {
     float s = ui_scale();
-    gx_text(t, x, y + 10 * s, 14.5f * s, 400, UI_MUTED, 1, GX_LEFT);
-    return 24 * s;
+    gx_text(t, x, y + h * 0.42f, 14.5f * s, 400, UI_MUTED, 1, GX_LEFT);
+    return h;
 }
+static float label(const char *t, float x, float y) { return label_h(t, x, y, 24 * ui_scale()); }
 
 void signin_draw(app_area a) {
     float s = ui_scale(), w = a.w < 440 * s + 32 * s ? a.w - 32 * s : 440 * s, x = a.x + (a.w - w) / 2, top, y, ix, iw, fh = 42 * s;
     int id = ui_id("signin", 0), web = web_form(), pw = S.mode == 0 && !A.auth_none;
-    float est = 520 * s;
+    /* a short screen, such as a phone with its keyboard up: the heading, the server's line and the hint go, so that the
+     * fields, Stay signed in and the button all stay in sight, with the box and the button side by side */
+    int compact = a.h < 480 * s, box = !A.auth_none;
+    float est = 520 * s, bw, bx, lh = (compact ? 19 : 24) * s;
     char line[160];
-    y = a.y + (a.h - est) / 2;
-    if (y < a.y + 20 * s) y = a.y + 20 * s;
+    stay_read();
+    y = compact ? a.y + 4 * s : a.y + (a.h - est) / 2;
+    if (y < a.y + 20 * s && !compact) y = a.y + 20 * s;
     top = card_begin(id, x, y, w, 0, 0);
     ix = x + 18 * s; iw = w - 36 * s;
-    gx_text(S.mode == 0 ? "Sign in" : "New account", ix, top + 16 * s, 30 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
-    top += 44 * s;
-    s_fmt(line, sizeof line, "Server %s%s", A.server, A.signup_email ? ": new accounts get a password by email." : "");
-    top += ui_para(line, ix, top, iw, 14.5f * s, 400, UI_MUTED, 1) + 8 * s;
+    if (!compact) {
+        gx_text(S.mode == 0 ? "Sign in" : "New account", ix, top + 16 * s, 30 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
+        top += 44 * s;
+        s_fmt(line, sizeof line, "Server %s%s", A.server, A.signup_email ? ": new accounts get a password by email." : "");
+        top += ui_para(line, ix, top, iw, 14.5f * s, 400, UI_MUTED, 1) + 8 * s;
+    }
     if (S.stage == 0) {
         /* the two tabs */
         gx_fill(ix, top, iw, 44 * s, 0x14181c, 1, 10 * s);
         if (ui_button(ui_id("signin", 1), ix + 4 * s, top + 4 * s, iw / 2 - 6 * s, 36 * s, "Sign in", S.mode == 0 ? UI_PLAIN : UI_QUIET, 1)) { S.mode = 0; S.msg[0] = 0; }
         if (ui_button(ui_id("signin", 2), ix + iw / 2 + 2 * s, top + 4 * s, iw / 2 - 6 * s, 36 * s, "New account", S.mode == 1 ? UI_PLAIN : UI_QUIET, 1)) { S.mode = 1; S.msg[0] = 0; }
-        top += 58 * s;
-        top += label("Your name", ix, top);
+        top += (compact ? 50 : 58) * s;
+        top += label_h("Your name", ix, top, lh);
         if (web && pw) {
             gx_box b;
             memset(&b, 0, sizeof b);
@@ -309,9 +336,9 @@ void signin_draw(app_area a) {
             pf_cred_place(0, (int)ix, (int)top, (int)iw, (int)fh);
         } else if (ui_field(ui_id("signin", 3), ix, top, iw, fh, &S.name, "", "Your name") && !pw) submit(S.name.text, "");
         top += fh + 4 * s;
-        top += ui_para("Letters, digits, - and _, up to 12.", ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 6 * s;
+        if (!compact) top += ui_para("Letters, digits, - and _, up to 12.", ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 6 * s;
         if (pw) {
-            top += label(A.cred_label, ix, top);
+            top += label_h(A.cred_label, ix, top, lh);
             if (web) {
                 gx_box b;
                 memset(&b, 0, sizeof b);
@@ -319,13 +346,23 @@ void signin_draw(app_area a) {
                 gx_rect(ix, top, iw, fh, &b);
                 pf_cred_place(1, (int)ix, (int)top, (int)iw, (int)fh);
             } else if (ui_field(ui_id("signin", 4), ix, top, iw, fh, &S.secret, "", A.cred_label)) submit(S.name.text, S.secret.text);
-            top += fh + 10 * s;
-            if (ui_check(ui_id("signin", 5), ix, top, iw, "Stay signed in", S.stay)) S.stay = !S.stay;
-            top += 42 * s;
+            top += fh + (compact ? 6 : 10) * s;
         }
-        if (ui_button(ui_id("signin", 6), ix, top, iw, 44 * s, S.busy ? "Signing in" TX_ELLIPSIS : S.mode == 0 ? "Sign in" : "Make the account", UI_PRIMARY, !S.busy || (web && pw)) && !(web && pw))
+        /* Stay signed in, 44 points high with its label inside what is pressed, before the button. The core draws the box
+         * only where the platform's form holds a box of its own over it. */
+        bx = ix; bw = iw;
+        if (box) {
+            float cw = compact ? gx_measure("Stay signed in", 15 * s, 400) + 40 * s : iw;
+            if (web && pw) {
+                ui_check_h(0, ix, top, cw, 44 * s, "Stay signed in", S.stay);
+                pf_cred_place(3, (int)ix, (int)top, (int)cw, (int)(44 * s));
+            } else if (ui_check_h(ui_id("signin", 5), ix, top, cw, 44 * s, "Stay signed in", S.stay)) stay_set(!S.stay);
+            if (compact) { bx = ix + cw + 8 * s; bw = iw - cw - 8 * s; }
+            else top += 48 * s;
+        }
+        if (ui_button(ui_id("signin", 6), bx, top, bw, 44 * s, S.busy ? "Signing in" TX_ELLIPSIS : S.mode == 0 ? "Sign in" : "Make the account", UI_PRIMARY, !S.busy || (web && pw)) && !(web && pw))
             submit(S.name.text, S.secret.text);
-        if (web && pw) pf_cred_place(2, (int)ix, (int)top, (int)iw, (int)(44 * s));
+        if (web && pw) pf_cred_place(2, (int)bx, (int)top, (int)bw, (int)(44 * s));
         top += 44 * s;
     } else {
         ask_t *q = &S.ask;

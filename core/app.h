@@ -150,6 +150,7 @@ void signin_draw(app_area a);
 int signin_key(int key, int mods);
 void signin_cred(const char *name, const char *secret);
 void signin_cred_cancel(void);
+void signin_stay(int on);
 void auth_change_password(void);
 void auth_draw(void);
 int auth_is_open(void);

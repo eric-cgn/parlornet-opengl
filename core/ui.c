@@ -109,8 +109,9 @@ void ui_unclip(void) {
     else gx_unclip();
 }
 
+/* A press that is taken changes what the screen shows after the frame that took it was drawn, so another frame follows. */
 static int took(int id) {
-    if (activated == id) { activated = 0; return 1; }
+    if (activated == id) { activated = 0; pf_redraw(); return 1; }
     return 0;
 }
 
@@ -188,19 +189,22 @@ int ui_button_off(int id, float x, float y, float w, float h, const char *label,
     return took(id);
 }
 
-int ui_check(int id, float x, float y, float w, const char *label, int on) {
-    float s = ui_scale(), h = 36 * s, bx = 22 * s;
+/* A check box with its label, h high and w wide, all of it pressed. With id 0 it is only drawn: the platform has a
+ * control of its own over it. */
+int ui_check_h(int id, float x, float y, float w, float h, const char *label, int on) {
+    float s = ui_scale(), bx = 22 * s;
     gx_box b;
-    hit *t;
+    hit *t = 0;
     memset(&b, 0, sizeof b);
-    t = add(id, K_BUTTON, x, y, w, h, label);
+    if (id) t = add(id, K_BUTTON, x, y, w, h, label);
     if (t) t->check = on ? 2 : 1;
-    b.color = on ? UI_ACCENT : 0x12161a; b.radius = 5 * s; b.line = 1.5f * s; b.edge = on ? UI_ACCENT : hovered == id ? 0x5a6573 : UI_LINE;
+    b.color = on ? UI_ACCENT : 0x12161a; b.radius = 5 * s; b.line = 1.5f * s; b.edge = on ? UI_ACCENT : id && hovered == id ? 0x5a6573 : UI_LINE;
     gx_rect(x, y + (h - bx) / 2, bx, bx, &b);
     if (on) gx_icon(GX_I_CHECK, x + 2 * s, y + (h - bx) / 2 + 2 * s, bx - 4 * s, UI_ACCENT_INK, 1);
     gx_text(label, x + bx + 10 * s, y + h / 2, 15 * s, 400, UI_INK, 1, GX_LEFT);
-    return took(id);
+    return id && took(id);
 }
+int ui_check(int id, float x, float y, float w, const char *label, int on) { return ui_check_h(id, x, y, w, 36 * ui_scale(), label, on); }
 
 int ui_link(int id, float x, float y, const char *text, float size) {
     float w = gx_measure(text, size, 600), s = ui_scale();
