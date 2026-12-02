@@ -1,10 +1,11 @@
 /* Tests of the Mac OS 9 platform's logic (macos9/): the keys, the timers, the preferences, the line handling of the
- * connection, and the character set. The network under the connection is a fake that records what is sent. */
+ * connection, the character set and the opening of links. The network under the connection is a fake that records what is sent. */
 #include <stdio.h>
 #include <string.h>
 #include "../core/platform.h"
 #include "../core/text.h"
 #include "../macos9/logic.h"
+#include "../macos9/openurl.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -648,6 +649,116 @@ static void test_pointer(void) {
     CHECK(pm_own_pointer(1, 1, 0) == 0);          /* over the menu bar, the title bar or beyond the window */
 }
 
+/* ---- opening links ---- */
+/* two fake openers, to show the order they are tried in and that the first that takes the link stops the others */
+static int found_a = 1, found_b = 1, take_a, take_b, tried_a, tried_b, looked_a, looked_b;
+static int fake_found_a(void) { looked_a++; return found_a; }
+static int fake_found_b(void) { looked_b++; return found_b; }
+static int fake_open_a(const char *u) { (void)u; tried_a++; return take_a; }
+static int fake_open_b(const char *u) { (void)u; tried_b++; return take_b; }
+const pm_opener pm_openers[] = { { "first", fake_found_a, fake_open_a }, { "second", fake_found_b, fake_open_b } };
+const int pm_opener_count = 2;
+
+static void reset_openers(int fa, int fb, int ta, int tb) {
+    found_a = fa; found_b = fb; take_a = ta; take_b = tb;
+    tried_a = tried_b = looked_a = looked_b = 0;
+    pm_open_url_reset();
+}
+
+static void test_open_url(void) {
+    char longurl[PM_URL_MAX + 40];
+    char out[300];
+    int i;
+    /* only http and https, with something after the slashes, and printable ASCII with no space */
+    CHECK(pm_url_ok("http://parlornet.org/"));
+    CHECK(pm_url_ok("https://parlornet.org/welcome.htm"));
+    CHECK(pm_url_ok("HTTP://Example.org:6500/a?b=c&d=e#f"));
+    CHECK(pm_url_ok("HtTpS://x"));
+    CHECK(!pm_url_ok(0));
+    CHECK(!pm_url_ok(""));
+    CHECK(!pm_url_ok("http://"));
+    CHECK(!pm_url_ok("https://"));
+    CHECK(!pm_url_ok("http:///etc"));
+    CHECK(!pm_url_ok("ftp://example.org/"));
+    CHECK(!pm_url_ok("file:///System Folder/"));
+    CHECK(!pm_url_ok("file://localhost/x"));
+    CHECK(!pm_url_ok("javascript:alert(1)"));
+    CHECK(!pm_url_ok("mailto:someone@example.org"));
+    CHECK(!pm_url_ok("telnet://parlornet.org:6501"));
+    CHECK(!pm_url_ok("httpx://example.org/"));
+    CHECK(!pm_url_ok("http:/example.org/"));
+    CHECK(!pm_url_ok("example.org/"));
+    CHECK(!pm_url_ok(" http://example.org/"));
+    CHECK(!pm_url_ok("http://example.org/a b"));
+    CHECK(!pm_url_ok("http://example.org/\tx"));
+    CHECK(!pm_url_ok("http://example.org/a\r\nb"));
+    CHECK(!pm_url_ok("http://example.org/caf\xC3\xA9"));          /* UTF-8 */
+    CHECK(!pm_url_ok("http://example.org/caf\x8E"));              /* Mac Roman */
+    CHECK(!pm_url_ok("http://example.org/\x7F"));
+    /* the longest address is PM_URL_MAX characters */
+    strcpy(longurl, "http://example.org/");
+    for (i = (int)strlen(longurl); i < PM_URL_MAX; i++) longurl[i] = 'a';
+    longurl[PM_URL_MAX] = 0;
+    CHECK(pm_url_ok(longurl));
+    longurl[PM_URL_MAX] = 'a';
+    longurl[PM_URL_MAX + 1] = 0;
+    CHECK(!pm_url_ok(longurl));
+
+    /* the openers are asked once, in order, and a link goes to the first that takes it */
+    reset_openers(1, 1, 1, 1);
+    CHECK(pm_open_url_ready() == 1);
+    CHECK(pm_open_url_ready() == 1 && looked_a == 1 && looked_b == 0);
+    CHECK(pm_open_url("https://parlornet.org/") == 1);
+    CHECK(tried_a == 1 && tried_b == 0 && !strcmp(pm_open_url_by(), "first"));
+    reset_openers(1, 1, 0, 1);                                    /* the first fails, the second takes it */
+    CHECK(pm_open_url("http://parlornet.org/") == 1);
+    CHECK(tried_a == 1 && tried_b == 1 && !strcmp(pm_open_url_by(), "second"));
+    reset_openers(0, 1, 1, 1);                                    /* the first found no way and is not tried */
+    CHECK(pm_open_url_ready() == 1);
+    CHECK(pm_open_url("http://parlornet.org/") == 1);
+    CHECK(tried_a == 0 && tried_b == 1 && !strcmp(pm_open_url_by(), "second"));
+    reset_openers(1, 1, 0, 0);                                    /* both fail */
+    CHECK(pm_open_url("http://parlornet.org/") == 0 && tried_a == 1 && tried_b == 1 && !strcmp(pm_open_url_by(), ""));
+    reset_openers(0, 0, 1, 1);                                    /* no way to open a link at all */
+    CHECK(pm_open_url_ready() == 0);
+    CHECK(pm_open_url("http://parlornet.org/") == 0 && tried_a == 0 && tried_b == 0);
+    reset_openers(1, 1, 1, 1);                                    /* a refused address reaches no opener */
+    CHECK(pm_open_url("file:///x") == 0 && pm_open_url("http://a b/") == 0 && tried_a == 0 && tried_b == 0);
+    CHECK(!strcmp(pm_open_url_by(), ""));
+    reset_openers(0, 0, 1, 1);
+    CHECK(pm_open_url_ready() == 0);
+    found_a = 1;                                                  /* the answer is kept until it is reset */
+    CHECK(pm_open_url_ready() == 0);
+    pm_open_url_reset();
+    CHECK(pm_open_url_ready() == 1);
+
+    /* the pages of the public parlor, and of one that the preferences name */
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "parlornet.org", "", "", out, sizeof out) == 22 && !strcmp(out, "https://parlornet.org/"));
+    CHECK(pm_page_address(PM_PAGE_TERMS, "parlornet.org", "", "", out, sizeof out) == 31 && !strcmp(out, "https://parlornet.org/terms.htm"));
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "ParlorNet.ORG:6501", 0, 0, out, sizeof out) == 22 && !strcmp(out, "https://parlornet.org/"));
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "parlornet.org:7000", 0, 0, out, sizeof out) == -1);   /* another parlor */
+    CHECK(pm_page_address(PM_PAGE_TERMS, "parlornet.org:7000", 0, 0, out, sizeof out) == -1);
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "games.example.org", "", "", out, sizeof out) == -1);
+    CHECK(pm_page_address(PM_PAGE_TERMS, "games.example.org", "", "", out, sizeof out) == -1);
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "games.example.org", "https://games.example.org", "", out, sizeof out) > 0 &&
+          !strcmp(out, "https://games.example.org/"));
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "games.example.org", "http://10.0.0.5:8080/parlor/", "", out, sizeof out) > 0 &&
+          !strcmp(out, "http://10.0.0.5:8080/parlor/"));
+    CHECK(pm_page_address(PM_PAGE_TERMS, "games.example.org", "https://games.example.org/", "", out, sizeof out) == -1);   /* no terms address given */
+    CHECK(pm_page_address(PM_PAGE_TERMS, "games.example.org", "https://games.example.org/", "https://games.example.org/terms.htm", out, sizeof out) == 35 &&
+          !strcmp(out, "https://games.example.org/terms.htm"));
+    CHECK(pm_page_address(PM_PAGE_TERMS, "parlornet.org", "https://games.example.org/", "", out, sizeof out) == -1);        /* a web address of its own */
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "parlornet.org", "https://games.example.org/", "", out, sizeof out) > 0 &&
+          !strcmp(out, "https://games.example.org/"));
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "games.example.org", "ftp://games.example.org/", "", out, sizeof out) == -1);    /* only http and https */
+    CHECK(pm_page_address(PM_PAGE_TERMS, "games.example.org", "", "file:///terms.htm", out, sizeof out) == -1);
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "parlornet.org", "", "", out, 22) == -1);                                        /* no room for the end */
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "parlornet.org", "", "", out, 23) == 22);
+    CHECK(pm_page_address(PM_PAGE_TERMS, "parlornet.org", "", "", out, 31) == -1);
+    CHECK(pm_page_address(PM_PAGE_TERMS, "parlornet.org", "", "", out, 32) == 31);
+    CHECK(pm_page_address(PM_PAGE_CLASSIC, "not a server", "", "", out, sizeof out) == -1);
+}
+
 int main(void) {
     test_watch();
     test_evlog();
@@ -663,6 +774,7 @@ int main(void) {
     test_server_text();
     test_connection();
     test_characters();
+    test_open_url();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

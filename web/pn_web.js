@@ -470,6 +470,7 @@ var PnWeb = {
     var name = UTF8ToString(n), v = null;
     if (name === "classic") v = PNW.meta("pn-classic") || null;
     else if (name === "terms") v = PNW.meta("pn-terms") || null;
+    else if (name === "host") v = location.hostname || null;
     else if (name === "stats") v = /[?&]stats\b/.test(location.search) ? "1" : null;
     else if (name === "detail") { var dm = /[?&]detail=(low|high)\b/.exec(location.search); v = dm ? dm[1] : null; }
     // large textures and Stay signed in start on in the browser, until the player chooses ("?large=off" is for the tests)

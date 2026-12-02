@@ -60,6 +60,7 @@ int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, un
     return Y + cell_h;
 }
 char np_classic[64], np_terms[64], np_url[200];
+char np_host[64], np_classic_fb[64], np_terms_fb[64];
 void pf_open_url(const char *u) { strncpy(np_url, u, sizeof np_url - 1); }
 char np_mirror[4096];
 void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
@@ -74,6 +75,9 @@ int pf_param(const char *name, char *out, int size) {
     if (!strcmp(name, "stay") && np_stay[0] && (int)strlen(np_stay) < size) { strcpy(out, np_stay); return (int)strlen(np_stay); }
     if (!strcmp(name, "classic") && np_classic[0] && (int)strlen(np_classic) < size) { strcpy(out, np_classic); return (int)strlen(np_classic); }
     if (!strcmp(name, "terms") && np_terms[0] && (int)strlen(np_terms) < size) { strcpy(out, np_terms); return (int)strlen(np_terms); }
+    if (!strcmp(name, "host") && np_host[0]) { strcpy(out, np_host); return (int)strlen(np_host); }
+    if (!strcmp(name, "classic_fallback") && np_classic_fb[0]) { strcpy(out, np_classic_fb); return (int)strlen(np_classic_fb); }
+    if (!strcmp(name, "terms_fallback") && np_terms_fb[0]) { strcpy(out, np_terms_fb); return (int)strlen(np_terms_fb); }
     return -1;
 }
 void pf_fetch(int id, const char *path) { (void)id; (void)path; }

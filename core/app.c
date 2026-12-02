@@ -290,6 +290,46 @@ static void on_motd(void *ctx, const pn_reply *r) {
     else if (!auth_try_key()) signin_show("", 0);
 }
 
+/* ---- the addresses of the parlor's pages ----------------------------------------------------------------------------
+ * The platform may know them ("classic" and "terms", which the web gets from its page). A platform that does not asks the
+ * server after the greeting with SERVICES: the line SERVICE TERMS gives the terms page, and the classic pages are at the
+ * same place (its address without "terms.htm"), or at the HTTP service's port on the platform's "host". Where the server
+ * gives nothing, the platform's "classic_fallback" and "terms_fallback" are used. Without PF_LINKS there are none. */
+static void links_from_platform(void) {
+    if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
+    if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
+    if (!pf_has(PF_LINKS)) { A.classic[0] = 0; A.terms[0] = 0; }
+}
+
+static int web_address(const char *s) { return s_starts(s, "http://") || s_starts(s, "https://"); }
+
+static void on_services(void *ctx, const pn_reply *r) {
+    int i, n;
+    char key[16], port[16], addr[160], terms[160], http[16], host[160];
+    if (UNGEN(ctx) != conn_gen) return;
+    terms[0] = 0; http[0] = 0;
+    if (pn_ok(r)) {
+        for (i = 0; i < r->n; i++) {
+            if (!pn_is(r->lines[i], "SERVICE")) continue;
+            pn_field(r->lines[i], 1, key, sizeof key);
+            pn_field(r->lines[i], 2, port, sizeof port);
+            pn_field(r->lines[i], 3, addr, sizeof addr);
+            if (s_eq(key, "TERMS")) s_cpy(terms, addr, sizeof terms);
+            else if (s_eq(key, "HTTP")) s_cpy(http, port, sizeof http);
+        }
+    }
+    n = (int)strlen(terms);
+    if (!web_address(terms)) { terms[0] = 0; n = 0; }
+    if (!A.terms[0] && terms[0]) s_cpy(A.terms, terms, sizeof A.terms);
+    if (!A.classic[0]) {
+        if (n > 9 && s_eq(terms + n - 9, "terms.htm")) { terms[n - 9] = 0; s_cpy(A.classic, terms, sizeof A.classic); }
+        else if (s_num(http) > 0 && pf_param("host", host, sizeof host) > 0) s_fmt(A.classic, sizeof A.classic, "http://%s:%d/", host, (int)s_num(http));
+    }
+    if (!A.classic[0] && pf_param("classic_fallback", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
+    if (!A.terms[0] && pf_param("terms_fallback", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
+    pf_redraw();
+}
+
 static void on_greeting(void) {
     char prog[48], mach[48], line[128];
     greeted = 1;
@@ -300,6 +340,9 @@ static void on_greeting(void) {
     app_send(line);
     if (mach[0]) { s_fmt(line, sizeof line, "IDENTIFY\tMACHINE\t%s", mach); app_send(line); }
     pn_req("GET\tmotd", on_motd, GEN(conn_gen));
+    /* a new connection may be to another parlor, so the pages of the last one are forgotten */
+    links_from_platform();
+    if (pf_has(PF_LINKS) && !(A.classic[0] && A.terms[0])) pn_req("SERVICES", on_services, GEN(conn_gen));
 }
 
 /* ---- signed in ----------------------------------------------------------------------------------------------- */
@@ -416,10 +459,8 @@ void pn_start(void) {
     else if (pf_param("large", v, sizeof v) >= 0 && s_eq(v, "on")) A.large = 1;
     gx_set_large(A.large);
     if (pf_store_get("slowmsg", v, sizeof v) >= 0 && s_eq(v, "off")) slow_never = 1;
-    if (pf_param("classic", A.classic, sizeof A.classic) < 0) A.classic[0] = 0;
-    if (pf_param("terms", A.terms, sizeof A.terms) < 0) A.terms[0] = 0;
+    links_from_platform();
     A.stats = pf_param("stats", v, sizeof v) >= 0;
-    if (!pf_has(PF_LINKS)) { A.classic[0] = 0; A.terms[0] = 0; }
     pal_start();
     connect_now();
 }

@@ -16,6 +16,7 @@ The program speaks the protocol that the server's docs/protocol.md describes, ov
 |---|---|
 | `IDENTIFY PROGRAM`, `IDENTIFY MACHINE` | Saying which browser and system it runs in, before signing in. |
 | `GET motd`, `GET terms` | The message of the day, and the terms and privacy page. |
+| `SERVICES` | The addresses of the parlor's web pages (`SERVICE TERMS` and `SERVICE HTTP`), asked only by a platform that has links and was not given them, such as the Mac OS 9 program. |
 | `SESSION`, `SIGNIN`, `REGISTER`, `ANSWER`, `PASSWORD`, `KEY NEW`, `SIGNOUT` | Signing in and out. `SIGNIN` and `REGISTER` carry `caps=tsyim`. |
 | `GAMES`, `PREFS`, `TIME`, `CHATMODE` | What the server hosts, the account's settings, the server's clock and what players may say. |
 | `LIST`, `INVITATIONS`, `WHO`, `FEED`, `TOP`, `PROFILE` | The lobby, the activity, the leaderboard and profiles. |

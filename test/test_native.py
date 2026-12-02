@@ -62,9 +62,9 @@ class Native(unittest.TestCase):
         self.build_and_run("x11", CORE + ["x11/platform_stub.c", "test/null_gl.c"])
 
     def test_mac_platform_logic(self):
-        """The Mac OS 9 platform's keys, timers, preferences, connection and character set, with no Toolbox."""
+        """The Mac OS 9 platform's keys, timers, preferences, connection, character set and link opening, with no Toolbox."""
         logic = ["macos9/keys.c", "macos9/timers.c", "macos9/store.c", "macos9/conn.c", "macos9/charset.c", "macos9/shapes.c", "macos9/watch.c",
-                 "macos9/evlog.c", "macos9/screen.c"]
+                 "macos9/evlog.c", "macos9/screen.c", "macos9/openurl.c"]
         self.assertIn("ok", self.build_and_run("test_mac", ["test/test_mac.c"] + logic))
 
     def test_the_windows_stub_links_with_the_core(self):
