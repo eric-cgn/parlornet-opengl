@@ -892,13 +892,15 @@ int pn_stats(char *out, int size) {
 int pn_layout(char *out, int size) {
     out[0] = 0;
     if (A.screen == SC_TABLE) return table_layout(out, size);
-    return 0;
+    return ui_layout(out, size);
 }
 
 int pn_spots(char *out, int size) {
+    int n;
     out[0] = 0;
-    if (A.screen == SC_TABLE) return table_spots(out, size);
-    return 0;
+    if (A.screen == SC_TABLE) table_spots(out, size);
+    n = (int)strlen(out);
+    return n + ui_scroll_spots(out + n, size - n);
 }
 
 void pn_frame(void) {

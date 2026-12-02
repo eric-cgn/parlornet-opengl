@@ -830,6 +830,7 @@ static void say(void) {
     n = (int)strlen(clean);
     while (n && clean[n - 1] == ' ') clean[--n] = 0;
     if (!clean[0]) return;
+    ui_scroll_stick(ui_id("chat", 3));          /* what the player says comes into view, even from far up the log */
     T.cmd_msg[0] = 0;
     if (clean[0] == '/') {
         /* a line that starts with a slash is a command, as in telnet: the server runs it */
@@ -851,6 +852,7 @@ static void say_phrase(int n) {
     char l[48];
     s_fmt(l, sizeof l, "CHAT\t%s\t%d", T.tid, n);
     T.said++;
+    ui_scroll_stick(ui_id("chat", 3));
     pn_req(l, on_said, 0);
     T.phr_open = 0;
     poll();
@@ -1165,8 +1167,8 @@ static void chat_window(void) {
         if (ui_button(ui_id("chat", 9), in.x + in.w - 88 * s, y + listh + 4 * s, 88 * s, 28 * s, "Report", UI_PLAIN, 1)) app_report_open("", T.tid);
         content = 0;
         for (i = 0; i < T.nlog; i++) content += log_item(&T.log[i], i, 0, 0, in.w - 14 * s, 0);
-        if (T.log_follow) { T.log_follow = 0; }
-        off = ui_scroll_begin(ui_id("chat", 3), in.x, y, in.w, listh, content);
+        if (T.log_follow) { T.log_follow = 0; ui_scroll_news(ui_id("chat", 3)); }
+        off = ui_scroll_begin_ex(ui_id("chat", 3), in.x, y, in.w, listh, content, UI_SCROLL_FOLLOW);
         {
             float yy = y + off;
             if (!T.nlog) gx_text("Nothing said yet.", in.x, yy + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT);

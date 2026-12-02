@@ -1,5 +1,6 @@
 /* ParlorNet Play's core: the widgets. See ui.h. */
 #include <string.h>
+#include <math.h>
 #include "platform.h"
 #include "gfx.h"
 #include "text.h"
@@ -51,8 +52,32 @@ static int toast_good;
 static double toast_until;
 
 #define SCROLLS 24
-static struct { int id, seen, layer; float y, max, top, h, x, w, content; } scrolls[SCROLLS];
+/* One scroll area. y is where it is scrolled to. A drag sets it directly. After a release vy keeps it moving, slowed by
+ * friction. A wheel step, a key and the stick to the bottom ease y toward tgt, with ease 1 for the player's own and
+ * 2 for the area's. follow says that the area shows its end and keeps showing it as the contents grow. */
+static struct {
+    int id, seen, layer, ease, sticky, follow, unread, news;
+    float y, max, top, h, x, w, content, vy, tgt;
+} scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
+
+/* The motion of a fling. The friction is 0.95 for every 16.7 ms. That is the rate 3.07 in e^(-rate * seconds), so after t seconds the
+ * speed is v * e^(-3.07 t) and the way gone is v * (1 - e^(-3.07 t)) / 3.07. Both hold for any t, so the frame rate does not change
+ * where a fling ends. */
+#define FLING_RATE 3.07
+#define STOP_SPEED 0.5          /* a fling slower than this many points a second is over */
+#define START_SPEED 20.0        /* a release slower than this many points a second starts no fling */
+#define MAX_SPEED 12000.0
+#define EASE_TIME 0.08          /* in this many seconds a wheel step or a key closes 63 percent of the way to its end */
+#define MAX_STEP 0.5            /* the longest time in seconds that one frame moves things, however long it was since the last */
+#define PRECISE 40.0            /* a wheel delta under this many points comes from a device that sends exact distances */
+#define SAMPLE_MS 100.0         /* the speed of a release is measured over this long */
+#define SAMPLES 16
+static double tick_at;          /* the clock at the last frame that moved things */
+static int moving;              /* 1 while some area moves, and frames are asked for */
+static struct { double t; float y; } samp[SAMPLES];
+static int nsamp;
+static int down, press_id, caught;
 
 #define MIRROR (HITS * 80)
 static char mirror_a[MIRROR], mirror_b[MIRROR];
@@ -67,12 +92,14 @@ int ui_id(const char *name, int n) {
 
 float ui_scale(void) { return gx_w() >= 2600 ? 1.35f : 1.0f; }
 
+static void tick(void);
 void ui_begin(void) {
     cur ^= 1;
     nhits[cur] = 0;
     layer = 0; top_layer = 0; nclip = 0; nscroll = 0;
     frame_no++;
     escaped = escaped == 2 ? 0 : escaped;
+    tick();
 }
 
 static hit *add(int id, int kind, float x, float y, float w, float h, const char *label) {
@@ -344,22 +371,140 @@ static int scroll_slot(int id) {
     int i, free_ = -1;
     for (i = 0; i < SCROLLS; i++) { if (scrolls[i].id == id) return i; if (!scrolls[i].id && free_ < 0) free_ = i; }
     if (free_ < 0) free_ = 0;
-    scrolls[free_].id = id; scrolls[free_].y = 0;
+    memset(&scrolls[free_], 0, sizeof scrolls[free_]);
+    scrolls[free_].id = id; scrolls[free_].seen = -5; scrolls[free_].follow = 1;
     return free_;
 }
 
-float ui_scroll_begin(int id, float x, float y, float w, float h, float content_h) {
-    int k = scroll_slot(id);
+/* ---- the motion of the scroll areas ---------------------------------------------------------------------------------- */
+static void motion_start(void) {
+    if (!moving) tick_at = pf_now_ms();
+    moving = 1;
+}
+static float clampy(int k, float y) {
+    if (y > scrolls[k].max) y = scrolls[k].max;
+    return y < 0 ? 0 : y;
+}
+/* Called after the player moved area k. The area follows its end again once the player is at the end. */
+static void note_pos(int k, float y) {
+    if (!scrolls[k].sticky) return;
+    scrolls[k].follow = y >= scrolls[k].max - 1;
+    if (scrolls[k].follow) scrolls[k].unread = 0;
+}
+/* Stops area k where it is, on a whole point. */
+static void halt(int k) {
+    scrolls[k].vy = 0; scrolls[k].ease = 0;
+    scrolls[k].y = clampy(k, (float)floor(scrolls[k].y + 0.5));
+}
+/* Puts area k at y at once. */
+static void put(int k, float y) {
+    scrolls[k].vy = 0; scrolls[k].ease = 0;
+    scrolls[k].y = clampy(k, y);
+    note_pos(k, scrolls[k].y);
+}
+/* Eases area k to y, as the player's own move. */
+static void glide(int k, float y) {
+    scrolls[k].vy = 0;
+    scrolls[k].tgt = clampy(k, y);
+    scrolls[k].ease = 1;
+    note_pos(k, scrolls[k].tgt);
+    motion_start();
+    pf_redraw();
+}
+/* Moves area k for dt seconds. Returns 1 while it still moves. */
+static int advance(int k, double dt) {
+    float y;
+    if (scrolls[k].vy != 0) {
+        double e = exp(-FLING_RATE * dt), v = scrolls[k].vy;
+        y = scrolls[k].y + (float)(v * (1 - e) / FLING_RATE);
+        v *= e;
+        if (y < 0 || y > scrolls[k].max) { y = clampy(k, y); v = 0; }
+        if (fabs(v) < STOP_SPEED) v = 0;
+        scrolls[k].y = y; scrolls[k].vy = (float)v;
+        note_pos(k, y);
+        if (v == 0) halt(k);
+        return v != 0;
+    }
+    if (scrolls[k].ease) {
+        scrolls[k].tgt = clampy(k, scrolls[k].tgt);
+        y = scrolls[k].tgt + (scrolls[k].y - scrolls[k].tgt) * (float)exp(-dt / EASE_TIME);
+        if (fabs(scrolls[k].tgt - y) < 0.3) { scrolls[k].y = scrolls[k].tgt; scrolls[k].ease = 0; return 0; }
+        scrolls[k].y = y;
+        return 1;
+    }
+    return 0;
+}
+static void tick(void) {
+    double now, dt;
+    int k, any = 0;
+    if (!moving) return;
+    now = pf_now_ms();
+    dt = (now - tick_at) / 1000.0;
+    tick_at = now;
+    if (dt < 0) dt = 0;
+    if (dt > MAX_STEP) dt = MAX_STEP;
+    for (k = 0; k < SCROLLS; k++) if (scrolls[k].id && advance(k, dt)) any = 1;
+    moving = any;
+}
+int ui_scroll_moving(void) { return moving; }
+
+/* For the tests. Each area drawn in the last frame gets a line "scroll id y max", with its place and the most it can scroll in tenths of a
+ * point. A last line "scrolls moving 1 0" or "scrolls moving 0 0" says whether any area moves. */
+int ui_scroll_spots(char *out, int size) {
+    int k, o = 0;
+    for (k = 0; k < SCROLLS; k++) {
+        if (!scrolls[k].id || scrolls[k].seen != frame_no) continue;
+        o += s_fmt(out + o, size - o, "scroll %d %d %d\n", scrolls[k].id, (int)(scrolls[k].y * 10 + 0.5f), (int)(scrolls[k].max * 10 + 0.5f));
+    }
+    o += s_fmt(out + o, size - o, "scrolls moving %d 0\n", moving);
+    return o;
+}
+
+/* The speed of the content in points a second, from the drag's last 100 ms. It is 0 when the finger rested before it let go. */
+static float release_speed(double now) {
+    int n = nsamp - 1, i = n;
+    double dt, v;
+    if (n < 0 || now - samp[n].t > SAMPLE_MS) return 0;
+    while (i > 0 && samp[i - 1].t >= now - SAMPLE_MS) i--;
+    if (i == n && i > 0) i--;
+    while (i > 0 && samp[n].t - samp[i].t < 8) i--;
+    dt = samp[n].t - samp[i].t;
+    if (dt <= 0) return 0;
+    v = -(samp[n].y - samp[i].y) / dt * 1000.0;
+    if (v > MAX_SPEED) v = MAX_SPEED;
+    if (v < -MAX_SPEED) v = -MAX_SPEED;
+    return (float)v;
+}
+static void sample(double now, float y) {
+    if (nsamp == SAMPLES) { memmove(samp, samp + 1, sizeof samp[0] * (SAMPLES - 1)); nsamp--; }
+    samp[nsamp].t = now; samp[nsamp].y = y; nsamp++;
+}
+
+float ui_scroll_begin_ex(int id, float x, float y, float w, float h, float content_h, int flags) {
+    int k = scroll_slot(id), fresh = frame_no - scrolls[k].seen > 1;
     float max = content_h - h;
     add(id, K_SCROLL, x, y, w, h, 0);
     scrolls[k].max = max > 0 ? max : 0; scrolls[k].top = y; scrolls[k].h = h;
     scrolls[k].x = x; scrolls[k].w = w; scrolls[k].content = content_h; scrolls[k].seen = frame_no; scrolls[k].layer = layer;
     if (scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
     if (scrolls[k].y < 0) scrolls[k].y = 0;
+    scrolls[k].sticky = (flags & UI_SCROLL_FOLLOW) != 0;
+    if (scrolls[k].sticky) {
+        /* An area that was not drawn in the frame before is new again, and shows its end. */
+        if (fresh) { scrolls[k].follow = 1; scrolls[k].unread = 0; scrolls[k].news = 0; scrolls[k].vy = 0; scrolls[k].ease = 0; }
+        if (scrolls[k].news) { if (!scrolls[k].follow) scrolls[k].unread = 1; scrolls[k].news = 0; }
+        if (scrolls[k].follow) {
+            if (fresh) scrolls[k].y = scrolls[k].max;
+            else if (scrolls[k].y < scrolls[k].max - 0.5f) { scrolls[k].tgt = scrolls[k].max; scrolls[k].ease = 2; motion_start(); }
+        }
+    }
     if (nclip < 8) { clip_stack[nclip].x = x; clip_stack[nclip].y = y; clip_stack[nclip].w = w; clip_stack[nclip].h = h; nclip++; }
     gx_clip(x, y, w, h);
     if (nscroll < 4) scroll_stack[nscroll++] = k;
     return -scrolls[k].y;
+}
+float ui_scroll_begin(int id, float x, float y, float w, float h, float content_h) {
+    return ui_scroll_begin_ex(id, x, y, w, h, content_h, 0);
 }
 
 /* The scroll bar of area k, at its right edge, drawn over the contents: the thumb's box, and the wider box the pointer
@@ -399,15 +544,14 @@ void ui_scroll_info(int id, float *y, float *max, float *h) {
     if (h) *h = scrolls[k].h;
 }
 void ui_scroll_to(int id, float y) {
-    int k = scroll_slot(id);
-    scrolls[k].y = y < 0 ? 0 : y;
-    if (scrolls[k].max > 0 && scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
+    put(scroll_slot(id), y);
     pf_redraw();
 }
-/* The keys of a window that scrolls: the arrows a line (step) at a time, Page Up and Page Down a page less a line, Home and End. 1 when used. */
+/* The keys of a window that scrolls: the arrows a line (step) at a time, Page Up and Page Down a page less a line, Home and End.
+ * The area eases to where the key puts it, and a key pressed again goes on from there. 1 when used. */
 int ui_scroll_key(int id, int key, float step) {
     int k = scroll_slot(id);
-    float d = 0, to = scrolls[k].y;
+    float d = 0, to = scrolls[k].ease == 1 ? scrolls[k].tgt : scrolls[k].y;
     if (key == PN_K_UP) d = -step;
     else if (key == PN_K_DOWN) d = step;
     else if (key == PN_K_PGUP) d = -(scrolls[k].h - step);
@@ -415,12 +559,20 @@ int ui_scroll_key(int id, int key, float step) {
     else if (key == PN_K_HOME) to = 0;
     else if (key == PN_K_END) to = scrolls[k].max;
     else return 0;
-    if (d != 0) to += d;
-    if (to < 0) to = 0;
-    if (to > scrolls[k].max) to = scrolls[k].max;
-    scrolls[k].y = to;
-    pf_redraw();
+    glide(k, to + d);
     return 1;
+}
+/* Something was added at the end of the area's contents. An area that follows its end and shows it goes on showing it. One
+ * that the player scrolled up shows the new messages mark instead. Call before ui_scroll_begin_ex. */
+void ui_scroll_news(int id) {
+    scrolls[scroll_slot(id)].news = 1;
+    pf_redraw();
+}
+/* takes the area to its end, which it follows again */
+void ui_scroll_stick(int id) {
+    int k = scroll_slot(id);
+    scrolls[k].follow = 1; scrolls[k].unread = 0;
+    glide(k, scrolls[k].max);
 }
 /* A scroll area a screen reader can reach: it is in the focus order, and the reader gets the label. Call after ui_scroll_begin. */
 void ui_scroll_label(int id, const char *label) {
@@ -455,8 +607,28 @@ float ui_mono(const ui_seg *segs, int n, float x, float y, float size, int draw,
     return lh;
 }
 
+/* The mark over the foot of an area that follows its end, shown when the player has scrolled up and more has come in. A press takes
+ * the area to its end. */
+static void draw_mark(int k) {
+    float s = ui_scale(), size = 12.5f * s, bh = 26 * s, w = gx_measure("New messages", size, 600) + 28 * s, x, y;
+    int id = ui_id("scrollmark", scrolls[k].id);
+    gx_box b;
+    x = scrolls[k].x + (scrolls[k].w - w) / 2;
+    y = scrolls[k].top + scrolls[k].h - bh - 8 * s;
+    add(id, K_BUTTON, x, y, w, bh, "New messages, press to go to the latest");
+    memset(&b, 0, sizeof b);
+    b.color = hovered == id ? 0x3a321f : 0x2b2518; b.radius = bh / 2; b.line = 1 * s; b.edge = UI_ACCENT; b.alpha = 0.94f;
+    gx_rect(x, y + (pressed == id ? 1 : 0), w, bh, &b);
+    gx_text("New messages", x + w / 2, y + bh / 2 + (pressed == id ? 1 : 0), size, 600, UI_ACCENT2, 1, GX_CENTER);
+    if (took(id)) ui_scroll_stick(scrolls[k].id);
+}
+
 void ui_scroll_end(void) {
-    if (nscroll) draw_bar(scroll_stack[nscroll - 1]);
+    if (nscroll) {
+        int k = scroll_stack[nscroll - 1];
+        draw_bar(k);
+        if (scrolls[k].sticky && !scrolls[k].follow && scrolls[k].unread && scrolls[k].max > 0) draw_mark(k);
+    }
     if (nscroll) nscroll--;
     if (nclip) nclip--;
     if (nclip) gx_clip(clip_stack[nclip - 1].x, clip_stack[nclip - 1].y, clip_stack[nclip - 1].w, clip_stack[nclip - 1].h);
@@ -606,6 +778,7 @@ void ui_end(void) {
     shape = cursor_shape();
     if (shape != cursor_now) { cursor_now = shape; pf_cursor(shape); }
     send_mirror();
+    if (moving) pf_redraw();
 }
 
 int ui_focused(void) { return focus; }
@@ -632,10 +805,8 @@ static void show(hit *t) {
     if (!t || !t->scroll) return;
     k = t->scroll - 1;
     top = scrolls[k].top; bot = top + scrolls[k].h;
-    if (t->r.y < top) scrolls[k].y -= top - t->r.y + 8;
-    else if (t->r.y + t->r.h > bot) scrolls[k].y += t->r.y + t->r.h - bot + 8;
-    if (scrolls[k].y < 0) scrolls[k].y = 0;
-    if (scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
+    if (t->r.y < top) put(k, scrolls[k].y - (top - t->r.y + 8));
+    else if (t->r.y + t->r.h > bot) put(k, scrolls[k].y + t->r.y + t->r.h - bot + 8);
 }
 
 static void set_focus(hit *t, int by_key, int speak) {
@@ -711,7 +882,7 @@ static void bar_to(int k, float y) {
     if (!bar_box(k, &t, &z)) return;
     range = scrolls[k].h - 4 * ui_scale() - t.h;
     to = range > 0 ? (y - bar_grab - (scrolls[k].top + 2 * ui_scale())) / range * scrolls[k].max : 0;
-    scrolls[k].y = to < 0 ? 0 : to > scrolls[k].max ? scrolls[k].max : to;
+    put(k, to);
     pf_redraw();
 }
 
@@ -744,6 +915,7 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
             /* the scroll bar: taking hold of it moves the page, and a press beside it brings it there first */
             ui_rect bt, bz;
             bar_drag = bk;
+            halt(bk - 1);
             bar_box(bk - 1, &bt, &bz);
             bar_grab = thumb ? y - bt.y : bt.h / 2;
             if (!thumb) bar_to(bk - 1, y);
@@ -751,15 +923,25 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
             pf_redraw();
             return 1;
         }
-        pressed = t ? t->id : 0; press_touch = touch || pf_has(PF_SCROLL_BY_HAND);
+        /* A press on an area that is moving stops it, and is no click on what is under it. */
+        caught = 0;
+        if (sc) {
+            int k = scroll_slot(sc->id);
+            if (scrolls[k].vy != 0 || scrolls[k].ease == 1) { halt(k); caught = 1; }
+        }
+        pressed = t && !caught ? t->id : 0; press_touch = touch || pf_has(PF_SCROLL_BY_HAND);
         press_y = y; dragging = 0;
+        down = 1; press_id = id; nsamp = 0; sample(pf_now_ms(), y);
         press_scroll = sc ? scroll_slot(sc->id) + 1 : 0;
         press_sy = sc ? scrolls[press_scroll - 1].y : 0;
+        if (caught) { pf_redraw(); return 1; }
         if (t && t->kind == K_BOARD && t->board) {
+            press_scroll = 0;
             board_fn = t->board; board_down = 1;
             if (focus != t->id) { focus = t->id; kbd_focus = 0; field_close(); }
             t->board(kind, x, y, id, touch, mods);
         } else if (t && t->kind == K_SLIDER) {
+            press_scroll = 0;
             slide = t; pressed = 0;
             if (focus != t->id) { focus = t->id; kbd_focus = 0; field_close(); }
             slide_to(t, x);
@@ -769,12 +951,14 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
     }
     if (kind == PN_MOVE) {
         int h;
-        if (pressed && press_scroll && press_touch && !dragging && (y - press_y > 8 || press_y - y > 8)) dragging = 1;
-        if (!pressed && press_scroll && press_touch && !dragging && (y - press_y > 8 || press_y - y > 8)) dragging = 1;
-        if (press_scroll && press_touch && dragging) {
-            scrolls[press_scroll - 1].y = press_sy - (y - press_y);
-            pf_redraw();
-            return 1;
+        if (down && press_scroll && press_touch && id == press_id) {
+            sample(pf_now_ms(), y);
+            if (!dragging && (y - press_y > 8 || press_y - y > 8)) dragging = 1;
+            if (dragging) {
+                put(press_scroll - 1, press_sy - (y - press_y));
+                pf_redraw();
+                return 1;
+            }
         }
         t = under(x, y);
         h = t ? t->id : 0;
@@ -793,7 +977,18 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
             if (t->kind == K_BUTTON) { activated = t->id; if (focus != t->id) { focus = 0; kbd_focus = 0; } }
             else if (t->kind == K_FIELD) set_focus(t, 0, 0);
         }
-        pressed = 0; dragging = 0; press_scroll = 0;
+        if (dragging && press_scroll && down && id == press_id) {
+            /* The content goes on with the speed it had, unless the finger rested before it let go. */
+            double now = pf_now_ms();
+            float v;
+            if (y != samp[nsamp - 1].y) sample(now, y);
+            v = release_speed(now);
+            if (fabs(v) >= START_SPEED) {
+                scrolls[press_scroll - 1].vy = v;
+                motion_start();
+            }
+        }
+        pressed = 0; dragging = 0; press_scroll = 0; down = 0;
         pf_redraw();
         return t != 0;
     }
@@ -804,7 +999,7 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
             if (old && old->kind == K_BOARD && old->board) old->board(PN_LEAVE, x, y, id, touch, mods);
             hovered = 0;
         }
-        if (kind == PN_CANCEL) { pressed = 0; dragging = 0; press_scroll = 0; }
+        if (kind == PN_CANCEL) { pressed = 0; dragging = 0; press_scroll = 0; down = 0; }
         pf_redraw();
     }
     return 0;
@@ -840,12 +1035,23 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     return used;
 }
 
+/* The wheel. A device that sends exact distances, such as a trackpad, moves the area by each distance as it comes. A wheel that
+ * sends one step at a time moves it in eased steps that add up while the wheel turns. */
 int ui_wheel(float x, float y, float dx, float dy) {
     hit *t = scroll_under(x, y);
+    int k;
     (void)dx;
     if (!t) return 0;
-    scrolls[scroll_slot(t->id)].y += dy;
-    pf_redraw();
+    k = scroll_slot(t->id);
+    if (dy == 0) return 1;
+    if (fabs(dy) < PRECISE) {
+        float was = scrolls[k].y;
+        scrolls[k].vy = 0;
+        scrolls[k].y = clampy(k, scrolls[k].y + dy);
+        if (scrolls[k].ease) { scrolls[k].tgt = clampy(k, scrolls[k].tgt + dy); note_pos(k, scrolls[k].tgt); }
+        else note_pos(k, scrolls[k].y);
+        if (scrolls[k].y != was) pf_redraw();
+    } else glide(k, (scrolls[k].ease == 1 ? scrolls[k].tgt : scrolls[k].y) + dy);
     return 1;
 }
 
