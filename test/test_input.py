@@ -494,6 +494,7 @@ class Input(unittest.TestCase):
 
     def test_backgammon_a_key_stops_the_automatic_roll(self):
         self.open_table(BACKGAMMON_ROLL)
+        self.where("point 20")
         self.escape()
         time.sleep(7)
         self.assertEqual(len(self.b.js(SENT)), 0)
