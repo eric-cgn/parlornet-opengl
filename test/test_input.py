@@ -5,6 +5,7 @@ gives the canvas as its CSS cursor. The core says where the movable things are (
 the build or without Chrome."""
 import functools
 import http.server
+import json
 import os
 import threading
 import time
@@ -36,7 +37,7 @@ PIXELS = """(function (pts) {
   var x = c.getContext('2d'); x.drawImage(cv, 0, 0);
   return pts.map(function (p) { var d = x.getImageData(p[0], p[1], 1, 1).data; return [d[0], d[1], d[2]]; });
 })(%s)"""
-DETAILS = ("low", "high", "extreme")
+DETAILS = ("low", "high")
 SENT = "window.__sent.filter(function (l) { return /^(MOVE|END)\\t/.test(l); })"
 
 GRIDWORDS = ("gridwords/1", 2, "BRD 15 15\nCTR 8 8\nPRM TW 1 1 8 1 15 1 1 8 15 8 1 15 8 15 15 15\nPRM DW 2 2 14 2 3 3 13 3 4 4 12 4 8 8 4 12 12 12 3 13\n"
@@ -97,13 +98,14 @@ class Input(unittest.TestCase):
         cls.httpd.shutdown()
 
     # ---- the page ----
-    def open_table(self, state, size=(1280, 800), touch=False, detail=None):
+    def open_table(self, state, size=(1280, 800), touch=False, detail=None, large=None):
         key, seats, body = state
         b = self.b
         ident = fakeserver.install(b, key, body, seats)
         b.call("Emulation.setTouchEmulationEnabled", enabled=touch)
         b.size(size[0], size[1], scale=1, mobile=touch)
-        b.open(self.url + ("?detail=" + detail if detail else ""))
+        query = [k + "=" + v for k, v in (("detail", detail), ("large", large)) if v]
+        b.open(self.url + ("?" + "&".join(query) if query else ""))
         self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
         self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10), "no sign-in form")
         time.sleep(0.5)
@@ -431,11 +433,12 @@ class Input(unittest.TestCase):
 
     def test_backgammon_checkers_are_drawn_on_their_points_at_every_detail(self):
         """The middle of each checker, as the page says where it is, has the checker's color on the screen: nothing is drawn over it
-        (the bar once covered the checkers on it at the lowest detail), and the places are the same at every detail."""
+        (the bar once covered the checkers on it at the lowest detail), and the places are the same at every detail, with large textures
+        on and off."""
         first = None
-        for detail in DETAILS:
-            with self.subTest(detail=detail):
-                self.open_backgammon(BACKGAMMON_FULL, size=(1288, 856), detail=detail)
+        for detail, large in [(d, l) for d in DETAILS for l in ("on", "off")]:
+            with self.subTest(detail=detail, large=large):
+                self.open_backgammon(BACKGAMMON_FULL, size=(1288, 856), detail=detail, large=large)
                 time.sleep(1.5)
                 found = spots(self.b.js(SPOTS))
                 checkers = [(k, v) for k, v in sorted(found.items()) if k.startswith("checker ")]
@@ -666,6 +669,53 @@ class Input(unittest.TestCase):
                 if label == "Message of the day":
                     self.tap(r[0] + r[2] / 2, r[1] + r[3] / 2) if touch else self.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
             self.area_when(mid, lambda a: a[1] is not None and a[1] > 500)
+
+    def test_settings_has_large_textures_checked_in_the_browser_and_keeps_what_the_player_chose(self):
+        """The browser starts with Large textures on. The player's own choice is kept, and it comes before the start."""
+        b = self.b
+        mirror = """(function () {
+          var m = document.getElementById('pn-mirror');
+          return m ? Array.prototype.map.call(m.children, function (e) { return [e.getAttribute('data-k'), e.getAttribute('aria-label') || e.textContent]; }) : [];
+        })()"""
+        press = """(function (l) {
+          var m = document.getElementById('pn-mirror');
+          var c = Array.prototype.filter.call(m ? m.children : [], function (e) { return (e.getAttribute('aria-label') || e.textContent) === l && e.tagName === 'BUTTON'; });
+          if (!c.length) return 0;
+          c[0].click();
+          return 1;
+        })(%s)"""
+
+        def wait_for(item):
+            end = time.time() + 10
+            while time.time() < end:
+                if item in b.js(mirror):
+                    return
+                time.sleep(0.2)
+            self.fail("the page has no %r: %s" % (item, b.js(mirror)))
+
+        def press_item(label):
+            end = time.time() + 10
+            while time.time() < end:
+                if b.js(press % json.dumps(label)):
+                    return
+                time.sleep(0.2)
+            self.fail("the page has no button %r" % label)
+
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
+        b.js("try { localStorage.clear(); } catch (e) { } true")
+        self.open_lobby((1000, 700))
+        press_item("Settings")
+        wait_for(["C", "Large textures"])
+        self.assertEqual(b.js("localStorage.getItem('pn-large')"), None, "nothing is kept until the player chooses")
+        press_item("Large textures")
+        wait_for(["c", "Large textures"])
+        press_item("Save")
+        self.assertTrue(b.wait("localStorage.getItem('pn-large') === 'off'", 10))
+        self.open_lobby((1000, 700))
+        press_item("Settings")
+        wait_for(["c", "Large textures"])
+        self.assertEqual(b.errors, [])
 
     def area(self, ident):
         """Where a scroll area is scrolled to and the most it can scroll, in points, and whether any area still moves."""

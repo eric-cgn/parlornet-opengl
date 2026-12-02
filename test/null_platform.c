@@ -66,8 +66,12 @@ void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror -
 int np_cursor;                 /* the shape the core last asked for */
 void pf_cursor(int shape) { np_cursor = shape; }
 int np_keep;                   /* 1: the platform says it keeps the picture from one frame to the next */
+char np_detail[16], np_large[16], np_stay[16];
 int pf_param(const char *name, char *out, int size) {
     if (!strcmp(name, "keep") && np_keep && size > 1) { strcpy(out, "1"); return 1; }
+    if (!strcmp(name, "detail") && np_detail[0] && (int)strlen(np_detail) < size) { strcpy(out, np_detail); return (int)strlen(np_detail); }
+    if (!strcmp(name, "large") && np_large[0] && (int)strlen(np_large) < size) { strcpy(out, np_large); return (int)strlen(np_large); }
+    if (!strcmp(name, "stay") && np_stay[0] && (int)strlen(np_stay) < size) { strcpy(out, np_stay); return (int)strlen(np_stay); }
     if (!strcmp(name, "classic") && np_classic[0] && (int)strlen(np_classic) < size) { strcpy(out, np_classic); return (int)strlen(np_classic); }
     if (!strcmp(name, "terms") && np_terms[0] && (int)strlen(np_terms) < size) { strcpy(out, np_terms); return (int)strlen(np_terms); }
     return -1;

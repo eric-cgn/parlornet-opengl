@@ -492,12 +492,33 @@ static int spot_of(const char *spots, const char *name, int *x, int *y) {
     }
     return 0;
 }
+/* the textures the whole screen holds, a Backgammon table with its lines and buttons, at each detail with and without large textures */
+static void app_textures(int saved) {
+    static const int DET[4] = {GX_LOW, GX_LOW, GX_HIGH, GX_HIGH};
+    long held[4];
+    int k, f;
+    for (k = 0; k < 4; k++) {
+        gx_set_large(0);
+        gx_set_detail(DET[k] == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+        pn_frame();
+        gx_set_detail(DET[k]);
+        gx_set_large(k & 1);
+        for (f = 0; f < 3; f++) pn_frame();
+        held[k] = gx_stats_last()->tex_bytes;
+    }
+    printf("a Backgammon table in the app, textures held: low %ld, low large %ld, high %ld, high large %ld\n", held[0], held[1], held[2], held[3]);
+    CHECK(held[1] > held[0] && held[3] > held[2]);
+    CHECK(held[1] <= 2L * 1024 * 1024 - 640L * 480 * 2);        /* the whole screen at Low with large textures fits the 2 MB card */
+    gx_set_large(0);
+    gx_set_detail(saved);
+    pn_frame();
+}
 static void backgammon_pieces(void) {
     static char first[4000], spots[4000];
     int detail, saved = A.detail;
     char name[40];
     bg_roll("P 1 -2 0 0 0 0 7 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 1\nB 1 1\nO 2 3\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM bar-19\nM 13-7\n");
-    for (detail = GX_LOW; detail <= GX_EXTREME; detail++) {
+    for (detail = GX_LOW; detail <= GX_HIGH; detail++) {
         const char *p;
         int px = 0, py = 0, qx = 0, qy = 0, bx = 0, by = 0, cy, pitch, seen = 0;
         gx_set_detail(detail);
@@ -526,6 +547,7 @@ static void backgammon_pieces(void) {
         }
         CHECK(seen >= 20 && gl_errors == 0);
     }
+    app_textures(saved);
     gx_set_detail(saved);
     pn_frame();
 }
@@ -1119,6 +1141,119 @@ static void server_started_over(void) {
     CHECK(gl_errors == 0);
 }
 
+/* Graphics detail has two steps, and Large textures is a switch of its own. Both are stored with the other settings. */
+static void settings_choices(void) {
+    char v[16];
+    while (pn_proto_waiting()) feed("OK\n");
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    settings_open();
+    pn_frame();
+    pn_frame();
+    CHECK(!press("Extreme"));
+    CHECK(press("Large textures") && press("Save"));
+    pn_frame();
+    CHECK(A.large && gx_large() == 1 && A.detail == GX_HIGH);
+    CHECK(pf_store_get("large", v, sizeof v) >= 0 && !strcmp(v, "on"));
+    /* the switch does not depend on the step */
+    settings_open();
+    pn_frame();
+    CHECK(press("Low") && press("Save"));
+    pn_frame();
+    CHECK(A.detail == GX_LOW && gx_detail() == GX_LOW && A.large && gx_large() == 1);
+    CHECK(pf_store_get("detail", v, sizeof v) >= 0 && !strcmp(v, "low"));
+    settings_open();
+    pn_frame();
+    CHECK(press("Large textures") && press("Save"));
+    pn_frame();
+    CHECK(!A.large && gx_large() == 0 && A.detail == GX_LOW);
+    CHECK(pf_store_get("large", v, sizeof v) >= 0 && !strcmp(v, "off"));
+    settings_open();
+    pn_frame();
+    CHECK(press("High") && press("Save"));
+    pn_frame();
+    CHECK(A.detail == GX_HIGH && pf_store_get("detail", v, sizeof v) >= 0 && !strcmp(v, "high"));
+    CHECK(gl_errors == 0);
+}
+
+/* The settings a device starts with: the player's own choice first, then what the platform suggests, then the core's. The old Extreme step loads as High. */
+static void settings_load(void) {
+    char v_stay[8];
+    int saved_feats = np_feats;
+    np_feats = 0;
+    /* nothing stored, nothing suggested */
+    pf_store_set("detail", 0); pf_store_set("large", 0); pf_store_set("stay", 0);
+    np_detail[0] = np_large[0] = np_stay[0] = 0;
+    pn_start();
+    CHECK(A.detail == GX_HIGH && gx_detail() == GX_HIGH && A.large == 0 && gx_large() == 0);
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 0);
+    /* Extreme, which an earlier version stored, is High, whatever the platform suggests */
+    pf_store_set("detail", "extreme");
+    pn_start();
+    CHECK(A.detail == GX_HIGH && gx_detail() == GX_HIGH);
+    strcpy(np_detail, "low");
+    pn_start();
+    CHECK(A.detail == GX_HIGH);
+    /* Low and High are kept as they were stored */
+    pf_store_set("detail", "low");
+    pn_start();
+    CHECK(A.detail == GX_LOW && gx_detail() == GX_LOW);
+    pf_store_set("detail", "high");
+    pn_start();
+    CHECK(A.detail == GX_HIGH);
+    /* nothing stored: the platform's suggestion, and Extreme from a platform is not a step any more */
+    pf_store_set("detail", 0);
+    pn_start();
+    CHECK(A.detail == GX_LOW);
+    strcpy(np_detail, "extreme");
+    pn_start();
+    CHECK(A.detail == GX_HIGH);
+    np_detail[0] = 0;
+    /* Large textures: stored on and off, and the platform's suggestion only until the player has chosen */
+    pf_store_set("large", "on");
+    pn_start();
+    CHECK(A.large == 1 && gx_large() == 1);
+    pf_store_set("large", "off");
+    strcpy(np_large, "on");
+    pn_start();
+    CHECK(A.large == 0 && gx_large() == 0);
+    pf_store_set("large", 0);
+    pn_start();
+    CHECK(A.large == 1 && gx_large() == 1);
+    np_large[0] = 0;
+    pn_start();
+    CHECK(A.large == 0);
+    /* Stay signed in is unchecked where the platform says nothing, checked where it says on, and the player's choice wins either way */
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 0);
+    strcpy(np_stay, "on");
+    pf_store_set("stay", 0);
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 1);
+    signin_stay(0);                                   /* the player clears it */
+    CHECK(pf_store_get("stay", v_stay, sizeof v_stay) >= 0 && !strcmp(v_stay, "off"));
+    pn_start();
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 0);
+    signin_stay(1);
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 1);
+    np_stay[0] = 0;
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 1);                     /* checked once, and kept where the platform says nothing */
+    signin_stay(0);
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 0);
+    /* the choice an old version stored, "on", is still on */
+    pf_store_set("stay", "on");
+    signin_show("", 0);
+    CHECK(signin_stay_is() == 1);
+    pf_store_set("stay", 0); pf_store_set("large", 0); pf_store_set("detail", 0);
+    np_feats = saved_feats;
+    pn_start();
+    CHECK(gl_errors == 0);
+}
+
 /* A table of a game Play has no board for: it says so, and reads none of its events */
 static void coming_soon(void) {
     CHECK(pn_proto_waiting() == 0);
@@ -1173,26 +1308,35 @@ static gx_stats scene_frames(int g, int w, int h, int n, int *ups) {
 }
 /* a game's board drawn at the detail, with the card's textures made anew: what the frame cost. The uploads of the frames are in gf_ups, and every upload's size in gl_up. */
 static int gf_ups[2];
-/* the detail, with every texture forgotten */
+/* the detail and Large textures, with every texture forgotten */
+static int want_large;
 static void fresh_detail(int detail) {
     gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+    gx_set_large(want_large);
     np_w = 64; np_h = 64; gx_begin(0); gx_end();
     gx_set_detail(detail);
 }
-static gx_stats game_frame(int g, int detail, int w, int h) {
+static gx_stats game_frame_l(int g, int detail, int large, int w, int h) {
+    gx_stats st;
+    want_large = large;
     fresh_detail(detail);
     gl_up_clear();
-    return scene_frames(g, w, h, 2, gf_ups);        /* the second frame, with everything made */
+    st = scene_frames(g, w, h, 2, gf_ups);        /* the second frame, with everything made */
+    want_large = 0;
+    return st;
 }
+static gx_stats game_frame(int g, int detail, int w, int h) { return game_frame_l(g, detail, 0, w, h); }
 static double cpu_ms(const gx_stats *s) { return ((double)s->lit * 100 + (double)(s->verts - s->lit) * 30) / 233000.0; }
 
 static void budgets(void) {
     int g;
     np_scale = 1;
     for (g = 0; g < 5; g++) {
-        gx_stats lo = game_frame(g, GX_LOW, 640, 480), hi = game_frame(g, GX_HIGH, 1024, 768), ex = game_frame(g, GX_EXTREME, 1024, 768);
+        gx_stats lo = game_frame(g, GX_LOW, 640, 480), hi = game_frame(g, GX_HIGH, 1024, 768);
+        gx_stats lol = game_frame_l(g, GX_LOW, 1, 640, 480), hil = game_frame_l(g, GX_HIGH, 1, 1024, 768);
         long tri_cap = g == 0 ? 20000 : 10000, vert_cap = g == 0 ? 60000 : 30000;
-        if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms, extreme %ld tris\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi), ex.tris);
+        printf("textures held: %s low %ld, low large %ld, high %ld, high large %ld bytes; sheets %d+%d, large %d+%d\n", VIEWS[g][0], lo.tex_bytes, lol.tex_bytes, hi.tex_bytes, hil.tex_bytes, lo.sheets_c, lo.sheets_t, lol.sheets_c, lol.sheets_t);
+        if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi));
         /* low: no lighting at all, at most 6,000 triangles and 100 calls for the whole screen (the board takes 5,000 and 40 of them),
          * the textures within 1 MB, and under half of what High draws */
         CHECK(lo.lit == 0);
@@ -1207,9 +1351,15 @@ static void budgets(void) {
         CHECK(hi.calls <= 300);
         CHECK(hi.tex_bytes <= 6L * 1024 * 1024);
         CHECK(cpu_ms(&hi) <= 30.0);
-        /* extreme: the full detail of the first release */
-        CHECK(ex.tris >= hi.tris && hi.tris >= lo.tris);
-        CHECK(g != 0 || (ex.tris > 30000 && ex.tris < 60000));
+        CHECK(hi.tris >= lo.tris);
+        /* large textures change the pictures and not the meshes. At High everything counted is the same. At Low the board is cut into more pieces,
+         * which are a few more rectangles and draw calls (at most 16 triangles and 6 calls), and the picture sheets that hold more are bound more often. */
+        CHECK(hil.tris == hi.tris && hil.verts == hi.verts && hil.calls == hi.calls && hil.lit == hi.lit);
+        CHECK(lol.lit == 0 && lol.tris >= lo.tris && lol.tris <= lo.tris + 16 && lol.verts <= lo.verts + 48 && lol.calls <= lo.calls + 6 && lol.calls <= 40);
+        CHECK(lol.tex_bytes >= lo.tex_bytes && hil.tex_bytes > hi.tex_bytes);
+        /* the textures of a board at Low with the switch on still fit what a 2 MB card has left after its 640 by 480 frame buffer at 16 bits */
+        CHECK(lol.tex_bytes <= 2L * 1024 * 1024 - 640L * 480 * 2);
+        CHECK(g == 4 || lol.tex_bytes > lo.tex_bytes);
     }
     CHECK(gl_errors == 0);
 }
@@ -1248,14 +1398,14 @@ static void texture_sizes(void) {
         {
             gx_stats hi = game_frame(g, GX_HIGH, 1024, 768);
             long hi_area = up_largest(&w, &h, 0);
-            gx_stats ex;
+            gx_stats hil;
             CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
-            ex = game_frame(g, GX_EXTREME, 1024, 768);
+            hil = game_frame_l(g, GX_HIGH, 1, 1024, 768);
             CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
             /* no picture at Low is larger than 256 by 256 or than High's largest, and the textures held at Low are fewer bytes than High's */
             CHECK(lo_area <= 256L * 256 && lo_area <= hi_area);
             CHECK(lo.tex_w <= 256 && lo.tex_h <= 256);
-            CHECK(lo.tex_bytes <= 1024 * 1024 && lo.tex_bytes <= hi.tex_bytes && hi.tex_bytes <= ex.tex_bytes);
+            CHECK(lo.tex_bytes <= 1024 * 1024 && lo.tex_bytes <= hi.tex_bytes && hi.tex_bytes <= hil.tex_bytes);
             CHECK(g == 4 || lo.tex_bytes < hi.tex_bytes);
         }
     }
@@ -1297,7 +1447,8 @@ static gx_stats tile_table(int detail, int w, int h) {
     return st;
 }
 static void tile_faces(void) {
-    gx_stats lo = tile_table(GX_LOW, 640, 480), hi;
+    gx_stats lo = tile_table(GX_LOW, 640, 480), hi, big;
+    long lo_small = lo.tex_bytes;
     int faces = up_count(40, 53);
     CHECK(faces >= 50 && up_count(32, 43) == 0);                /* 40 by 53, where they were 32 by 43: never smaller than the tile is drawn */
     CHECK(lo.tex_bytes <= 1024 * 1024);
@@ -1309,6 +1460,14 @@ static void tile_faces(void) {
     CHECK(lo.tex_bytes <= 1024 * 1024);
     hi = tile_table(GX_HIGH, 1024, 768);
     CHECK(lo.tex_bytes < hi.tex_bytes);
+    /* with large textures the faces are 50 by 67, where they were 40 by 53, and the table still fits the 2 MB card */
+    want_large = 1;
+    big = tile_table(GX_LOW, 640, 480);
+    CHECK(up_count(50, 67) >= 50 && big.tex_bytes > lo_small && big.tex_bytes <= 2L * 1024 * 1024 - 640L * 480 * 2);
+    printf("a table of 54 tiles at Low: %ld bytes, with large textures %ld\n", lo_small, big.tex_bytes);
+    big = tile_table(GX_LOW, 1024, 768);
+    CHECK(big.tex_bytes <= 2L * 1024 * 1024 - 640L * 480 * 2);
+    want_large = 0;
     CHECK(gl_errors == 0);
 }
 
@@ -1316,15 +1475,22 @@ static void tile_faces(void) {
  * is drawn from the first frame (from a texture of its own when the sheets are full), and from the third frame nothing is uploaded. */
 static void tables_in_turn(void) {
     static const int order[10] = {1, 0, 2, 3, 4, 1, 0, 1, 2, 0};
-    int k, ups[4];
+    int k, large, ups[4];
     np_scale = 1;
-    fresh_detail(GX_LOW);
-    for (k = 0; k < 10; k++) {
-        gx_stats st = scene_frames(order[k], 640, 480, 4, ups);
-        CHECK(st.calls > 0 && st.tris > 0);
-        CHECK(ups[3] == 0 && ups[2] == 0);
-        CHECK(st.tex_bytes <= 2 * 1024 * 1024);
+    for (large = 0; large < 2; large++) {
+        long most = 0;
+        want_large = large;
+        fresh_detail(GX_LOW);
+        for (k = 0; k < 10; k++) {
+            gx_stats st = scene_frames(order[k], 640, 480, 4, ups);
+            CHECK(st.calls > 0 && st.tris > 0);
+            CHECK(ups[3] == 0 && ups[2] == 0);
+            CHECK(st.tex_bytes <= 2 * 1024 * 1024);
+            if (st.tex_bytes > most) most = st.tex_bytes;
+        }
+        printf("tables in turn at Low%s: the most textures held %ld bytes\n", large ? " with large textures" : "", most);
     }
+    want_large = 0;
     CHECK(gl_misaligned == 0 && gl_errors == 0);
 }
 
@@ -1335,7 +1501,7 @@ static void detail_change(void) {
     gx_set_detail(GX_HIGH);
     scene_frames(1, 1024, 768, 2, ups);
     for (k = 0; k < 3; k++) {
-        static const int steps[3] = {GX_LOW, GX_EXTREME, GX_LOW};
+        static const int steps[3] = {GX_LOW, GX_HIGH, GX_LOW};
         gx_set_detail(steps[k]);
         scene_frames(1, k == 1 ? 1024 : 640, k == 1 ? 768 : 480, 3, ups);
         CHECK(ups[0] > 0 && ups[1] == 0 && ups[2] == 0);
@@ -1387,7 +1553,7 @@ static void card_limits(void) {
     int i;
     gl_max_texture = 256;
     gx_reread_limits();
-    st = game_frame(1, GX_EXTREME, 1024, 768);
+    st = game_frame_l(1, GX_HIGH, 1, 1024, 768);
     CHECK(st.tris > 0 && st.tex_w <= 256 && st.tex_h <= 256);
     /* the lowest detail on a card of 256 and one of 128: the sheets and the board's pieces are made no larger, and a board and a table of discs are drawn */
     for (i = 0; i < 2; i++) {
@@ -1402,7 +1568,7 @@ static void card_limits(void) {
     }
     gl_max_texture = 1024; gl_oom_above = 70000; gl_oom_count = 0;
     gx_reread_limits();
-    st = game_frame(1, GX_EXTREME, 1024, 768);
+    st = game_frame_l(1, GX_HIGH, 1, 1024, 768);
     CHECK(gl_oom_count > 0 && st.tris > 0 && st.calls > 0);
     CHECK(st.tex_w * st.tex_h <= 70000 || st.tex_w * st.tex_h <= 1024 * 1024);
     gl_oom_above = 0;
@@ -1491,7 +1657,7 @@ static void slow_frames(void) {
     CHECK(!app_modal_open());
     shown = 0;
     (void)shown;
-    A.detail = GX_EXTREME;
+    A.detail = GX_HIGH;
     CHECK(gl_errors == 0);
 }
 
@@ -1659,6 +1825,7 @@ int main(void) {
     chat_follows();
     chat_modes();
     safety();
+    settings_choices();
     invitation_mail();
     server_started_over();
     stack_numbers();
@@ -1673,6 +1840,7 @@ int main(void) {
     dirty_rectangles();
     card_limits();
     kept_key();
+    settings_load();
     field_behind_a_window();
     readout_in_the_corner();
     full_screen_and_the_table();

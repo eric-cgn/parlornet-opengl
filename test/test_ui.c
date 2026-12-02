@@ -194,14 +194,16 @@ static void test_cursor_and_bar(void) {
  * of an odd width would go wrong. A string is uploaded once. */
 static void test_text_rows(void) {
     static const char *words[] = {"a", "ab", "abc", "Roll", "Double", "Resign", "Your move", "x", "Waiting for the other player", "7", "Hello there", "ParlorNet Play"};
-    static const int details[3] = {GX_LOW, GX_HIGH, GX_EXTREME};
+    static const int details[3] = {GX_LOW, GX_HIGH, GX_HIGH};     /* the third is High with large textures */
     int d, k, f, i;
     np_w = 640; np_h = 480; np_scale = 1;
     for (d = 0; d < 3; d++) {
         int again = 0, sheets = 0;
+        gx_set_large(0);
         gx_set_detail(details[d] == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
         gx_begin(0); gx_end();
         gx_set_detail(details[d]);
+        gx_set_large(d == 2);
         gl_up_clear();
         for (f = 0; f < 3; f++) {
             int before = gl_up_total;

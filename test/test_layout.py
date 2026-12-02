@@ -299,12 +299,12 @@ class Layout(unittest.TestCase):
 
     def test_the_layout_is_the_same_at_every_graphics_detail(self):
         """The graphics detail changes how the board is drawn and nothing else: the boxes of the table, the buttons and the
-        outline of the board are the same at the lowest, the high and the highest detail, at a phone's size and at the
+        outline of the board are the same at the lowest and the high detail, at a phone's size and at the
         sizes of a window."""
         sizes = ((True, [(390, 844), (844, 390)]), (False, [(1288, 856), (1024, 768), (1440, 900)]))
         for name, key, seats, body in STATES:
             texts = {}
-            for detail in ("low", "high", "extreme"):
+            for detail in ("low", "high"):
                 self.open_table(key, seats, body, detail)
                 for mobile, group in sizes:
                     for w, h in group:

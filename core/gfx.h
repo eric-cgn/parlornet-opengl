@@ -91,10 +91,15 @@ void gx_die_face(int n, float spin, float *q);
 void gx_quat(float ax, float ay, float az, float angle, float *q);
 void gx_qmul(const float *a, const float *b, float *o);
 
-/* the graphics detail, one of GX_LOW, GX_HIGH and GX_EXTREME (docs/platform.md says what each is for). It sets how many segments the rounded shapes and the lit meshes have, how large
- * the painted textures are, and how many sizes of glyph atlas are made. A change takes effect from the next frame. */
-enum { GX_LOW = 0, GX_HIGH, GX_EXTREME };
+/* the graphics detail, one of GX_LOW and GX_HIGH (docs/platform.md says what each is for). It sets how many segments the rounded shapes and the lit meshes have, how the textures are
+ * laid out, and how many sizes of glyph atlas are made. A change takes effect from the next frame. */
+enum { GX_LOW = 0, GX_HIGH };
 void gx_set_detail(int level);
+/* Large textures, on or off, apart from the detail: bigger pictures in the same shapes, with the same number of triangles. At Low the pictures are a quarter wider
+ * and taller. At High they are held at 32 bits, a die's faces are twice as wide and as high, and the glyph atlases keep 8 bits of coverage. A change takes
+ * effect from the next frame. */
+void gx_set_large(int on);
+int gx_large(void);
 /* the screen's picture is no longer what the core drew (the window was uncovered, say): the next frame is drawn whole */
 void gx_invalidate(void);
 /* the card or its drawing context changed (a new window, a test): ask it for its largest texture again, and make every texture and mesh anew */

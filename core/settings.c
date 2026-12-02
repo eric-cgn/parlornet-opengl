@@ -17,7 +17,7 @@ static const char *KIND_TEXT[3] = {"It's my turn", "A game I'm in ends", "Someon
 
 static struct {
     int up, help, gen;
-    int sound, motion, left, detail, autoturn;
+    int sound, motion, left, detail, large, autoturn;
     unsigned base[2][PAL_ELEMENTS];
     int edit[2];                /* the element whose color is being set, or -1 */
     int hue, sat, val;
@@ -99,7 +99,7 @@ void settings_open(void) {
     char line[24];
     T.gen++;
     T.up = 1; T.help = 0;
-    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left; T.detail = A.detail; T.autoturn = A.auto_turn;
+    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left; T.detail = A.detail; T.large = A.large; T.autoturn = A.auto_turn;
     pal_base(PAL_GW, T.base[PAL_GW]); pal_base(PAL_RT, T.base[PAL_RT]);
     T.edit[0] = T.edit[1] = -1;
     T.msg[0] = 0; T.push_msg[0] = 0; T.kinds_known = 0;
@@ -125,7 +125,8 @@ static void save(void) {
     int fam;
     A.sound = T.sound; A.less_motion = T.motion; A.auto_turn = T.autoturn;
     pf_store_set("autoturn", A.auto_turn ? "on" : "off");
-    if (T.detail != A.detail) { A.detail = T.detail; gx_set_detail(A.detail); pf_store_set("detail", A.detail == GX_LOW ? "low" : A.detail == GX_HIGH ? "high" : "extreme"); }
+    if (T.detail != A.detail) { A.detail = T.detail; gx_set_detail(A.detail); pf_store_set("detail", A.detail == GX_LOW ? "low" : "high"); }
+    if (T.large != A.large) { A.large = T.large; gx_set_large(A.large); pf_store_set("large", A.large ? "on" : "off"); }
     pf_store_set("sound", A.sound ? "on" : "off");
     pf_store_set("motion", A.less_motion ? "less" : "more");
     if (A.me[0]) {
@@ -340,13 +341,16 @@ void settings_draw(void) {
     gx_text("Graphics detail", x, y + 12 * s, 15 * s, 400, UI_INK, 1, GX_LEFT);
     y += 26 * s;
     {
-        static const char *NAMES[3] = {"Low", "High", "Extreme"};
+        static const char *NAMES[2] = {"Low", "High"};
         int k;
-        for (k = 0; k < 3; k++)
+        for (k = 0; k < 2; k++)
             if (ui_button(ui_id("setd", k), x + k * 108 * s, y, 100 * s, 38 * s, NAMES[k], T.detail == k ? UI_ON : UI_PLAIN, 1)) T.detail = k;
     }
     y += 46 * s;
-    y += ui_para("Low is for old computers with very little video memory. High suits most computers from about 1999 on. Extreme draws the most and is best on a newer one.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 14 * s;
+    y += ui_para("Low is for old computers with very little video memory. High suits most computers from about 1999 on.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 8 * s;
+    if (ui_check(ui_id("set", 21), x, y, iw, "Large textures", T.large)) T.large = !T.large;
+    y += 38 * s;
+    y += ui_para("Large textures make the pictures sharper and use more video memory. They work with Low or High, and the shapes stay the same.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 14 * s;
     if (A.me[0] && pf_has(PF_PUSH)) {
         const char *st = T.push_state == 2 ? "Notifications are on for this device." :
                          T.push_state == 1 ? "Notifications are off for this device." :

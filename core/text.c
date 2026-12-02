@@ -10,7 +10,7 @@ static const int SIZES[] = {9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 2
 #define NSIZES ((int)(sizeof SIZES / sizeof SIZES[0]))
 static const int SIZES_LOW[] = {10, 11, 12, 13, 14, 16, 18, 20, 24, 32};
 #define NLOW ((int)(sizeof SIZES_LOW / sizeof SIZES_LOW[0]))
-static int detail = 2;
+static int detail = 1, wide;        /* wide: large textures at high detail, which keep 8 bits of coverage in an RGBA texture */
 static const unsigned EXTRA[TX_EXTRA] = {0x2026, 0x2013, 0x2022, 0x00D7, 0x2212, 0x2713, 0x25B6, 0x2605, 0x25C0, 0x25BC,
                                          0x25B2, 0x00B0, 0x00B7};
 #define ATLASES 40
@@ -19,7 +19,7 @@ static int natlases;
 
 static int test_font;
 
-void tx_set_detail(int level) { if (level != detail) { detail = level; tx_reset(); } }
+void tx_set_detail(int level, int large) { int w = level == 1 && large; if (level != detail || w != wide) { detail = level; wide = w; tx_reset(); } }
 static int nmetrics_reset(void);
 void tx_test_font(int on) { if (on != test_font) { tx_reset(); test_font = on; nmetrics_reset(); } }
 
@@ -76,7 +76,7 @@ static tx_atlas *make(int px, int face, int weight) {
     free(raw);
     rows = Y + cell + 2;
     a->px = px; a->weight = weight; a->face = face; a->w = aw; a->h = pot(rows); a->cell_h = cell; a->mask = mask;
-    if (detail == 1) {
+    if (detail == 1 && !wide) {
         /* high detail: the texture is the coverage alone, in the card's 4 bits (GL_ALPHA4), which GL modulates the vertex color by */
         glGenTextures(1, &a->tex);
         glBindTexture(GL_TEXTURE_2D, a->tex);
@@ -85,8 +85,8 @@ static tx_atlas *make(int px, int face, int weight) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    } else if (detail == 2) {
-        /* extreme: white, with the coverage as its alpha, at 8 bits. (At the lowest detail the glyphs are drawn from a shared sheet of
+    } else if (wide) {
+        /* large textures: white, with the coverage as its alpha, at 8 bits. (At the lowest detail the glyphs are drawn from a shared sheet of
          * strings that gfx.c builds from the coverage image, and no texture is made.) */
         unsigned char *rgba = (unsigned char *)malloc((size_t)a->w * a->h * 4);
         int k;
@@ -118,7 +118,7 @@ void tx_largest(int *w, int *h) {
 long tx_bytes(void) {
     long n = 0;
     int i;
-    for (i = 0; i < natlases; i++) if (atlases[i]->tex) n += detail == 2 ? (long)atlases[i]->w * atlases[i]->h * 4 : (long)atlases[i]->w * atlases[i]->h / 2;
+    for (i = 0; i < natlases; i++) if (atlases[i]->tex) n += wide ? (long)atlases[i]->w * atlases[i]->h * 4 : (long)atlases[i]->w * atlases[i]->h / 2;
     return n;
 }
 
