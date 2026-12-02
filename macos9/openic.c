@@ -61,19 +61,23 @@ static int start(ic_inst *inst) {
     return 1;
 }
 
-/* Whether the player has a default browser: the preference named Helper, a yen sign and "http" holds the program, an ICAppSpec that is a creator
- * code and a name. Nothing is started. */
-static int ic_found(void) {
-    ic_inst inst;
+/* Whether the player has a default browser. The preferences named Helper, a yen sign and "http" or "https" hold the program
+ * for that kind of address, as an ICAppSpec, which is a creator code and a name. Either one counts, and ICLaunchURL looks at the
+ * one for the address it is given. Nothing is started. */
+static int has_helper(ic_inst inst, const unsigned char *key) {
     unsigned char spec[96];
     long attr = 0, size = sizeof spec, creator;
+    if (ICGetPref_(inst, key, &attr, spec, &size) || size < 4) return 0;
+    creator = ((long)spec[0] << 24) | ((long)spec[1] << 16) | ((long)spec[2] << 8) | spec[3];
+    return creator != 0 && creator != 0x3F3F3F3FL;
+}
+
+static int ic_found(void) {
+    ic_inst inst;
     int ok = 0;
     if (!start(&inst)) return 0;
     if (!ICBegin_(inst, IC_READ_ONLY)) {
-        if (!ICGetPref_(inst, "\pHelper\245http", &attr, spec, &size) && size >= 4) {
-            creator = ((long)spec[0] << 24) | ((long)spec[1] << 16) | ((long)spec[2] << 8) | spec[3];
-            ok = creator != 0 && creator != 0x3F3F3F3FL;
-        }
+        ok = has_helper(inst, "\pHelper\245http") || has_helper(inst, "\pHelper\245https");
         ICEnd_(inst);
     }
     ICStop_(inst);
