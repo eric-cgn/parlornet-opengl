@@ -62,6 +62,15 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def ui_id(name, n):
+    """The core's id for a widget (ui_id in core/ui.c)."""
+    h = 2166136261
+    for c in name.encode():
+        h = ((h ^ c) * 16777619) & 0xFFFFFFFF
+    h = ((h ^ n) * 16777619) & 0xFFFFFFFF
+    return (h & 0x3FFFFFFF) | 1
+
+
 def spots(text):
     """The page's report of where things are: {name: (x, y)}, with the numbers of the name kept in it."""
     out = {}
@@ -485,6 +494,7 @@ class Input(unittest.TestCase):
 
     def test_backgammon_a_key_stops_the_automatic_roll(self):
         self.open_table(BACKGAMMON_ROLL)
+        self.where("point 20")
         self.escape()
         time.sleep(7)
         self.assertEqual(len(self.b.js(SENT)), 0)
@@ -623,6 +633,194 @@ class Input(unittest.TestCase):
         self.up(385, top + 120)
         after = self.bar_rows(390, 420)
         self.assertTrue(after and after[0] > top + 40, "the bar moved down with the pointer: %s then %s" % (rows, after))
+
+    # ---- scrolling with momentum ----
+    def open_lobby(self, size, touch=False, motd=None):
+        """The lobby of the page, signed in as ann, with a message of the day when there are lines for it."""
+        b = self.b
+        key, seats, body = REVERSI
+        ident = fakeserver.install(b, key, body, seats, motd)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=touch)
+        b.size(size[0], size[1], scale=1, mobile=touch)
+        if motd:
+            # a message of the day that a page closed is not shown again to the same browser: start from a browser that has seen none
+            b.open(self.url)
+            self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
+            b.js("try { localStorage.clear(); } catch (e) { } true")
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_spots && document.getElementById('pn').width > 0"))
+        mid = ui_id("motd", 1)
+        if motd:
+            # the message of the day comes up first, over the sign-in: it is closed, and opened again from the lobby's bar
+            self.area_when(mid, lambda a: a[1] is not None, 15)
+            self.escape()
+            time.sleep(0.3)
+        self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10))
+        time.sleep(0.5)
+        self.assertTrue(b.wait(CRED % ('null', '"Swordfish 1997"'), 10))
+        self.assertTrue(b.wait("(document.getElementById('pn').getAttribute('aria-label') || '').indexOf('lobby') >= 0", 10), "no lobby")
+        fakeserver.remove(b, ident)
+        self.assertTrue(b.wait("document.getElementById('pn').width === %d" % size[0], 10))
+        if motd:
+            for kind, r, label in self.widgets("Message of the day"):
+                if label == "Message of the day":
+                    self.tap(r[0] + r[2] / 2, r[1] + r[3] / 2) if touch else self.click(r[0] + r[2] / 2, r[1] + r[3] / 2)
+            self.area_when(mid, lambda a: a[1] is not None and a[1] > 500)
+
+    def area(self, ident):
+        """Where a scroll area is scrolled to and the most it can scroll, in points, and whether any area still moves."""
+        found = spots(self.b.js(SPOTS))
+        y, mx = found.get("scroll %d" % ident, (None, None))
+        return (None if y is None else y / 10.0), (None if mx is None else mx / 10.0), bool(found.get("scrolls moving", (0, 0))[0])
+
+    def area_when(self, ident, test, secs=10):
+        end = time.time() + secs
+        got = None
+        while time.time() < end:
+            got = self.area(ident)
+            if got[0] is not None and test(got):
+                return got
+            time.sleep(0.05)
+        self.fail("the scroll area did not get there: %s" % (got,))
+
+    def swipe(self, x, y0, y1, steps=10, gap=0.012):
+        """A finger down at y0, drawn to y1 in steps, and lifted without a pause."""
+        call = self.b.call
+        call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y0}])
+        for i in range(1, steps + 1):
+            time.sleep(gap)
+            call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y0 + (y1 - y0) * i / steps}])
+        call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+
+    def record(self, ident, on):
+        """A recorder in the page that reads the scroll area in every frame the browser draws: [time in ms, place, moving]."""
+        if on:
+            self.b.js("""(function () {
+              window.__tr = []; window.__rec = true;
+              var p = Module._malloc(16000);
+              (function loop(t) {
+                if (!window.__rec) { Module._free(p); return; }
+                Module._pn_spots(p, 16000);
+                var s = Module.UTF8ToString(p), m = new RegExp('scroll %d (-?\\\\d+)').exec(s), g = /scrolls moving (\\d)/.exec(s);
+                window.__tr.push([t, m ? +m[1] / 10 : null, g ? +g[1] : 0]);
+                requestAnimationFrame(loop);
+              })(0);
+              return true;
+            })()""" % ident)
+            return None
+        self.b.js("window.__rec = false; true")
+        time.sleep(0.2)
+        return self.b.js("window.__tr")
+
+    MOTD = ["    line %d of a long message of the day, in columns" % i for i in range(1, 121)]
+
+    def test_a_fling_goes_on_after_the_finger_lets_go_and_slows_to_a_stop(self):
+        self.open_lobby((390, 700), touch=True, motd=self.MOTD)
+        mid = ui_id("motd", 1)
+        self.area_when(mid, lambda a: a[1] > 500)
+        self.record(mid, True)
+        self.swipe(195, 410, 260)
+        self.area_when(mid, lambda a: not a[2])
+        trace = self.record(mid, False)
+        # the frames drawn from the first one that moved to the last: the content keeps moving after the release, slows down, and stops
+        ys = [t[1] for t in trace if t[1] is not None]
+        first = next(i for i, y in enumerate(ys) if y > 0)
+        ys = ys[first:]
+        t0 = trace[first][0]
+        moved = [(round(t[0] - t0), t[1]) for t in trace[first:] if t[1] is not None]
+        print("\nthe message of the day after a swipe (frame time in ms, place in points)")
+        print("  " + "  ".join("%d:%.1f" % m for m in moved[::max(1, len(moved) // 36)]))
+        # the last frame may sit up to half a point back, where the content comes to rest on a whole point
+        back = [(a, b) for a, b in zip(ys[:-1], ys[1:-1]) if b < a]
+        self.assertFalse(back, "the content only goes forward: %s" % back[:5])
+        end = ys[-1]
+        self.assertTrue(end > 100, "it went somewhere: %s" % end)
+        self.assertTrue(abs(ys[-1] - ys[-2]) <= 0.5, "it came to rest by itself: %s" % ys[-3:])
+        # the way it went in each third of the time it moved gets shorter
+        n = len(ys)
+        thirds = [ys[n // 3] - ys[0], ys[2 * n // 3] - ys[n // 3], ys[-1] - ys[2 * n // 3]]
+        self.assertTrue(thirds[0] > thirds[1] > thirds[2] or thirds[2] == 0, "it slows down: %s" % thirds)
+        # the release was not the end of it: a good part of the way was after the finger lifted
+        self.assertTrue(len(ys) > 15, "frames were drawn after the release: %d" % len(ys))
+        self.assertFalse(self.area(mid)[2])
+        # at rest the scrolling asks for no frames: the page draws about a frame a second for its clock and polling, and sixty while content moves
+        before = self.b.js("window.__frames")
+        time.sleep(1.5)
+        self.assertTrue(self.b.js("window.__frames") - before <= 3, "frames while idle: %d" % (self.b.js("window.__frames") - before))
+        self.assertTrue(len(trace) > 25, "frames while moving: %d" % len(trace))
+        self.assertEqual(self.b.errors, [])
+
+    def test_a_touch_on_moving_content_stops_it(self):
+        self.open_lobby((390, 700), touch=True, motd=self.MOTD)
+        mid = ui_id("motd", 1)
+        self.area_when(mid, lambda a: a[1] > 500)
+        self.swipe(195, 410, 260)
+        self.area_when(mid, lambda a: a[2])
+        self.b.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": 195, "y": 400}])
+        time.sleep(0.15)
+        at = self.area(mid)
+        self.assertFalse(at[2], "the touch stopped it")
+        time.sleep(0.5)
+        self.assertEqual(self.area(mid)[0], at[0], "and it stays there")
+        self.b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+
+    def test_the_wheel_moves_a_page_in_eased_steps(self):
+        self.open_lobby((900, 700), motd=self.MOTD)
+        mid = ui_id("motd", 1)
+        self.area_when(mid, lambda a: a[1] > 500)
+        self.record(mid, True)
+        self.b.call("Input.dispatchMouseEvent", type="mouseWheel", x=450, y=350, deltaX=0, deltaY=100)
+        time.sleep(0.8)
+        trace = self.record(mid, False)
+        ys = [t[1] for t in trace if t[1] is not None]
+        between = sorted(set(y for y in ys if 0 < y < 100))
+        self.assertTrue(len(between) >= 3, "the step is drawn in between: %s" % ys)
+        self.assertEqual(ys[-1], 100)
+        self.assertEqual(self.b.errors, [])
+
+    def test_the_talk_follows_new_lines_and_leaves_a_log_that_was_scrolled_up(self):
+        self.open_table(REVERSI, size=(390, 700), touch=True)
+        b = self.b
+        for i in range(30):
+            b.js("__chat('line %d said a little while ago, and it is long enough to wrap on a narrow screen')" % (i + 1))
+        self.assertTrue(b.wait("window.__sent.filter(function (l) { return l.indexOf('EVENTS') === 0; }).length > 3", 10))
+        chat = None
+        for kind, r, label in self.widgets():
+            if label.startswith("Table talk"):
+                chat = r
+        self.assertTrue(chat, "a chat button")
+        self.tap(chat[0] + chat[2] / 2, chat[1] + chat[3] / 2)
+        cid = ui_id("chat", 3)
+        got = self.area_when(cid, lambda a: a[1] > 200 and abs(a[0] - a[1]) < 0.5)
+        # a line that comes in while the log is open scrolls into view
+        b.js("__chat('the newest line')")
+        end = time.time() + 10
+        grown = got
+        while time.time() < end:
+            grown = self.area(cid)
+            if grown[1] > got[1] + 5 and abs(grown[0] - grown[1]) < 0.5:
+                break
+            time.sleep(0.1)
+        self.assertTrue(grown[1] > got[1] + 5 and abs(grown[0] - grown[1]) < 0.5, "the log follows its end: %s then %s" % (got, grown))
+        # the player scrolls back to read, and a new line leaves the log where it is
+        self.swipe(195, 250, 480)
+        up = self.area_when(cid, lambda a: not a[2])
+        self.assertTrue(up[0] < up[1] - 100, "scrolled up: %s" % (up,))
+        b.js("__chat('another line, said while the player reads')")
+        self.area_when(cid, lambda a: a[1] > up[1] + 5)
+        time.sleep(1.0)
+        later = self.area(cid)
+        self.assertEqual(later[0], up[0], "the log stayed where the player left it")
+        labels = [label for kind, r, label in self.widgets()]
+        self.assertTrue(any(label.startswith("New messages") for label in labels), "a mark says so: %s" % labels)
+        # the mark takes the log to the end
+        for kind, r, label in self.widgets():
+            if label.startswith("New messages"):
+                self.tap(r[0] + r[2] / 2, r[1] + r[3] / 2)
+        self.area_when(cid, lambda a: abs(a[0] - a[1]) < 0.5)
+        time.sleep(0.3)
+        self.assertFalse(any(label.startswith("New messages") for kind, r, label in self.widgets()), "the mark is gone")
+        self.assertEqual(self.b.errors, [])
 
 
 if __name__ == "__main__":

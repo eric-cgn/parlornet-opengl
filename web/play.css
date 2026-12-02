@@ -17,3 +17,8 @@ html, body { margin: 0; height: 100%; background: #14171b; overflow: hidden; }
 .pn-cred button { opacity: 0; cursor: pointer; }
 .pn-cred .pn-cred-hidden { left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 .pn-cred input:focus-visible { outline: 3px solid #ffd27a; outline-offset: 0; border-radius: 9px; }
+/* Stay signed in: the check box is the whole rectangle the canvas draws it in, with its label inside, and the canvas draws how it looks */
+.pn-cred .pn-cred-stay { position: fixed; z-index: 2; margin: 0; display: block; cursor: pointer; box-sizing: border-box; }
+.pn-cred .pn-cred-stay input { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.pn-cred .pn-cred-stay span { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; color: transparent; font-size: 16px; pointer-events: none; border-radius: 9px; }
+.pn-cred .pn-cred-stay input:focus-visible + span { outline: 3px solid #ffd27a; }

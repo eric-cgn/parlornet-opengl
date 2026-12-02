@@ -71,6 +71,12 @@ static void feed_board(int tid, int seq, const char *body, const char *final) {
     s_fmt(rest, sizeof rest, "%s%s", body, final);
     feed(rest);
 }
+/* frames at 60 a second until the scroll areas are still: the keys and the wheel move them in eased steps */
+static void settle_frames(void) {
+    int i;
+    for (i = 0; i < 400 && (i < 2 || ui_scroll_moving()); i++) { np_now += 16.7; pn_frame(); }
+}
+
 static int sent(const char *line) { int i; for (i = 0; i < np_nsent; i++) if (!strcmp(np_sent[i], line)) return i + 1; return 0; }
 
 static void strings(void) {
@@ -876,6 +882,90 @@ static void opponent_turn(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The table talk shows its newest line when it opens and when a line comes in, and leaves a log alone that the player scrolled up to
+ * read, with a mark that says more has come in. */
+static int chat_seq = 21;
+static void chat_lines(int n) {
+    char l[100];
+    int i;
+    while (pn_proto_waiting()) feed("OK\n");
+    np_nsent = 0;
+    np_now += 1000;
+    pn_timer(T_POLL);
+    for (i = 0; i < n; i++) {
+        chat_seq++;
+        s_fmt(l, sizeof l, "EVENT 9 %d CHAT 0 line number %d, said a little while ago\n", chat_seq, chat_seq);
+        feed(l);
+    }
+    s_fmt(l, sizeof l, "OK %d\n", chat_seq);
+    feed(l);
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 5000;
+    pn_frame();
+    pn_frame();
+}
+static void chat_follows(void) {
+    float y, max, h, was;
+    int id = ui_id("chat", 3);
+    np_w = 800; np_h = 700; np_scale = 1;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    chat_lines(40);
+    CHECK(press("Table talk, new messages") || press("Table talk"));
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(max > 200 && y == max);                                   /* it opens at the newest line */
+    /* a line that comes in while it is open scrolls into view */
+    chat_lines(3);
+    settle_frames();
+    was = max;
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(max > was && y == max);
+    /* the player reads further up: new lines leave it where it is, and the mark says so */
+    ui_wheel(400, 300, 0, -200);
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y > 0 && y < max - 100);
+    was = y;
+    chat_lines(2);
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == was && strstr(np_mirror, "New messages, press to go to the latest") != 0);
+    /* the mark takes it to the end */
+    CHECK(press("New messages, press to go to the latest"));
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == max && !strstr(np_mirror, "New messages, press"));
+    /* the log is a fresh one each time the window opens, however far up it was left */
+    ui_wheel(400, 300, 0, -300);
+    settle_frames();
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    chat_lines(1);
+    pn_frame();
+    CHECK(press("Table talk, new messages") || press("Table talk"));
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == max);
+    /* what the player says comes into view too, from far up the log */
+    ui_wheel(400, 300, 0, -300);
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y < max - 100);
+    np_nsent = 0;
+    CHECK(press("Say something"));
+    pn_text("hello again", 11);
+    pn_key(PN_K_ENTER, 0, 1);
+    chat_lines(1);
+    settle_frames();
+    ui_scroll_info(id, &y, &max, &h);
+    CHECK(y == max);
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    pn_key(PN_K_ESC, 0, 0);
+    pn_frame();
+    CHECK(gl_errors == 0);
+}
+
 /* What players may say: in preset mode the chat offers the server's phrases and no typing, and says one by its
  * number. With chat off there is no chat button. The mode is asked for again at every table. */
 static void chat_modes(void) {
@@ -1014,11 +1104,13 @@ static void safety(void) {
 
 /* A table's number that is after the server's newest event (the server started over): the table opens again from the start. */
 static void server_started_over(void) {
+    char l[64];
     while (pn_proto_waiting()) feed("OK\n");
     np_nsent = 0;
     np_now += 1000;
     pn_timer(T_POLL);
-    CHECK(sent("EVENTS\t9\t21\tkinds=*\tflags=MC"));
+    s_fmt(l, sizeof l, "EVENTS\t9\t%d\tkinds=*\tflags=MC", chat_seq);
+    CHECK(sent(l));
     feed("ERROR RANGE 21 is after the last event\n");
     CHECK(sent("LIST\ttable=9") && sent("CHATMODE"));
     feed("TABLE 9 backgammon/1 standard 2/2 playing ann,bot turn=86400 bot=1\nOK\n");
@@ -1438,27 +1530,27 @@ static void motd_window(void) {
     }
     /* the keys, the wheel and a drag scroll it, and the last line comes into view */
     pn_key(PN_K_DOWN, 0, 0);
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &y, &max, &h);
     CHECK(y > 0 && y < 20);
     pn_key(PN_K_PGDN, 0, 0);
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &w1, &max, &h);
     CHECK(w1 > y + h / 2);
     pn_key(PN_K_PGUP, 0, 0);
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &w0, &max, &h);
     CHECK(w0 < w1);
     CHECK(ui_wheel(400, 300, 0, 50));
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &w0, &max, &h);
     CHECK(w0 > 0);
     pn_key(PN_K_END, 0, 0);
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &y, &max, &h);
     CHECK(y == max && y + h >= 100 * (13 * 1.4f) - 1);              /* the last line is in view */
     pn_key(PN_K_HOME, 0, 0);
-    pn_frame();
+    settle_frames();
     ui_scroll_info(id, &y, &max, &h);
     CHECK(y == 0);
     /* a screen reader reaches the area, with the message as its label, and then the OK button */
@@ -1564,6 +1656,7 @@ int main(void) {
     table_fills_while_opening();
     lost_lines();
     opponent_turn();
+    chat_follows();
     chat_modes();
     safety();
     invitation_mail();

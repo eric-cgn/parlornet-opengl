@@ -6,20 +6,12 @@ build (tools/build.sh), without Chrome, or with a Python older than 3.13, which 
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 import unittest
-import urllib.request
 
-from browser import Browser, find_chrome, free_port
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WEB = os.path.join(ROOT, "build", "web")
-SERVER = os.environ.get("PARLORNET_SERVER", "")
-CHROME = find_chrome()
+import stack
+from stack import CHROME, SERVER, WEB
 
 # every line the page sends and reads over its WebSocket is kept, to check what went over the wire
 RECORD = """(function () {
@@ -61,17 +53,6 @@ CRED = """(function (n, p) {
 KEYS = {"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Enter": 13, "Escape": 27}
 
 
-def wait_port(port, secs=30):
-    end = time.time() + secs
-    while time.time() < end:
-        try:
-            urllib.request.urlopen("http://127.0.0.1:%d/play/" % port, timeout=1).read()
-            return
-        except OSError:
-            time.sleep(0.2)
-    raise RuntimeError("the Play extension did not come up")
-
-
 @unittest.skipUnless(SERVER and os.path.isdir(SERVER), "PARLORNET_SERVER is not set")
 @unittest.skipUnless(sys.version_info >= (3, 13), "the server's extension channel needs Python 3.13")
 @unittest.skipUnless(os.path.exists(os.path.join(WEB, "play.wasm")), "no build (tools/build.sh)")
@@ -79,39 +60,11 @@ def wait_port(port, secs=30):
 class Server(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp(prefix="pnserver")
-        keys = os.path.join(cls.dir, "keys")
-        env = dict(os.environ, PYTHONPATH=SERVER)
-        cls.procs = []
-        core, fe, cls.port = free_port(), free_port(), free_port()
-
-        def run(*args):
-            with open(os.path.join(cls.dir, args[0].split(".")[-1] + ".log"), "w") as log:
-                p = subprocess.Popen([sys.executable, "-m"] + list(args), cwd=SERVER, env=env, stdout=log, stderr=subprocess.STDOUT)
-            cls.procs.append(p)
-
-        subprocess.run([sys.executable, "-m", "parlord.frontends", "--keys", keys, "add", "play", "bot"], cwd=SERVER, env=env,
-                       check=True, capture_output=True)
-        run("parlord", "--port", str(core), "--frontend-port", str(fe), "--keys", keys, "--admin-port", "0", "--rate", "1000",
-            "--burst", "1000", "--auth", "password", "--signup", "password", "--db", os.path.join(cls.dir, "pn.db"), "--name", "test")
-        time.sleep(2)
-        run("adapters.playserver", "--port", str(cls.port), "--core", "127.0.0.1:%d" % fe, "--key", os.path.join(keys, "play.key"),
-            "--files", WEB)
-        run("bot", "--core", "127.0.0.1:%d" % fe, "--key", os.path.join(keys, "bot.key"), "--think", "0.2,0.6")
-        wait_port(cls.port)
-        cls.b = Browser(CHROME)
+        stack.up(cls)
 
     @classmethod
     def tearDownClass(cls):
-        cls.b.close()
-        for p in cls.procs:
-            p.terminate()
-        for p in cls.procs:
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        shutil.rmtree(cls.dir, ignore_errors=True)
+        stack.down(cls)
 
     # ---- driving the page through the copy of its widgets that a screen reader reaches ----
     def mirror(self):
@@ -202,12 +155,13 @@ class Server(unittest.TestCase):
         b.call("Page.addScriptToEvaluateOnNewDocument", source=RECORD)
         b.open("http://127.0.0.1:%d/play/" % self.port)
         self.until(lambda: any(l == "New account" for _, l in self.mirror()), 30, "the sign-in screen did not come")
-        # a new account: the name, then the password twice
+        # a new account: the name, typed into the screen's field, then the password twice
         name = "cy%d" % (int(time.time()) % 100000)
         password = "Correct Horse 42"
         self.click("New account")
         time.sleep(0.3)
-        self.cred(name, None)
+        stack.type_name(self, name)
+        self.click("Make the account")
         time.sleep(0.5)
         self.cred(None, password)
         time.sleep(0.5)

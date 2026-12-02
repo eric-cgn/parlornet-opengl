@@ -6,7 +6,7 @@
 var PnWeb = {
   $PNW__deps: ['$PNGL', '$stringToUTF8', '$UTF8ToString', '$lengthBytesUTF8'],
   $PNW: {
-    cv: null, ws: null, open: false, live: null, input: null, cred: null, timers: {}, raf: 0, audio: null,
+    cv: null, ws: null, open: false, live: null, input: null, cred: null, credEls: [], timers: {}, raf: 0, audio: null,
     // the C strings the core gets are made here: malloc'd, given to the core, freed after the call
     withStr: function (s, fn) {
       var n = lengthBytesUTF8(s) + 1, p = _malloc(n);
@@ -14,6 +14,15 @@ var PnWeb = {
       try { return fn(p, n - 1); } finally { _free(p); }
     },
     put: function (s, out, size) { if (size > 0) stringToUTF8(s, out, size); },
+    // what the page keeps: localStorage, and in memory for the visit where the browser refuses it (a private window)
+    mem: {},
+    stored: function (k) {
+      try { return localStorage.getItem("pn-" + k); } catch (e) { return Object.prototype.hasOwnProperty.call(PNW.mem, k) ? PNW.mem[k] : null; }
+    },
+    store: function (k, v) {
+      if (v === null) delete PNW.mem[k]; else PNW.mem[k] = v;
+      try { if (v !== null) localStorage.setItem("pn-" + k, v); else localStorage.removeItem("pn-" + k); } catch (e) { /* private mode */ }
+    },
     key: function (e) {
       var K = {Enter: 0x100, Escape: 0x101, Tab: 0x102, Backspace: 0x103, ArrowLeft: 0x104, ArrowRight: 0x105, ArrowUp: 0x106,
                ArrowDown: 0x107, PageUp: 0x108, PageDown: 0x109, Home: 0x10A, End: 0x10B, Delete: 0x10C};
@@ -202,16 +211,13 @@ var PnWeb = {
   // ---- storage ----
   pf_store_get__deps: ['$PNW'],
   pf_store_get: function (k, out, size) {
-    var v = null;
-    try { v = localStorage.getItem("pn-" + UTF8ToString(k)); } catch (e) { /* none */ }
+    var v = PNW.stored(UTF8ToString(k));
     if (v === null) return -1;
     PNW.put(v, out, size);
     return lengthBytesUTF8(v);
   },
-  pf_store_set: function (k, v) {
-    try { if (v) localStorage.setItem("pn-" + UTF8ToString(k), UTF8ToString(v)); else localStorage.removeItem("pn-" + UTF8ToString(k)); }
-    catch (e) { /* private mode */ }
-  },
+  pf_store_set__deps: ['$PNW'],
+  pf_store_set: function (k, v) { PNW.store(UTF8ToString(k), v ? UTF8ToString(v) : null); },
   pf_sound__deps: ['$PNW'],
   pf_sound: function (k) { PNW.sound(k); },
   // ---- full screen: the page, through the Fullscreen API where the browser has it ----
@@ -308,18 +314,37 @@ var PnWeb = {
   pf_cred_open__deps: ['$PNW'],
   pf_cred_open: function (kind, name, label, button) {
     if (PNW.cred) PNW.cred.remove();
-    var f = document.createElement("form"), user = document.createElement("input"), pass = document.createElement("input"), b = document.createElement("button");
+    var f = document.createElement("form"), user = document.createElement("input"), pass = document.createElement("input"), b = document.createElement("button"), stay = null, box = null;
     f.className = "pn-cred"; f.method = "post"; f.action = "#";
-    user.name = "username"; user.id = "pn-cred-name"; user.setAttribute("autocomplete", "username");
-    user.setAttribute("autocapitalize", "off"); user.setAttribute("spellcheck", "false"); user.maxLength = 12;
+    // the standard attributes that password managers on iOS and Android look for, and that keep the keyboard from changing what is typed
+    user.name = "username"; user.id = "pn-cred-name"; user.type = "text"; user.setAttribute("autocomplete", "username");
+    user.setAttribute("autocapitalize", "off"); user.setAttribute("autocorrect", "off"); user.setAttribute("spellcheck", "false");
+    user.setAttribute("enterkeyhint", "next"); user.setAttribute("inputmode", "text"); user.maxLength = 12;
     user.setAttribute("aria-label", "Name"); user.value = UTF8ToString(name);
     pass.type = "password"; pass.name = "password"; pass.maxLength = 28; pass.id = "pn-cred-secret"; pass.setAttribute("aria-label", UTF8ToString(label));
     pass.setAttribute("autocomplete", kind === 2 ? "new-password" : kind === 1 || kind === 4 ? "current-password" : "one-time-code");
-    b.type = "submit"; b.textContent = UTF8ToString(button);
-    f.appendChild(user); f.appendChild(pass); f.appendChild(b);
+    pass.setAttribute("autocapitalize", "off"); pass.setAttribute("autocorrect", "off"); pass.setAttribute("spellcheck", "false");
+    pass.setAttribute("enterkeyhint", "go");
+    b.type = "submit"; b.id = "pn-cred-submit"; b.textContent = UTF8ToString(button);
+    f.appendChild(user); f.appendChild(pass);
+    if (kind === 1) {
+      // Stay signed in: a real labeled check box, after the password and before the button, as the keyboard and the managers go
+      stay = document.createElement("label"); box = document.createElement("input");
+      var text = document.createElement("span");
+      stay.className = "pn-cred-stay"; box.type = "checkbox"; box.name = "remember"; box.id = "pn-cred-stay"; box.value = "1";
+      box.checked = PNW.stored("stay") === "on";
+      text.textContent = "Stay signed in";
+      stay.appendChild(box); stay.appendChild(text);
+      box.addEventListener("change", function () { _pn_cred_stay(box.checked ? 1 : 0); });
+      f.appendChild(stay);
+    }
+    f.appendChild(b);
+    PNW.credEls = [user, pass, b, stay];
     if (kind !== 1) { user.className = "pn-cred-hidden"; user.tabIndex = -1; }
     f.addEventListener("submit", function (e) {
       e.preventDefault();
+      // the values are read here, whatever events a manager's fill did or did not send, and the box as it stands now
+      if (box) _pn_cred_stay(box.checked ? 1 : 0);
       PNW.withStr(user.value, function (pn) { PNW.withStr(pass.value, function (ps) { _pn_cred_submit(pn, ps); }); });
     });
     f.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); _pn_cred_cancel(); } });
@@ -330,14 +355,17 @@ var PnWeb = {
   pf_cred_place__deps: ['$PNW'],
   pf_cred_place: function (field, x, y, w, h) {
     if (!PNW.cred) return;
-    var e = PNW.cred.children[field];
-    if (e) { var s = e.style; s.left = x + "px"; s.top = y + "px"; s.width = w + "px"; s.height = h + "px"; }
+    var e = PNW.credEls[field];
+    if (!e) return;
+    // the canvas is not always at the page's corner: a phone's keyboard moves it, and so do its safe areas
+    var cr = PNW.cv.getBoundingClientRect(), s = e.style;
+    s.left = (cr.left + x) + "px"; s.top = (cr.top + y) + "px"; s.width = w + "px"; s.height = h + "px";
   },
   pf_cred_close__deps: ['$PNW'],
   pf_cred_close: function () {
     if (!PNW.cred) return;
     var had = PNW.cred.contains(document.activeElement);
-    PNW.cred.remove(); PNW.cred = null;
+    PNW.cred.remove(); PNW.cred = null; PNW.credEls = [];
     if (had) PNW.cv.focus({preventScroll: true});
   },
   // ---- the address of each screen ----

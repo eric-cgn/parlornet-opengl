@@ -508,6 +508,7 @@ void pn_mirror(int id, int press) {
 }
 void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
 void pn_cred_cancel(void) { signin_cred_cancel(); pf_redraw(); }
+void pn_cred_stay(int on) { signin_stay(on); pf_redraw(); }
 void pn_push_state(int state, const char *kinds) { settings_push_state(state, kinds); pf_redraw(); }
 void pn_push_error(const char *text) { settings_push_error(text); pf_redraw(); }
 void pn_fetched(int id, const char *body, int n) { pal_fetched(id, body, n); pf_redraw(); }
@@ -892,13 +893,15 @@ int pn_stats(char *out, int size) {
 int pn_layout(char *out, int size) {
     out[0] = 0;
     if (A.screen == SC_TABLE) return table_layout(out, size);
-    return 0;
+    return ui_layout(out, size);
 }
 
 int pn_spots(char *out, int size) {
+    int n;
     out[0] = 0;
-    if (A.screen == SC_TABLE) return table_spots(out, size);
-    return 0;
+    if (A.screen == SC_TABLE) table_spots(out, size);
+    n = (int)strlen(out);
+    return n + ui_scroll_spots(out + n, size - n);
 }
 
 void pn_frame(void) {
