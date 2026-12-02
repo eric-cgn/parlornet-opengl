@@ -31,7 +31,7 @@ void pf_store_set(const char *k, const char *v) {
     int i;
     for (i = 0; i < nkeys && strcmp(keys[i], k); i++) {}
     if (!v) {                                   /* removed, as the platforms do */
-        if (i < nkeys) { nkeys--; if (i < nkeys) { strcpy(keys[i], keys[nkeys]); strcpy(vals[i], vals[nkeys]); } }
+        if (i < nkeys) { nkeys--; if (i < nkeys) { memcpy(keys[i], keys[nkeys], sizeof keys[i]); memcpy(vals[i], vals[nkeys], sizeof vals[i]); } }
         return;
     }
     if (i == nkeys && nkeys < 64) strcpy(keys[nkeys++], k);
