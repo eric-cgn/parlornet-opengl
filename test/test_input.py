@@ -730,7 +730,9 @@ class Input(unittest.TestCase):
         moved = [(round(t[0] - t0), t[1]) for t in trace[first:] if t[1] is not None]
         print("\nthe message of the day after a swipe (frame time in ms, place in points)")
         print("  " + "  ".join("%d:%.1f" % m for m in moved[::max(1, len(moved) // 36)]))
-        self.assertTrue(all(b >= a for a, b in zip(ys, ys[1:])), "the content only goes forward")
+        # the last frame may sit up to half a point back, where the content comes to rest on a whole point
+        back = [(a, b) for a, b in zip(ys[:-1], ys[1:-1]) if b < a]
+        self.assertFalse(back, "the content only goes forward: %s" % back[:5])
         end = ys[-1]
         self.assertTrue(end > 100, "it went somewhere: %s" % end)
         self.assertTrue(abs(ys[-1] - ys[-2]) <= 0.5, "it came to rest by itself: %s" % ys[-3:])
