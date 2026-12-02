@@ -76,12 +76,31 @@ typedef struct { const char *text; int link; unsigned color; int weight; } ui_se
 float ui_rich(const ui_seg *segs, int n, float x, float y, float w, float size, int draw, int *pressed);
 
 /* A list that scrolls: returns the offset to add to its contents' y; between begin and end its contents are drawn
- * clipped. content_h is the contents' height. */
+ * clipped. content_h is the contents' height.
+ *
+ * Every area scrolls the way a touch screen does. While the pointer drags, the contents follow it. When it lets go the
+ * contents go on with the speed they had, and friction slows them until they stop. A wheel and the keys move the contents in
+ * eased steps. The motion goes by the platform's clock, so the frame rate does not change where it ends, and frames are
+ * asked for (pf_redraw) only while something moves. A press on moving contents stops them. */
 float ui_scroll_begin(int id, float x, float y, float w, float h, float content_h);
+/* The same, with flags. UI_SCROLL_FOLLOW is for a log that grows at its end: the area shows its newest line when it is
+ * new on the screen and when lines are added, unless the player has scrolled up to read, and then it leaves the contents
+ * where they are and shows a New messages mark that takes the player to the end. The player follows the end again by
+ * scrolling to it. */
+#define UI_SCROLL_FOLLOW 1
+float ui_scroll_begin_ex(int id, float x, float y, float w, float h, float content_h, int flags);
 void ui_scroll_end(void);
 void ui_scroll_info(int id, float *y, float *max, float *h);
 void ui_scroll_to(int id, float y);
 int ui_scroll_key(int id, int key, float step);
+/* tells an area that follows its end that something was added there; call it before ui_scroll_begin_ex */
+void ui_scroll_news(int id);
+/* takes an area that follows its end to it, and has it follow again */
+void ui_scroll_stick(int id);
+/* 1 while some area moves by itself, and frames are being asked for */
+int ui_scroll_moving(void);
+/* for the tests: where each area drawn in the last frame is scrolled to, as lines "scroll id y max" in tenths of a point */
+int ui_scroll_spots(char *out, int size);
 void ui_scroll_label(int id, const char *label);
 float ui_mono(const ui_seg *segs, int n, float x, float y, float size, int draw, int *pressed);
 /* clips what is drawn to the box, inside the clip already set (a list that scrolls), until ui_unclip() */

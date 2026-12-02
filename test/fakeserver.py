@@ -6,6 +6,15 @@ import json
 FAKE = """(function () {
   var S = %s, real = window.WebSocket;
   window.__sent = [];
+  window.__extra = [];
+  window.__frames = 0;
+  var raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (f) { window.__frames++; return raf(f); };
+  // a line of table talk that the next EVENTS request brings, said by the bot
+  window.__chat = function (text) {
+    var seq = (window.__extra.length ? window.__extra[window.__extra.length - 1].seq : S.seq) + 1;
+    window.__extra.push({seq: seq, line: 'EVENT\\t7\\t' + seq + '\\tCHAT\\t1\\t' + text});
+  };
   function Fake(url, proto) {
     var me = this;
     me.readyState = 0;
@@ -13,7 +22,7 @@ FAKE = """(function () {
       window.__sent.push(line);
       var f = line.split('\\t'), v = f[0], out = null;
       if (v === 'IDENTIFY') out = 'OK';
-      else if (v === 'GET') out = 'OK';
+      else if (v === 'GET') out = (f[1] === 'motd' ? S.motd : '') + 'OK';
       else if (v === 'SESSION') out = 'ERROR\\tNOSESSION\\tno session';
       else if (v === 'SIGNIN') out = 'ASK\\tpassword\\tPassword\\tsecret\\tcred';
       else if (v === 'ANSWER') out = 'HANDLE\\tabc\\nOK\\t-';
@@ -22,7 +31,11 @@ FAKE = """(function () {
       else if (v === 'TIME') out = 'TIME\\t5\\t2026-11-24T21:05:33Z\\tleft=unl\\nOK';
       else if (v === 'LIST' && f[1] === 'table=7') out = S.table + '\\nOK';
       else if (v === 'CHATMODE') out = 'CHATMODE\\tMODE\\topen\\nOK\\t0';
-      else if (v === 'EVENTS') out = (f[2] === '0' ? S.events : '') + 'OK\\t' + S.seq;
+      else if (v === 'EVENTS') {
+        var from = +f[2], seq = S.seq, body = f[2] === '0' ? S.events : '';
+        window.__extra.forEach(function (e) { if (e.seq > from) { body += e.line + '\\n'; seq = e.seq; } });
+        out = body + 'OK\\t' + seq;
+      }
       else out = 'OK';
       setTimeout(function () { me.onmessage && me.onmessage({data: out}); }, 0);
     };
@@ -51,20 +64,20 @@ def tabify(body):
     return out
 
 
-def script(key, body, seats=2):
+def script(key, body, seats=2, motd=None):
     """The answers for one table of the game: its board, and a seat for ann with the move."""
     lines = tabify(body)
     names = ["ann", "bot", "bot1", "bot2"][:seats]
     ev = ["EVENT\t7\t%d\tJOIN\t%d\t%s" % (i + 1, i, name) for i, name in enumerate(names)]
     n = len(ev)
     ev += ["EVENT\t7\t%d\tSTART" % (n + 1), "EVENT\t7\t%d\tNEXT\t0" % (n + 2), "EVENT\t7\t%d\tBOARD\t%d" % (n + 3, len(lines))] + lines
-    return {"games": GAMES.rstrip("\n"), "seq": n + 3, "events": "\n".join(ev) + "\n",
+    return {"games": GAMES.rstrip("\n"), "seq": n + 3, "motd": "".join("TEXT\t%s\n" % line for line in motd or []), "events": "\n".join(ev) + "\n",
             "table": "TABLE\t7\t%s\tstandard\t%d/%d\tplaying\t%s\tturn=86400\tbot=1" % (key, seats, seats, ",".join(names))}
 
 
-def install(browser, key, body, seats=2):
-    """Puts the parlor in the pages the browser opens next. Returns what remove() takes."""
-    return browser.call("Page.addScriptToEvaluateOnNewDocument", source=FAKE % json.dumps(script(key, body, seats)))["identifier"]
+def install(browser, key, body, seats=2, motd=None):
+    """Puts the parlor in the pages the browser opens next, with a message of the day when it has lines. Returns what remove() takes."""
+    return browser.call("Page.addScriptToEvaluateOnNewDocument", source=FAKE % json.dumps(script(key, body, seats, motd)))["identifier"]
 
 
 def remove(browser, ident):
