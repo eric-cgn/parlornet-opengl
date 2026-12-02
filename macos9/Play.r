@@ -6,7 +6,7 @@
 
 /* The core draws into textures it makes itself, so the program wants room: 40 MB preferred, 24 MB at the least. */
 resource 'SIZE' (-1) {
-    reserved, acceptSuspendResumeEvents, reserved, cannotBackground, doesActivateOnFGSwitch, backgroundAndForeground,
+    reserved, acceptSuspendResumeEvents, reserved, canBackground, doesActivateOnFGSwitch, backgroundAndForeground,
     getFrontClicks, ignoreChildDiedEvents, is32BitCompatible, isHighLevelEventAware, onlyLocalHLEvents,
     notStationeryAware, dontUseTextEditServices, reserved, reserved, reserved,
     40 * 1024 * 1024,
