@@ -47,6 +47,10 @@ var PnWeb = {
     start: function () {
       var cv = PNW.cv = document.getElementById("pn");
       PNW.live = document.getElementById("pn-live");
+      // the link for screen reader users, first on the page, goes to the server's web site, whose address the server
+      // put in the page; without one it keeps the href it has in the page, /welcome.htm on this host
+      var skip = document.getElementById("pn-skip"), classic = PNW.meta("pn-classic");
+      if (skip && classic) skip.href = classic + "welcome.htm";
       // the link to the plain web pages goes to the server's web site, whose address the server put in the page
       Array.prototype.forEach.call(document.getElementsByClassName("pn-plain"), function (a) {
         var base = PNW.meta("pn-classic");
@@ -295,7 +299,8 @@ var PnWeb = {
     setTimeout(function () { l.textContent = s; }, 30);
   },
   pf_label__deps: ['$PNW'],
-  pf_label: function (t) { var s = UTF8ToString(t); if (PNW.cv.getAttribute("aria-label") !== s) PNW.cv.setAttribute("aria-label", s); },
+  // the canvas's name is what the screen shows, then the one sentence that points to the accessible version
+  pf_label: function (t) { var s = UTF8ToString(t) + " The plain web pages are the accessible version."; if (PNW.cv.getAttribute("aria-label") !== s) PNW.cv.setAttribute("aria-label", s); },
   // ---- the glyphs: drawn once with the browser's own fonts into an 8-bit coverage image in the core's memory ----
   pf_glyphs__deps: ['$PNW'],
   pf_glyphs: function (px, face, weight, codes, count, mask, w, maxh, cell, xs, ys, cws, advs) {
