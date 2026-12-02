@@ -5,19 +5,30 @@
 #include <string.h>
 #include "../core/platform.h"
 #include "mac.h"
+#include "logic.h"
+#include "openurl.h"
 
 #include "version.h"
 
 /* The Mac has no sign-in form of its own, no notifications while the program is closed, no address for each screen, no
- * session kept for it, no way to open a link in another program yet, and no files from the parlor. Typing is the core's own.
- * Its mouse has no wheel that a program with no scroll bars can hear, so a drag and the keys scroll. It can fill the screen
- * (main.c). */
-int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND || feature == PF_FULLSCREEN; }
+ * session kept for it, and no files from the parlor. Typing is the core's own. Its mouse has no wheel that a program with no
+ * scroll bars can hear, so a drag and the keys scroll. It can fill the screen (main.c). It opens links when Internet Config
+ * names a default browser, which is looked up once, the first time the core asks (when it starts). */
+int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND || feature == PF_FULLSCREEN || (feature == PF_LINKS && pm_open_url_ready()); }
 
 /* The native clients start at the "high" graphics detail (docs/platform.md), with Large textures off and Stay signed in
  * unchecked, which is what answering nothing for "large" and "stay" means. The player's own choice, which Settings
- * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. */
+ * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. The addresses of the
+ * parlor's pages come from openurl.c. */
 int pf_param(const char *name, char *out, int size) {
+    int which = !strcmp(name, "classic") ? PM_PAGE_CLASSIC : !strcmp(name, "terms") ? PM_PAGE_TERMS : -1;
+    if (which >= 0) {
+        char server[300], web[300], terms[300];
+        if (pm_store_get("server", server, sizeof server) <= 0) strcpy(server, PM_DEFAULT_SERVER);
+        if (pm_store_get("web", web, sizeof web) < 0) web[0] = 0;
+        if (pm_store_get("terms", terms, sizeof terms) < 0) terms[0] = 0;
+        return pm_page_address(which, server, web, terms, out, size);
+    }
     if (!strcmp(name, "detail") && size > 4) { strcpy(out, "high"); return 4; }
     return -1;
 }
@@ -38,7 +49,11 @@ void pf_say(const char *text) { (void)text; }
 void pf_label(const char *text) { (void)text; }
 void pf_mirror(const char *items) { (void)items; }
 void pf_fetch(int id, const char *path) { (void)id; (void)path; }
-void pf_open_url(const char *url) { (void)url; }
+/* A link that cannot be opened shows the player nothing, and the events file says what happened. */
+void pf_open_url(const char *url) {
+    if (pm_open_url(url)) pm_trace("link", pm_open_url_by());
+    else pm_trace("link", "not opened");
+}
 void pf_cred_open(int kind, const char *name, const char *label, const char *button) { (void)kind; (void)name; (void)label; (void)button; }
 void pf_cred_place(int field, int x, int y, int w, int h) { (void)field; (void)x; (void)y; (void)w; (void)h; }
 void pf_cred_close(void) { }
