@@ -32,6 +32,7 @@ static int nclip;
 
 static int pressed, press_touch, activated, hovered, focus, kbd_focus, escaped;
 static float press_y, press_sy;
+static float point_x = -1, point_y = -1;    /* where the pointer was last, for the keys that scroll the area under it */
 static int press_scroll;        /* the scroll area under the press, which a finger can drag */
 static int dragging;
 static ui_field_t *field_on;    /* the field the platform's text input is feeding */
@@ -41,13 +42,16 @@ static int board_down;
 static hit *slide;              /* the slider being dragged */
 static int slid;                /* the id of a slider that changed, until it is drawn */
 static int board_cursor, cursor_now = -1;
+static int bar_drag;            /* 1 + the scroll area whose bar is being dragged */
+static float bar_grab;          /* where in the bar the pointer took hold, in points from its top */
+static int frame_no;
 
 static char toast_text[160];
 static int toast_good;
 static double toast_until;
 
 #define SCROLLS 24
-static struct { int id; float y, max, top, h; } scrolls[SCROLLS];
+static struct { int id, seen, layer; float y, max, top, h, x, w, content; } scrolls[SCROLLS];
 static int scroll_stack[4], nscroll;
 
 #define MIRROR (HITS * 80)
@@ -67,7 +71,7 @@ void ui_begin(void) {
     cur ^= 1;
     nhits[cur] = 0;
     layer = 0; top_layer = 0; nclip = 0; nscroll = 0;
-    board_cursor = PF_CUR_DEFAULT;
+    frame_no++;
     escaped = escaped == 2 ? 0 : escaped;
 }
 
@@ -349,17 +353,43 @@ float ui_scroll_begin(int id, float x, float y, float w, float h, float content_
     float max = content_h - h;
     add(id, K_SCROLL, x, y, w, h, 0);
     scrolls[k].max = max > 0 ? max : 0; scrolls[k].top = y; scrolls[k].h = h;
+    scrolls[k].x = x; scrolls[k].w = w; scrolls[k].content = content_h; scrolls[k].seen = frame_no; scrolls[k].layer = layer;
     if (scrolls[k].y > scrolls[k].max) scrolls[k].y = scrolls[k].max;
     if (scrolls[k].y < 0) scrolls[k].y = 0;
     if (nclip < 8) { clip_stack[nclip].x = x; clip_stack[nclip].y = y; clip_stack[nclip].w = w; clip_stack[nclip].h = h; nclip++; }
     gx_clip(x, y, w, h);
     if (nscroll < 4) scroll_stack[nscroll++] = k;
-    if (scrolls[k].max > 0) {
-        float bar = h * h / content_h, at = y + (h - bar) * scrolls[k].y / scrolls[k].max;
-        gx_fill(x + w - 5 * ui_scale(), at, 3 * ui_scale(), bar, UI_LINE, 1, 2);
-    }
     return -scrolls[k].y;
 }
+
+/* The scroll bar of area k, at its right edge, drawn over the contents: the thumb's box, and the wider box the pointer
+ * can take hold of. It has none while the contents fit. */
+static int bar_box(int k, ui_rect *thumb, ui_rect *zone) {
+    float s = ui_scale(), pad = 2 * s, bw = 6 * s, len, range;
+    if (scrolls[k].max <= 0 || scrolls[k].h < 24 * s) return 0;
+    len = scrolls[k].h * scrolls[k].h / scrolls[k].content;
+    if (len < 28 * s) len = 28 * s;
+    if (len > scrolls[k].h - 2 * pad) len = scrolls[k].h - 2 * pad;
+    range = scrolls[k].h - 2 * pad - len;
+    thumb->w = bw; thumb->h = len;
+    thumb->x = scrolls[k].x + scrolls[k].w - bw - pad;
+    thumb->y = scrolls[k].top + pad + range * scrolls[k].y / scrolls[k].max;
+    zone->x = thumb->x - 5 * s; zone->w = scrolls[k].x + scrolls[k].w - zone->x;
+    zone->y = scrolls[k].top; zone->h = scrolls[k].h;
+    return 1;
+}
+
+static void draw_bar(int k) {
+    ui_rect t, z;
+    float s = ui_scale();
+    int on;
+    if (!bar_box(k, &t, &z)) return;
+    on = bar_drag == k + 1;
+    gx_fill(t.x, z.y + 2 * s, t.w, z.h - 4 * s, UI_LINE, 0.45f, t.w / 2);
+    gx_fill(t.x, t.y, t.w, t.h, UI_MUTED, on ? 0.95f : 0.65f, t.w / 2);
+}
+
+static int point_in(ui_rect r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 
 /* The scroll area with this id: where it is scrolled to, the most it can scroll, and its height. */
 void ui_scroll_info(int id, float *y, float *max, float *h) {
@@ -426,6 +456,7 @@ float ui_mono(const ui_seg *segs, int n, float x, float y, float size, int draw,
 }
 
 void ui_scroll_end(void) {
+    if (nscroll) draw_bar(scroll_stack[nscroll - 1]);
     if (nscroll) nscroll--;
     if (nclip) nclip--;
     if (nclip) gx_clip(clip_stack[nclip - 1].x, clip_stack[nclip - 1].y, clip_stack[nclip - 1].w, clip_stack[nclip - 1].h);
@@ -533,12 +564,14 @@ int ui_layout(char *out, int size) {
     return (int)o;
 }
 
+static int cursor_shape(void);
+
 void ui_end(void) {
     float s = ui_scale();
-    hit *f = focus && kbd_focus ? find(focus) : 0, *hv = hovered ? find(hovered) : 0;
+    hit *f = focus && kbd_focus ? find(focus) : 0;
     int shape;
     last_top = top_layer;
-    if (f && f->kind != K_BOARD) {
+    if (f && f->kind != K_BOARD && f->layer == top_layer) {         /* the ring of a field behind a window is not drawn over the window */
         gx_box b;
         memset(&b, 0, sizeof b);
         b.radius = 11 * s; b.line = 3 * s; b.edge = UI_FOCUS; b.fill = GX_NOFILL;
@@ -570,9 +603,7 @@ void ui_end(void) {
         gx_text(toast_text, W / 2, H - 44 * s, 15 * s, 400, toast_good ? 0xd7f7e6 : 0xffe1dc, 1, GX_CENTER);
         gx_unclip();
     } else toast_text[0] = 0;
-    shape = !hv || hv->layer != top_layer ? PF_CUR_DEFAULT : hv->kind == K_BOARD ? board_cursor :
-            hv->kind == K_FIELD ? PF_CUR_TEXT : hv->kind == K_BUTTON || hv->kind == K_SLIDER ? PF_CUR_POINTER : PF_CUR_DEFAULT;
-    if (board_down) shape = board_cursor;
+    shape = cursor_shape();
     if (shape != cursor_now) { cursor_now = shape; pf_cursor(shape); }
     send_mirror();
 }
@@ -660,11 +691,42 @@ static void slide_to(hit *t, float x) {
     pf_redraw();
 }
 
-int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
+/* the scroll bar whose box holds the point, in the top layer of the last frame: its area, and 1 when the point is on the
+ * bar itself and not only on the strip beside it */
+static int bar_at(float x, float y, int *on_thumb) {
+    int i, o = cur, tl = 0, k;
+    for (i = 0; i < nhits[o]; i++) if (hits[o][i].layer > tl) tl = hits[o][i].layer;
+    for (k = 0; k < SCROLLS; k++) {
+        ui_rect t, z;
+        if (!scrolls[k].id || scrolls[k].seen != frame_no || scrolls[k].layer != tl || !bar_box(k, &t, &z) || !point_in(z, x, y)) continue;
+        t.x = z.x; t.w = z.w;
+        *on_thumb = point_in(t, x, y);
+        return k + 1;
+    }
+    return 0;
+}
+static void bar_to(int k, float y) {
+    ui_rect t, z;
+    float range, to;
+    if (!bar_box(k, &t, &z)) return;
+    range = scrolls[k].h - 4 * ui_scale() - t.h;
+    to = range > 0 ? (y - bar_grab - (scrolls[k].top + 2 * ui_scale())) / range * scrolls[k].max : 0;
+    scrolls[k].y = to < 0 ? 0 : to > scrolls[k].max ? scrolls[k].max : to;
+    pf_redraw();
+}
+
+static int pointer_inner(int kind, float x, float y, int id, int touch, int mods) {
     hit *t;
+    point_x = x; point_y = y;
+    if (bar_drag) {
+        if (kind == PN_MOVE || kind == PN_UP) bar_to(bar_drag - 1, y);
+        if (kind == PN_UP || kind == PN_CANCEL || kind == PN_LEAVE) bar_drag = 0;
+        pf_redraw();
+        return 1;
+    }
     if (board_down && board_fn) {
         board_fn(kind, x, y, id, touch, mods);
-        if (kind == PN_UP || kind == PN_CANCEL) board_down = 0;
+        if (kind == PN_UP || kind == PN_CANCEL) { board_down = 0; pressed = 0; }
         pf_redraw();
         return 1;
     }
@@ -676,8 +738,20 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     }
     if (kind == PN_DOWN) {
         hit *sc = scroll_under(x, y);
+        int thumb = 0, bk = bar_at(x, y, &thumb);
         t = under(x, y);
-        pressed = t ? t->id : 0; press_touch = touch;
+        if (bk && (thumb || !t)) {
+            /* the scroll bar: taking hold of it moves the page, and a press beside it brings it there first */
+            ui_rect bt, bz;
+            bar_drag = bk;
+            bar_box(bk - 1, &bt, &bz);
+            bar_grab = thumb ? y - bt.y : bt.h / 2;
+            if (!thumb) bar_to(bk - 1, y);
+            pressed = 0;
+            pf_redraw();
+            return 1;
+        }
+        pressed = t ? t->id : 0; press_touch = touch || pf_has(PF_SCROLL_BY_HAND);
         press_y = y; dragging = 0;
         press_scroll = sc ? scroll_slot(sc->id) + 1 : 0;
         press_sy = sc ? scrolls[press_scroll - 1].y : 0;
@@ -704,6 +778,7 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
         }
         t = under(x, y);
         h = t ? t->id : 0;
+        if (!t || t->kind != K_BOARD) board_cursor = PF_CUR_DEFAULT;
         if (t && t->kind == K_BOARD && t->board && !pressed) { t->board(kind, x, y, id, touch, mods); pf_redraw(); }
         else if (hovered && (!t || t->id != hovered)) {
             hit *old = find(hovered);
@@ -725,6 +800,7 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     if (kind == PN_CANCEL || kind == PN_LEAVE) {
         if (kind == PN_LEAVE) {
             hit *old = hovered ? find(hovered) : 0;
+            point_x = -1; point_y = -1;
             if (old && old->kind == K_BOARD && old->board) old->board(PN_LEAVE, x, y, id, touch, mods);
             hovered = 0;
         }
@@ -734,6 +810,36 @@ int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
     return 0;
 }
 
+/* The pointer's shape. A game says what it wants over its board (ui_cursor) and the rest follows the widgets: the pointing
+ * hand over what is pressed (a button, a link or a check box), which a platform may draw as the arrow, the I-beam over a
+ * text field, the open hand over what can be dragged, which are a slider, a scroll bar and, where the pointer has no
+ * wheel, the scroll areas, and the closed hand while one is dragged. The arrow is for everything else. */
+static int cursor_shape(void) {
+    hit *hv = hovered ? find(hovered) : 0;
+    int thumb = 0;
+    if (bar_drag || slide || (dragging && press_scroll)) return PF_CUR_GRABBING;
+    if (point_x >= 0 && bar_at(point_x, point_y, &thumb) && thumb) return PF_CUR_GRAB;
+    if (hv && hv->layer == top_layer) {
+        if (hv->kind == K_BOARD) return board_cursor;
+        if (hv->kind == K_FIELD) return PF_CUR_TEXT;
+        if (hv->kind == K_SLIDER) return PF_CUR_GRAB;
+        if (hv->kind == K_BUTTON) return PF_CUR_POINTER;
+        return PF_CUR_DEFAULT;
+    }
+    if (hv) return PF_CUR_DEFAULT;
+    if (pf_has(PF_SCROLL_BY_HAND) && point_x >= 0) {
+        hit *sc = scroll_under(point_x, point_y);
+        if (sc && scrolls[scroll_slot(sc->id)].max > 0) return PF_CUR_GRAB;
+    }
+    return PF_CUR_DEFAULT;
+}
+
+int ui_pointer(int kind, float x, float y, int id, int touch, int mods) {
+    int used = pointer_inner(kind, x, y, id, touch, mods), shape = cursor_shape();
+    if (shape != cursor_now) { cursor_now = shape; pf_cursor(shape); }
+    return used;
+}
+
 int ui_wheel(float x, float y, float dx, float dy) {
     hit *t = scroll_under(x, y);
     (void)dx;
@@ -741,6 +847,15 @@ int ui_wheel(float x, float y, float dx, float dy) {
     scrolls[scroll_slot(t->id)].y += dy;
     pf_redraw();
     return 1;
+}
+
+/* On a platform with no wheel (PF_SCROLL_BY_HAND) the keys that scroll move the area under the pointer. 1 when used. */
+static int scroll_keys(int key, int mods, int intext) {
+    hit *t;
+    if (!pf_has(PF_SCROLL_BY_HAND) || intext || (mods & (PN_CTRL | PN_ALT | PN_CMD))) return 0;
+    if (key < PN_K_UP || key > PN_K_END) return 0;
+    t = scroll_under(point_x, point_y);
+    return t ? ui_scroll_key(t->id, key, 40 * ui_scale()) : 0;
 }
 
 int ui_key(int key, int mods, int intext) {
@@ -796,7 +911,7 @@ int ui_key(int key, int mods, int intext) {
     }
     if (f && f->kind == K_BUTTON && kbd_focus && (key == PN_K_ENTER || key == ' ')) { activated = f->id; pf_redraw(); return 1; }
     if (f && f->kind == K_FIELD && !intext && (key == PN_K_ENTER || key == ' ')) { field_open(f); return 1; }
-    return 0;
+    return scroll_keys(key, mods, intext);
 }
 
 void ui_text_input(const char *value, int caret) {

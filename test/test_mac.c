@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../core/platform.h"
+#include "../core/text.h"
 #include "../macos9/logic.h"
 
 static int fails;
@@ -49,11 +50,13 @@ static int ngot;
 static void on_up(void) { ups++; }
 static void on_bytes(const char *b, int n) { memcpy(got + ngot, b, (size_t)n); ngot += n; }
 static void on_down(void) { downs++; }
-static const pm_conn_events events = { on_up, on_bytes, on_down };
+static char noted[300];
+static void on_note(const char *text) { strcpy(noted, text); }
+static const pm_conn_events events = { on_up, on_bytes, on_down, on_note };
 
 static void reset_net(void) {
     net_state = PM_NET_DOWN; open_fails = 0; opened = closed = 0; send_room = 1000000; send_error = 0; recv_closed = 0;
-    nsent = 0; npending = 0; ups = downs = 0; ngot = 0; sent[0] = 0;
+    nsent = 0; npending = 0; ups = downs = 0; ngot = 0; sent[0] = 0; noted[0] = 0;
     pm_conn_init(&fake, &events);
 }
 
@@ -261,7 +264,399 @@ static void test_characters(void) {
     for (c = 0x80; c < 0x100; c++) CHECK(pm_macroman(pm_unicode((unsigned char)c)) == c);
 }
 
+/* the name of the server is looked up while the program goes on */
+static void test_lookup(void) {
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    CHECK(!strcmp(noted, "Looking up parlornet.org" TX_ELLIPSIS) && ups == 0 && downs == 0 && !pm_conn_is_up());
+    pm_conn_idle(15000);
+    CHECK(downs == 0);
+    /* the lookup ends and the connection starts: the time to connect counts from there */
+    net_state = PM_NET_CONNECTING;
+    pm_conn_idle(25000);
+    CHECK(!strcmp(noted, "Connecting to parlornet.org" TX_ELLIPSIS) && downs == 0);
+    pm_conn_idle(50000);
+    CHECK(downs == 0);
+    pm_conn_idle(56000);
+    CHECK(downs == 1 && !strcmp(noted, "The server did not answer."));
+    /* a name that is not found says so, and the player can try again */
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    net_state = PM_NET_NAME_FAILED;
+    pm_conn_idle(100);
+    CHECK(downs == 1 && !strcmp(noted, "Cannot find parlornet.org. Check the network connection."));
+    CHECK(!strcmp(pm_conn_error(), noted));
+    net_state = PM_NET_DOWN;
+    pm_conn_open();
+    CHECK(opened == 2 && !pm_conn_is_up());
+    /* a lookup that takes too long ends the same way */
+    reset_net();
+    pm_conn_set_server("parlornet.org");
+    pm_conn_open();
+    net_state = PM_NET_RESOLVING;
+    pm_conn_idle(0);
+    pm_conn_idle(19000);
+    CHECK(downs == 0);
+    pm_conn_idle(21000);
+    CHECK(downs == 1 && !strcmp(noted, "Cannot find parlornet.org. Check the network connection."));
+    /* a number needs no lookup */
+    reset_net();
+    pm_conn_set_server("10.0.2.2");
+    pm_conn_open();
+    pm_conn_idle(0);
+    CHECK(noted[0] == 0);
+}
+
+/* what the driver watches: the front window, a menu, and the size and bounding box of the visible region, looked at every 30 ms */
+static void test_watch(void) {
+    static const unsigned char finder[] = "\006Finder", play[] = "\015ParlorNetPlay";
+    pm_view a, b;
+    pm_watch w;
+    pm_watch_run r;
+    char text[300];
+    long t = 1000;
+    memset(&a, 0, sizeof a);
+    a.front = 1000; a.left = 77; a.top = 44; a.width = 1280; a.height = 830;
+    a.vis_size = 10; a.vis_top = 44; a.vis_left = 77; a.vis_bottom = 874; a.vis_right = 1357;
+    memset(&w, 0, sizeof w);
+    CHECK(pm_watch_look(&w, &a, 0, t, 0, play) == 0 && w.samples == 0);          /* nothing before the first swap */
+    pm_watch_baseline(&w, &a);
+    CHECK(pm_watch_look(&w, &a, 0, t, 0, play) == 0 && w.samples == 1 && w.any == 0);
+    b = a;
+    b.front = 2000;
+    CHECK(pm_watch_look(&w, &b, 0, t, 0, finder) == PM_WATCH_FRONT);
+    CHECK(pm_watch_look(&w, &a, 1, t, 0, play) == PM_WATCH_MENU);
+    b = a;
+    b.vis_size = 24;                                                  /* another window cut a notch out of the region */
+    CHECK(pm_watch_look(&w, &b, 0, t, 0, play) == PM_WATCH_REGION);
+    b = a;
+    b.vis_bottom = 870;
+    CHECK(pm_watch_look(&w, &b, 0, t, 0, play) == PM_WATCH_REGION);
+    b = a;
+    b.front = 2000; b.vis_left = 100;
+    CHECK(pm_watch_look(&w, &b, 1, t, 0, play) == (PM_WATCH_FRONT | PM_WATCH_MENU | PM_WATCH_REGION));
+    CHECK(w.samples == 6 && w.front == 2 && w.menu == 2 && w.region == 3 && w.any == 5);
+    /* a swap takes what the window is then as the thing to compare with, and the run of differences ends at the next look */
+    pm_watch_baseline(&w, &b);
+    CHECK(w.runs == 1 && !pm_watch_next(&w, &r));
+    CHECK(pm_watch_look(&w, &b, 0, t + 2, 0, play) == 0);
+    CHECK(pm_watch_next(&w, &r) && r.looks == 5 && r.bits == 7 && r.front == 2000 && r.base_front == 1000 && !strcmp(r.app, "Finder"));
+    CHECK(!pm_watch_next(&w, &r));
+    CHECK(w.shown == 1 && w.longest == 150);
+    /* runs of one look (30 ms) are not long enough for the driver to show the window's pixels; two looks are */
+    memset(&w, 0, sizeof w);
+    pm_watch_baseline(&w, &a);
+    b = a; b.front = 3000;
+    pm_watch_look(&w, &b, 0, t, 0, finder);
+    pm_watch_look(&w, &a, 0, t + 2, 0, play);
+    pm_watch_look(&w, &b, 0, t + 4, PM_WATCH_IN_UPDATE, finder);
+    pm_watch_look(&w, &b, 0, t + 6, 0, finder);
+    pm_watch_look(&w, &a, 0, t + 8, 0, play);
+    CHECK(w.runs == 2 && w.shown == 1 && w.longest == 60);
+    CHECK(pm_watch_next(&w, &r) && r.looks == 1 && r.start == t);
+    pm_watch_run_text(&r, text, sizeof text);
+    CHECK(strstr(text, "30 ms") && strstr(text, "Finder running") && !strstr(text, "long enough"));
+    CHECK(pm_watch_next(&w, &r) && r.looks == 2 && r.start == t + 4 && r.end == t + 6 && (r.flags & PM_WATCH_IN_UPDATE));
+    pm_watch_run_text(&r, text, sizeof text);
+    CHECK(strstr(text, "60 ms") && strstr(text, "front window bb8 (was 3e8)") && strstr(text, "update") && strstr(text, "long enough"));
+    pm_watch_text(&w, t + 8 + 600, text, sizeof text);
+    CHECK(strstr(text, "3 of 5 looks differed (front 3, menu 0, region 0)\nruns of them: 2, 1 of 50 ms or more, longest 60 ms, the last 10 s ago"));
+    /* the runs are a ring: the oldest are lost when the program does not take them */
+    memset(&w, 0, sizeof w);
+    pm_watch_baseline(&w, &a);
+    {
+        int i;
+        for (i = 0; i < PM_WATCH_RUNS + 5; i++) { pm_watch_look(&w, &b, 0, i * 2, 0, 0); pm_watch_look(&w, &a, 0, i * 2 + 1, 0, 0); }
+        CHECK(pm_watch_next(&w, &r) && r.start == 10 && r.app[0] == 0);
+        for (i = 1; i < PM_WATCH_RUNS; i++) CHECK(pm_watch_next(&w, &r));
+        CHECK(!pm_watch_next(&w, &r));
+    }
+    /* the context is told about the window only when its size, place or visible region changed, not for the front window */
+    b = a;
+    CHECK(pm_view_same(&a, &b));
+    b.front = 5;
+    CHECK(pm_view_same(&a, &b));
+    b = a; b.left = 78;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.width = 1279;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.height = 800;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.vis_size = 20;
+    CHECK(!pm_view_same(&a, &b));
+    b = a; b.vis_right = 1300;
+    CHECK(!pm_view_same(&a, &b));
+}
+
+/* UTF-8 to the Mac Roman that QuickDraw's text is in, and the bytes that the core's own text is made of */
+static void test_text(void) {
+    static const struct { const char *in; const char *out; } T[] = {
+        {"plain", "plain"},
+        {"a\xE2\x80\xA6", "a\xC9"},                          /* the ellipsis */
+        {"\xE2\x80\x98x\xE2\x80\x99", "\xD4x\xD5"},        /* single curly quotes */
+        {"\xE2\x80\x9Cx\xE2\x80\x9D", "\xD2x\xD3"},        /* double curly quotes */
+        {"1\xE2\x80\x93" "2", "1\xD0" "2"},                 /* the en dash */
+        {"1\xE2\x80\x94" "2", "1\xD1" "2"},                 /* the em dash */
+        {"\xE2\x80\xA2", "\xA5"},                           /* the bullet */
+        {"90\xC2\xB0", "90\xA1"},                            /* the degree sign */
+        {"\xC2\xB7", "\xE1"},                                /* the middle dot */
+        {"caf\xC3\xA9", "caf\x8E"},                          /* an accented letter that Mac Roman has */
+        {"\xC3\x84\xC3\x96\xC3\x9C", "\x80\x85\x86"},   /* more of them */
+        {"\xC2\xA0", "\xCA"},                                /* the no-break space */
+        {"2\xC3\x97" "3", "2x3"},                           /* the multiplication sign: no Mac Roman code */
+        {"\xE2\x88\x92", "-"},                               /* the minus sign */
+        {"\xE2\x9C\x93", "*"},                               /* the check mark */
+        {"\xE2\x96\xB6\xE2\x97\x80\xE2\x96\xBC\xE2\x96\xB2", "><v^"},    /* the triangles */
+        {"\xE2\x86\x90\xE2\x86\x92", "<--> "},          /* arrows, see below */
+        {"\xC5\xA0\xC5\xBE", "Sz"},                         /* letters of Latin Extended-A: the nearest ASCII letter */
+        {"e\xCC\x81", "e"},                                   /* an accent on its own is left out */
+        {"a\xC2\xADz", "az"},                                 /* a soft hyphen is left out */
+        {"\xFFx", "?x"},                                       /* a byte that starts no sequence */
+        {"\xE2\x80", "?\x3F"},                               /* a cut sequence */
+        {"\xC0\x80", "??"},                                   /* an overlong one */
+        {"\xED\xA0\x80", "???"},                             /* a surrogate */
+        {"\xF4\x90\x80\x80", "????"},                       /* past U+10FFFF */
+        {"\xE4\xB8\xAD", "?"},                               /* a character with no stand-in: one ?, not three */
+        {0, 0}};
+    int i;
+    char out[64];
+    for (i = 0; T[i].in; i++) {
+        pm_utf8_to_macroman(T[i].in, out, sizeof out);
+        if (i == 16) { CHECK(!strncmp(out, "<-", 2) && !strncmp(out + 2, "->", 2)); continue; }
+        if (strcmp(out, T[i].out)) { fails++; printf("FAIL text %d: got \"%s\"\n", i, out); }
+    }
+    /* the room is kept: a short buffer is cut, with its NUL */
+    CHECK(pm_utf8_to_macroman("abcdef", out, 4) == 3 && !strcmp(out, "abc"));
+    CHECK(pm_utf8_to_macroman("a\xC3\x97z", out, 3) == 2 && !strcmp(out, "ax"));
+    CHECK(pm_utf8_to_macroman("", out, sizeof out) == 0 && out[0] == 0);
+    /* the core's own byte codes, which is what the connect screen's messages are made of, are the marks it draws and map to
+     * Mac Roman or to a shape (core/text.c gives the platform these characters) */
+    CHECK(!strcmp(PM_ELLIPSIS, TX_ELLIPSIS));
+    {
+        static const unsigned core_marks[TX_EXTRA] = {0x2026, 0x2013, 0x2022, 0x00D7, 0x2212, 0x2713, 0x25B6, 0x2605, 0x25C0, 0x25BC,
+                                                      0x25B2, 0x00B0, 0x00B7};
+        for (i = 0; i < TX_EXTRA; i++) CHECK(pm_macroman(core_marks[i]) >= 0 || pm_shape_advance(core_marks[i]) > 0);
+    }
+    /* the status messages that the program gives the core carry the core's ellipsis byte, and nothing past ASCII besides */
+    {
+        const unsigned char *q = (const unsigned char *)noted;
+        reset_net();
+        pm_conn_set_server("parlornet.org");
+        pm_conn_open();
+        net_state = PM_NET_RESOLVING;
+        pm_conn_idle(0);
+        for (q = (const unsigned char *)noted; *q; q++) CHECK(*q < 0x80 || *q == 0x80);
+        CHECK(noted[strlen(noted) - 1] == (char)0x80);
+    }
+}
+
+/* Each shape drawn again as a picture from its runs, '#' for black, '.' for white and ' ' for clear. Returns its width and height. */
+static void shape_picture(int shape, char pic[20][21], int *w, int *h, int *hx, int *hy) {
+    pm_run runs[PM_SHAPE_RUNS];
+    int n, i, x;
+    memset(pic, ' ', 20 * 21);
+    *w = *h = 0;
+    n = pm_shape_runs(shape, runs, PM_SHAPE_RUNS, hx, hy);
+    CHECK(n < PM_SHAPE_RUNS);                                           /* every run fits, none is cut off */
+    for (i = 0; i < n; i++) {
+        for (x = runs[i].x; x < runs[i].x + runs[i].w; x++) {
+            CHECK(x < 20 && runs[i].y < 20 && pic[runs[i].y][x] == ' ');      /* no pixel twice */
+            if (x < 20 && runs[i].y < 20) pic[runs[i].y][x] = runs[i].white ? '.' : '#';
+        }
+        if (runs[i].x + runs[i].w > *w) *w = runs[i].x + runs[i].w;
+        if (runs[i].y + 1 > *h) *h = runs[i].y + 1;
+    }
+}
+
+static char pixel_at(char pic[20][21], int x, int y) { return x < 0 || y < 0 || x >= 20 || y >= 20 ? ' ' : pic[y][x]; }
+
+/* The shapes as the system's are: at most 16 pixels wide and 17 high, the hot spot on a pixel that is drawn, the white of a hand
+ * closed in by black on every side, and every black pixel of the arrow, the I-beam and the crosshair edged with white or black,
+ * so that each shows on a dark frame as on a light one. */
+static void test_shape_pictures(void) {
+    static const int all[] = {PF_CUR_DEFAULT, PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM, PF_CUR_TEXT};
+    static const int hands[] = {PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING};
+    static const int edged[] = {PF_CUR_DEFAULT, PF_CUR_AIM, PF_CUR_TEXT};
+    char pic[20][21];
+    int k, x, y, w, h, hx, hy;
+    for (k = 0; k < 6; k++) {
+        shape_picture(all[k], pic, &w, &h, &hx, &hy);
+        CHECK(w >= 7 && w <= 16 && h >= 12 && h <= 17);
+        CHECK(hx >= 0 && hx < w && hy >= 0 && hy < h);
+        if (all[k] != PF_CUR_AIM) CHECK(pic[hy][hx] != ' ');     /* the crosshair's hot spot is the gap in its middle */
+    }
+    for (k = 0; k < 3; k++) {
+        shape_picture(hands[k], pic, &w, &h, &hx, &hy);
+        if (hands[k] != PF_CUR_POINTER) CHECK(pic[hy][hx] == '.');      /* the open and the closed hand hold by the palm */
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                if (pic[y][x] == '.')
+                    CHECK(pixel_at(pic, x - 1, y) != ' ' && pixel_at(pic, x + 1, y) != ' ' && pixel_at(pic, x, y - 1) != ' ' &&
+                          pixel_at(pic, x, y + 1) != ' ');
+    }
+    for (k = 0; k < 3; k++) {
+        shape_picture(edged[k], pic, &w, &h, &hx, &hy);
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                if (pic[y][x] == '#')
+                    CHECK(pixel_at(pic, x - 1, y) != ' ' || pixel_at(pic, x + 1, y) != ' ' || pixel_at(pic, x, y - 1) != ' ' ||
+                          pixel_at(pic, x, y + 1) != ' ');
+    }
+    /* the arrow is black with a white edge, and its tip is the hot spot */
+    shape_picture(PF_CUR_DEFAULT, pic, &w, &h, &hx, &hy);
+    CHECK(hx == 1 && hy == 1 && pic[1][1] == '#' && pic[0][0] == '.' && pic[0][1] == '.' && pic[1][0] == '.');
+    /* the open hand: along the row above where the fingers meet, the thumb and four fingers are white, each with black between */
+    shape_picture(PF_CUR_GRAB, pic, &w, &h, &hx, &hy);
+    {
+        int fingers = 0;
+        for (x = 0; x < w; x++) if (pic[7][x] == '.' && (x == 0 || pic[7][x - 1] == '#')) fingers++;
+        CHECK(fingers == 5);
+        /* the middle finger is the longest: the top row is its tip alone */
+        for (x = 0; x < w; x++) if (pic[0][x] != ' ') CHECK(x == 7 || x == 8);
+    }
+    /* the closed hand is a fist: no finger stands up, and its hot spot is as far above the wrist as the open hand's */
+    {
+        int open_below, closed_below, fingers = 0;
+        open_below = h - 1 - hy;
+        shape_picture(PF_CUR_GRABBING, pic, &w, &h, &hx, &hy);
+        closed_below = h - 1 - hy;
+        CHECK(open_below == closed_below && hx == 8);
+        CHECK(h <= 12);
+        for (x = 0; x < w; x++) if (pic[2][x] == '.' && pixel_at(pic, x - 1, 2) == '#') fingers++;
+        CHECK(fingers == 4);                                            /* four knuckles */
+    }
+    /* the pointing hand's tip is its hot spot, and only that finger stands up */
+    shape_picture(PF_CUR_POINTER, pic, &w, &h, &hx, &hy);
+    CHECK(hx == 4 && hy == 0 && pic[0][4] == '#' && pic[0][5] == '#');
+    for (y = 1; y < 5; y++) for (x = 0; x < w; x++) if (pic[y][x] == '.') CHECK(x == 4 || x == 5);
+    /* the I-beam and the crosshair have their hot spot in the middle */
+    shape_picture(PF_CUR_TEXT, pic, &w, &h, &hx, &hy);
+    CHECK(hx == w / 2 && hy == h / 2);
+    shape_picture(PF_CUR_AIM, pic, &w, &h, &hx, &hy);
+    CHECK(hx == w / 2 && hy == h / 2);
+}
+
+/* the ring of events: repeats are one line, the oldest lines go, update events are counted by the minute */
+static void test_evlog(void) {
+    static char out[90000];
+    int i;
+    pm_evlog_clear();
+    pm_evlog_add(100, "update", "our window");
+    pm_evlog_repeat(101, "swap", "");
+    pm_evlog_repeat(105, "swap", "");
+    pm_evlog_repeat(109, "swap", "");
+    pm_evlog_null();
+    pm_evlog_add(110, "key", "code 14");
+    pm_evlog_repeat(111, "swap", "");
+    CHECK(pm_evlog_count() == 4);
+    pm_evlog_text(out, sizeof out);
+    CHECK(strstr(out, "100\tupdate\tour window\r") && strstr(out, "101\tswap\t (3 times, the last at 109)\r") &&
+          strstr(out, "110\tkey\tcode 14\r111\tswap\t\r") && strstr(out, "1 null events not kept, 1 update events"));
+    CHECK(pm_evlog_updates_within(100 + 3600, 3600) == 1 && pm_evlog_updates_within(100 + 3601, 3600) == 0);
+    CHECK(pm_evlog_since_update(400) == 300);
+    for (i = 0; i < 400; i++) pm_evlog_add(200 + i, i % 2 ? "update" : "activate", "x");
+    CHECK(pm_evlog_count() == 300);
+    pm_evlog_text(out, sizeof out);
+    CHECK(strstr(out, "the last 300 lines of 404") && strstr(out, "\r300\tactivate\tx\r") && !strstr(out, "\r299\t"));
+    CHECK(pm_evlog_since_update(600) == 1 && pm_evlog_updates_within(599, 60) == 31);
+    /* a short buffer is cut at a whole line */
+    CHECK(pm_evlog_text(out, 300) < 300 && out[strlen(out) - 1] == 13);
+    pm_evlog_clear();
+    CHECK(pm_evlog_count() == 0 && pm_evlog_since_update(10) == -1);
+}
+
+/* the screen's depth: what is changed and what it is called */
+static void test_screen(void) {
+    char text[120];
+    CHECK(pm_screen_plan(16, 1, 1) == 0 && pm_screen_plan(32, 0, 0) == 0 && pm_screen_plan(24, 0, 0) == 0);
+    CHECK(pm_screen_plan(8, 1, 1) == 16 && pm_screen_plan(8, 0, 1) == 32 && pm_screen_plan(8, 0, 0) == -1);
+    CHECK(pm_screen_plan(1, 1, 0) == 16 && pm_screen_plan(4, 0, 0) == -1);
+    CHECK(!strcmp(pm_screen_name(8), "256 colors") && !strcmp(pm_screen_name(16), "thousands of colors") &&
+          !strcmp(pm_screen_name(32), "millions of colors"));
+    CHECK(pm_format_ok(5, 5, 5) && pm_format_ok(8, 8, 8) && !pm_format_ok(3, 3, 2) && !pm_format_ok(0, 0, 0));
+    pm_screen_text(16, 0, text, sizeof text);
+    CHECK(!strcmp(text, "screen: thousands of colors, 16-bit"));
+    pm_screen_text(16, 8, text, sizeof text);
+    CHECK(!strcmp(text, "screen: thousands of colors, 16-bit (changed from 256 colors for this run)"));
+    CHECK(strstr(PM_NEEDS_COLORS, "thousands of colors") && strstr(PM_NEEDS_COLORS, "Monitors"));
+}
+
+/* the system's cursors: the theme cursor and the classic stand-in for each shape, a shape as a 16 by 16 cursor, and how the
+ * driver's answer is read */
+static void test_system_cursors(void) {
+    unsigned short data[16], mask[16];
+    int hx, hy, k, y;
+    static const int shapes[] = {PF_CUR_DEFAULT, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM};
+    CHECK(pm_theme_cursor(PF_CUR_DEFAULT) == 0 && pm_theme_cursor(PF_CUR_TEXT) == 4 && pm_theme_cursor(PF_CUR_AIM) == 5);
+    CHECK(pm_theme_cursor(PF_CUR_GRABBING) == 8 && pm_theme_cursor(PF_CUR_GRAB) == 9 && pm_theme_cursor(PF_CUR_POINTER) == 10);
+    CHECK(pm_classic_cursor(PF_CUR_DEFAULT) == 0 && pm_classic_cursor(PF_CUR_TEXT) == 1 && pm_classic_cursor(PF_CUR_AIM) == 2);
+    CHECK(pm_classic_cursor(PF_CUR_GRAB) == -1 && pm_classic_cursor(PF_CUR_GRABBING) == -1);
+    /* the arrow, the hands and the crosshair fit a classic cursor, and black is always inside the mask; the pointing hand and
+     * the I-beam, which are 17 rows high, do not, and the I-beam has the system's own cursor resource instead */
+    for (k = 0; k < 4; k++) {
+        CHECK(pm_shape_cursor(shapes[k], data, mask, &hx, &hy) == 1);
+        for (y = 0; y < 16; y++) CHECK((data[y] & ~mask[y]) == 0);
+        CHECK(hx >= 0 && hx < 16 && hy >= 0 && hy < 16);
+        if (shapes[k] != PF_CUR_AIM) CHECK(mask[hy] & (0x8000u >> hx));      /* the crosshair's hot spot is its gap */
+    }
+    CHECK(pm_shape_cursor(PF_CUR_POINTER, data, mask, &hx, &hy) == 0 && pm_shape_cursor(PF_CUR_TEXT, data, mask, &hx, &hy) == 0);
+    /* the open hand's middle finger is the top row: two black pixels at 7 and 8 */
+    pm_shape_cursor(PF_CUR_GRAB, data, mask, &hx, &hy);
+    CHECK(data[0] == 0x0180 && mask[0] == 0x0180 && hx == 8 && hy == 8);
+    /* the driver's answer */
+    CHECK(pm_present_mode(0, -1) == PM_PRESENT_WINDOW);          /* another renderer */
+    CHECK(pm_present_mode(1, 0) == PM_PRESENT_WINDOW);
+    CHECK(pm_present_mode(1, 1) == PM_PRESENT_DIRECT);
+    CHECK(pm_present_mode(1, -1) == PM_PRESENT_UNKNOWN);         /* an older plug-in left the value */
+    CHECK(!strcmp(pm_present_name(PM_PRESENT_WINDOW), "window copy") && !strcmp(pm_present_name(PM_PRESENT_DIRECT), "direct copy") &&
+          !strcmp(pm_present_name(PM_PRESENT_UNKNOWN), "unknown"));
+}
+
+/* ---- the pointer ---- */
+static void test_pointer(void) {
+    int shapes[] = {PF_CUR_DEFAULT, PF_CUR_POINTER, PF_CUR_GRAB, PF_CUR_GRABBING, PF_CUR_AIM, PF_CUR_TEXT}, k;
+    for (k = 0; k < 6; k++) {
+        pm_run runs[PM_SHAPE_RUNS];
+        int hx = -1, hy = -1, n = pm_shape_runs(shapes[k], runs, PM_SHAPE_RUNS, &hx, &hy), i, black = 0, white = 0, maxx = 0, maxy = 0;
+        CHECK(n > 4 && n < PM_SHAPE_RUNS);
+        for (i = 0; i < n; i++) {
+            CHECK(runs[i].w >= 1 && runs[i].x >= 0 && runs[i].y >= 0);
+            if (runs[i].x + runs[i].w > maxx) maxx = runs[i].x + runs[i].w;
+            if (runs[i].y + 1 > maxy) maxy = runs[i].y + 1;
+            if (runs[i].white) white++; else black++;
+        }
+        CHECK(black > 0 && white > 0);
+        CHECK(hx >= 0 && hx < maxx && hy >= 0 && hy < maxy && maxx <= 20 && maxy <= 20);
+    }
+    {
+        /* the runs of every shape are in order along a row and do not overlap */
+        pm_run runs[PM_SHAPE_RUNS];
+        int hx, hy, n = pm_shape_runs(PF_CUR_GRAB, runs, PM_SHAPE_RUNS, &hx, &hy), i;
+        for (i = 0; i < n; i++) CHECK(runs[i].x >= 0 && runs[i].y >= 0);
+        for (i = 1; i < n; i++) if (runs[i].y == runs[i - 1].y) CHECK(runs[i].x >= runs[i - 1].x + runs[i - 1].w);
+    }
+    /* the program's own pointer shows only over the window's contents, with the program in front and the window active */
+    CHECK(pm_own_pointer(1, 1, 1) == 1);
+    CHECK(pm_own_pointer(0, 1, 1) == 0);          /* the program is in the background */
+    CHECK(pm_own_pointer(1, 0, 1) == 0);          /* the window is not the active one: a dialog or another window is in front */
+    CHECK(pm_own_pointer(1, 1, 0) == 0);          /* over the menu bar, the title bar or beyond the window */
+}
+
 int main(void) {
+    test_watch();
+    test_evlog();
+    test_screen();
+    test_system_cursors();
+    test_text();
+    test_pointer();
+    test_shape_pictures();
+    test_lookup();
     test_keys();
     test_timers();
     test_store();

@@ -17,7 +17,7 @@ static const char *KIND_TEXT[3] = {"It's my turn", "A game I'm in ends", "Someon
 
 static struct {
     int up, help, gen;
-    int sound, motion, left, detail;
+    int sound, motion, left, detail, autoturn;
     unsigned base[2][PAL_ELEMENTS];
     int edit[2];                /* the element whose color is being set, or -1 */
     int hue, sat, val;
@@ -99,7 +99,7 @@ void settings_open(void) {
     char line[24];
     T.gen++;
     T.up = 1; T.help = 0;
-    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left; T.detail = A.detail;
+    T.sound = A.sound; T.motion = A.less_motion; T.left = A.bg_left; T.detail = A.detail; T.autoturn = A.auto_turn;
     pal_base(PAL_GW, T.base[PAL_GW]); pal_base(PAL_RT, T.base[PAL_RT]);
     T.edit[0] = T.edit[1] = -1;
     T.msg[0] = 0; T.push_msg[0] = 0; T.kinds_known = 0;
@@ -123,7 +123,8 @@ static void on_saved(void *ctx, const pn_reply *r) {
 static void save(void) {
     char v[96], line[120], kinds[24];
     int fam;
-    A.sound = T.sound; A.less_motion = T.motion;
+    A.sound = T.sound; A.less_motion = T.motion; A.auto_turn = T.autoturn;
+    pf_store_set("autoturn", A.auto_turn ? "on" : "off");
     if (T.detail != A.detail) { A.detail = T.detail; gx_set_detail(A.detail); pf_store_set("detail", A.detail == GX_LOW ? "low" : A.detail == GX_HIGH ? "high" : "extreme"); }
     pf_store_set("sound", A.sound ? "on" : "off");
     pf_store_set("motion", A.less_motion ? "less" : "more");
@@ -332,6 +333,8 @@ void settings_draw(void) {
     if (ui_check(ui_id("set", 2), x, y, 220 * s, "Sounds", T.sound)) T.sound = !T.sound;
     y += 38 * s;
     if (ui_check(ui_id("set", 3), x, y, 220 * s, "Less motion", T.motion)) T.motion = !T.motion;
+    y += 38 * s;
+    if (ui_check(ui_id("set", 20), x, y, iw, "Automatic roll and end of turn", T.autoturn)) T.autoturn = !T.autoturn;
     y += 42 * s;
     /* how much the program draws: fewer segments and smaller pictures for a slow graphics card or little video memory */
     gx_text("Graphics detail", x, y + 12 * s, 15 * s, 400, UI_INK, 1, GX_LEFT);

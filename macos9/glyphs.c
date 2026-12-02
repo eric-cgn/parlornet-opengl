@@ -29,17 +29,6 @@ static short font_of(int face) {
     return fonts[face];
 }
 
-/* the shape drawn for a character that Mac Roman has no code for: its advance in 64ths of the size, and a way to draw it */
-static int shape_advance(unsigned code) {
-    switch (code) {
-    case 0x00D7: case 0x2212: return 38;                              /* the multiplication sign and the minus sign */
-    case 0x2713: return 46;                                            /* the check mark */
-    case 0x25B6: case 0x25C0: case 0x25BC: case 0x25B2: return 42;     /* the triangles */
-    case 0x2605: return 54;                                            /* the star */
-    default: return 0;
-    }
-}
-
 /* draws the shape with its left edge at x and its baseline at y, at size s in the GWorld's own pixels */
 static void draw_shape(unsigned code, int x, int y, int s) {
     PolyHandle p;
@@ -112,7 +101,7 @@ int pf_glyphs(int px, int face, int weight, const unsigned *codes, int count, un
     for (i = 0; i < count; i++) {
         int mc = pm_macroman(codes[i]), wS;
         if (mc >= 0) wS = CharWidth((CharParameter)mc) * 64 / S;
-        else wS = shape_advance(codes[i]) * px;
+        else wS = pm_shape_advance(codes[i]) * px;
         if (mc >= 0 && mc < 32) wS = 0;
         adv64[i] = wS;
         gcw[i] = (wS + 63) / 64 + 4;

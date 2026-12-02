@@ -34,8 +34,9 @@ void pf_store_set(const char *k, const char *v) {
     if (i < 16) strncpy(vals[i], v ? v : "", sizeof vals[i] - 1);
 }
 void pf_sound(int w) { (void)w; }
-void pf_fullscreen(int on) { (void)on; }
-int pf_is_fullscreen(void) { return 0; }
+int np_full;
+void pf_fullscreen(int on) { np_full = on; }
+int pf_is_fullscreen(void) { return np_full; }
 void pf_text_begin(const char *v, int k, int m, const char *l, int x, int y, int w, int h) { (void)v; (void)k; (void)m; (void)l; (void)x; (void)y; (void)w; (void)h; }
 void pf_text_place(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void pf_text_end(void) {}
@@ -62,7 +63,8 @@ char np_classic[64], np_terms[64], np_url[200];
 void pf_open_url(const char *u) { strncpy(np_url, u, sizeof np_url - 1); }
 char np_mirror[4096];
 void pf_mirror(const char *items) { strncpy(np_mirror, items, sizeof np_mirror - 1); }
-void pf_cursor(int shape) { (void)shape; }
+int np_cursor;                 /* the shape the core last asked for */
+void pf_cursor(int shape) { np_cursor = shape; }
 int np_keep;                   /* 1: the platform says it keeps the picture from one frame to the next */
 int pf_param(const char *name, char *out, int size) {
     if (!strcmp(name, "keep") && np_keep && size > 1) { strcpy(out, "1"); return 1; }

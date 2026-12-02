@@ -6,7 +6,7 @@
 
 /* The core draws into textures it makes itself, so the program wants room: 40 MB preferred, 24 MB at the least. */
 resource 'SIZE' (-1) {
-    reserved, acceptSuspendResumeEvents, reserved, cannotBackground, doesActivateOnFGSwitch, backgroundAndForeground,
+    reserved, acceptSuspendResumeEvents, reserved, canBackground, doesActivateOnFGSwitch, backgroundAndForeground,
     getFrontClicks, ignoreChildDiedEvents, is32BitCompatible, isHighLevelEventAware, onlyLocalHLEvents,
     notStationeryAware, dontUseTextEditServices, reserved, reserved, reserved,
     40 * 1024 * 1024,
@@ -20,25 +20,25 @@ resource 'vers' (1) {
 /* A message that ends the program: the words come from ParamText */
 resource 'DITL' (128) {
     {
-        {80, 270, 100, 330}, Button { enabled, "OK" };
-        {12, 70, 70, 330}, StaticText { disabled, "^0" };
+        {100, 270, 120, 330}, Button { enabled, "OK" };
+        {12, 70, 94, 330}, StaticText { disabled, "^0" };
     }
 };
 resource 'ALRT' (128) {
-    {60, 60, 170, 400}, 128, { OK, visible, silent, OK, visible, silent, OK, visible, silent, OK, visible, silent },
+    {60, 60, 190, 400}, 128, { OK, visible, silent, OK, visible, silent, OK, visible, silent, OK, visible, silent },
     alertPositionMainScreen
 };
 
 /* About ParlorNet Play */
 resource 'DITL' (129) {
     {
-        {116, 270, 136, 330}, Button { enabled, "OK" };
-        {12, 20, 50, 330}, StaticText { disabled, "^0" };
-        {54, 20, 112, 330}, StaticText { disabled, "^1" };
+        {196, 310, 216, 370}, Button { enabled, "OK" };
+        {12, 70, 30, 370}, StaticText { disabled, "^0" };
+        {36, 70, 190, 370}, StaticText { disabled, "^1" };
     }
 };
 resource 'ALRT' (129) {
-    {60, 60, 206, 400}, 129, { OK, visible, silent, OK, visible, silent, OK, visible, silent, OK, visible, silent },
+    {60, 60, 286, 440}, 129, { OK, visible, silent, OK, visible, silent, OK, visible, silent, OK, visible, silent },
     alertPositionMainScreen
 };
 

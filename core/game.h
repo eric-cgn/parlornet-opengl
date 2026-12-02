@@ -65,6 +65,10 @@ typedef struct {
      * waiting behind it, so that a long backlog is played faster or not at all; 0 for none. A game with no such
      * function has every event played as it comes. */
     int (*event_ms)(const char *text, int backlog);
+    /* a timer the game asked for with tb_wake went off */
+    void (*tick)(void);
+    /* a press of the pointer or a key anywhere on the screen, before it is handled */
+    void (*input)(void);
 } game_def;
 
 /* ---- what the table offers a game ---------------------------------------------------------------------------- */
@@ -108,6 +112,10 @@ int tb_bg_left(void);
 /* the point on the board under (px, py), at height z */
 void tb_at(float px, float py, float z, float *bx, float *by);
 void tb_cursor(int shape);
+/* asks for tick, in ms; another request replaces it */
+void tb_wake(int ms);
+/* whether the player has the automatic roll and end of turn on (Settings) */
+int tb_auto_turn(void);
 void tb_ask_letter(void (*fn)(char letter));
 /* small things kept on this machine for each table, such as the places of a table's sets */
 int tb_store_get(const char *what, char *out, int size);
@@ -116,6 +124,11 @@ void tb_store_set(const char *what, const char *value);
 /* the games */
 /* Backgammon: the number on the last checker drawn of a point or of the bar that holds more than it draws, or 0 */
 int bg_stack_number(int n, int on_bar);
+/* where a game's movable things are on the surface, in points, one per line, for the tests of the pointer */
+int rv_spots(char *out, int size);
+int gw_spots(char *out, int size);
+int rt_spots(char *out, int size);
+int bg_spots(char *out, int size);
 extern const game_def g_reversi, g_backgammon, g_gridwords, g_cannonfire, g_rummytile;
 const game_def *game_for(const char *key);      /* the game's own board, or 0 */
 

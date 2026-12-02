@@ -20,7 +20,8 @@ static int natlases;
 static int test_font;
 
 void tx_set_detail(int level) { if (level != detail) { detail = level; tx_reset(); } }
-void tx_test_font(int on) { if (on != test_font) { tx_reset(); test_font = on; } }
+static int nmetrics_reset(void);
+void tx_test_font(int on) { if (on != test_font) { tx_reset(); test_font = on; nmetrics_reset(); } }
 
 /* the bitmap face's glyphs, laid out as pf_glyphs lays out the platform's */
 static int test_glyphs(int count, unsigned char *mask, int w, int max_h, int cell, int *x, int *y, int *cw, int *adv) {
@@ -103,11 +104,16 @@ static tx_atlas *make(int px, int face, int weight) {
     return a;
 }
 
-int tx_count(void) { return natlases; }
+/* the atlases that are textures: at the lowest detail an atlas is only a coverage image in memory, and its glyphs go into the sheets */
+int tx_count(void) {
+    int i, n = 0;
+    for (i = 0; i < natlases; i++) if (atlases[i]->tex) n++;
+    return n;
+}
 void tx_largest(int *w, int *h) {
     int i;
     *w = *h = 0;
-    for (i = 0; i < natlases; i++) if (atlases[i]->w * atlases[i]->h > *w * *h) { *w = atlases[i]->w; *h = atlases[i]->h; }
+    for (i = 0; i < natlases; i++) if (atlases[i]->tex && atlases[i]->w * atlases[i]->h > *w * *h) { *w = atlases[i]->w; *h = atlases[i]->h; }
 }
 long tx_bytes(void) {
     long n = 0;
@@ -144,6 +150,50 @@ float tx_width(const tx_atlas *a, const char *s, int n) {
     int i;
     for (i = 0; i < n && s[i]; i++) w += tx_glyph_of(a, (unsigned char)s[i])->adv;
     return w;
+}
+
+/* The width of text for the layout, which is the same at every graphics detail: always measured with the glyph advances of the
+ * sizes of the higher details (SIZES), so that the boxes of a screen do not move when the detail changes. At the lowest detail
+ * the atlases are fewer (SIZES_LOW), so the advances of the other sizes are made here, once, and kept without their pictures. */
+#define METRICS 48
+static struct { int px, face, weight; float adv[95 + TX_EXTRA]; } metrics[METRICS];
+static int nmetrics;
+static int nmetrics_reset(void) { nmetrics = 0; return 0; }
+float tx_measure(const char *s, int n, float want, int weight) {
+    int face = weight & TX_MONO ? PF_MONO : weight & TX_SERIF ? PF_SERIF : PF_SANS, idx = NSIZES - 1, i, px, k;
+    float w = 0;
+    const tx_atlas *a;
+    if (detail != 0) {
+        a = tx_atlas_for(want, weight);
+        return a ? tx_width(a, s, n) * (want / a->px) : 0;
+    }
+    weight &= ~(TX_SERIF | TX_MONO);
+    weight = weight >= 650 ? 700 : weight >= 550 ? 600 : 400;
+    for (i = 0; i < NSIZES; i++) if (SIZES[i] >= want - 0.25f) { idx = i; break; }
+    px = SIZES[idx];
+    for (i = 0; i < nmetrics && !(metrics[i].px == px && metrics[i].face == face && metrics[i].weight == weight); i++) {}
+    if (i == nmetrics) {
+        unsigned codes[95 + TX_EXTRA];
+        int x[95 + TX_EXTRA], y[95 + TX_EXTRA], cw[95 + TX_EXTRA], adv[95 + TX_EXTRA], cell = px * 145 / 100 + 1;
+        unsigned char *raw;
+        if (nmetrics == METRICS) nmetrics = 0;
+        for (k = 0; k < 95; k++) codes[k] = (unsigned)(32 + k);
+        for (k = 0; k < TX_EXTRA; k++) codes[95 + k] = EXTRA[k];
+        raw = (unsigned char *)calloc((size_t)aw, (size_t)aw);
+        if (!raw) return 0;
+        if ((test_font ? test_glyphs(95 + TX_EXTRA, raw, aw, aw, cell, x, y, cw, adv)
+                       : pf_glyphs(px, face, weight, codes, 95 + TX_EXTRA, raw, aw, aw, cell, x, y, cw, adv)) <= 0) { free(raw); return 0; }
+        free(raw);
+        if (face == PF_MONO) for (k = 0; k < 95 + TX_EXTRA; k++) adv[k] = adv['0' - 32];
+        i = nmetrics++;
+        metrics[i].px = px; metrics[i].face = face; metrics[i].weight = weight;
+        for (k = 0; k < 95 + TX_EXTRA; k++) metrics[i].adv[k] = adv[k] / 64.0f;
+    }
+    for (k = 0; k < n && s[k]; k++) {
+        unsigned char c = (unsigned char)s[k];
+        w += metrics[i].adv[c >= 32 && c < 127 ? c - 32 : c >= 0x80 && c < 0x80 + TX_EXTRA ? 95 + c - 0x80 : '?' - 32];
+    }
+    return w * (want / px);
 }
 
 static void paint_at(pn_image *im, const char *s, float left, float y, float size, int weight, unsigned rgb, float alpha) {

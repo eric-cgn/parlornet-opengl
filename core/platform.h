@@ -18,6 +18,7 @@
 #define PF_LINKS         0x20   /* opening an address in another program (a browser) */
 #define PF_FILES         0x40   /* files the parlor serves beside the program, such as its color presets (the web) */
 #define PF_TEXT          0x80   /* a native text input (pf_text_begin): the keyboard, selection, paste and composition are the platform's */
+#define PF_SCROLL_BY_HAND 0x100 /* a pointer with no wheel: pressing in a scroll area and dragging scrolls it, and the arrow keys, Page Up, Page Down, Home and End scroll the area under the pointer */
 int pf_has(int feature);
 
 /* ---- the drawing surface ------------------------------------------------------------------------------------------ */
@@ -60,12 +61,12 @@ void pf_store_set(const char *key, const char *value);   /* value 0 removes it *
 void pf_sound(int which);
 
 /* ---- the pointer's shape over the surface, where the platform has one ---------------------------------------------- */
-#define PF_CUR_DEFAULT 0
-#define PF_CUR_POINTER 1        /* over something to press */
-#define PF_CUR_GRAB 2           /* over something to drag */
-#define PF_CUR_GRABBING 3       /* dragging it */
-#define PF_CUR_AIM 4            /* aiming */
-#define PF_CUR_TEXT 5           /* over a text field */
+#define PF_CUR_DEFAULT 0        /* the arrow: over plain things and over nothing */
+#define PF_CUR_POINTER 1        /* the pointing hand: over what is pressed, such as a button, a link, a check box or a square. A platform may draw the arrow */
+#define PF_CUR_GRAB 2           /* the open hand: over something to drag */
+#define PF_CUR_GRABBING 3       /* the closed hand: dragging it, or holding a piece that was picked up */
+#define PF_CUR_AIM 4            /* the crosshair: aiming */
+#define PF_CUR_TEXT 5           /* the I-beam: over a text field */
 void pf_cursor(int shape);
 
 /* ---- full screen ------------------------------------------------------------------------------------------------------- */
@@ -167,6 +168,8 @@ void pn_timer(int id);
 void pn_conn_up(void);
 void pn_conn_bytes(const char *bytes, int n);
 void pn_conn_down(void);
+void pn_readout(const char *text);      /* lines of small text for the top right corner of every frame, kept until the next call; "" takes it away. The web never calls it. */
+void pn_conn_note(const char *text);    /* what the platform is doing about the connection ("Looking up the parlor"), said on the connect screen while it is up */
 /* Pointer events, in points: kind PN_DOWN, PN_MOVE, PN_UP, PN_CANCEL, PN_LEAVE; id tells fingers apart; touch is
  * 1 for a finger or a pen. */
 #define PN_DOWN 1

@@ -402,6 +402,7 @@ void pn_start(void) {
     char v[16];
     memset(&A, 0, sizeof A);
     A.sound = !(pf_store_get("sound", v, sizeof v) >= 0 && s_eq(v, "off"));
+    A.auto_turn = !(pf_store_get("autoturn", v, sizeof v) >= 0 && s_eq(v, "off"));
     if (pf_store_get("motion", v, sizeof v) >= 0) A.less_motion = s_eq(v, "less");
     else A.less_motion = pf_param("motion", v, sizeof v) >= 0 && s_eq(v, "reduce");
     /* the graphics detail: what the player chose, else what the platform suggests, else extreme */
@@ -434,6 +435,46 @@ void pn_conn_bytes(const char *bytes, int n) {
     pf_redraw();
 }
 
+/* A readout the platform asked for (pn_readout), drawn last in the top right corner on a dark panel, a line at a time. */
+static char readout[1024];
+void pn_readout(const char *text) { s_cpy(readout, text, sizeof readout); }
+static void draw_readout(float W, float s) {
+    char line[160];
+    const char *p = readout;
+    float w = 0, h = 0, size = 11 * s, lh = 14 * s, x = 0, y;
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        const char *q = p;
+        y = 4 * s + 6 * s;
+        while (*q) {
+            int n = 0;
+            while (*q && *q != '\n' && n < (int)sizeof line - 1) line[n++] = *q++;
+            line[n] = 0;
+            if (*q == '\n') q++;
+            if (pass == 0) {
+                float m = gx_measure(line, size, 400);
+                if (m > w) w = m;
+                h += lh;
+            } else {
+                gx_text(line, x + 6 * s, y + 7 * s, size, 400, 0xffffff, 1, GX_LEFT);
+                y += lh;
+            }
+        }
+        if (pass == 0) {
+            x = W - w - 12 * s - 6 * s;
+            if (x < 0) x = 0;
+            gx_fill(x, 4 * s, w + 12 * s, h + 12 * s, 0x000000, 0.78f, 4 * s);
+        }
+    }
+}
+
+void pn_conn_note(const char *text) {
+    if (A.screen != SC_CONNECT) return;
+    s_cpy(status_text, text, sizeof status_text);
+    pf_label(status_text);
+    pf_redraw();
+}
+
 void pn_conn_down(void) {
     int was = A.up || greeted;
     A.up = 0;
@@ -461,7 +502,10 @@ void app_reconnect(void) { quiet = 1; pf_conn_close(); }
 void pn_resize(void) { pf_redraw(); }
 void pn_visible(int shown) { A.hidden = !shown; if (shown) { lobby_visible(); pf_redraw(); } }
 void pn_text(const char *value, int caret) { ui_text_input(value, caret); }
-void pn_mirror(int id, int press) { ui_mirror(id, press); }
+void pn_mirror(int id, int press) {
+    if (press && A.screen == SC_TABLE) table_input();
+    ui_mirror(id, press);
+}
 void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
 void pn_cred_cancel(void) { signin_cred_cancel(); pf_redraw(); }
 void pn_push_state(int state, const char *kinds) { settings_push_state(state, kinds); pf_redraw(); }
@@ -469,6 +513,7 @@ void pn_push_error(const char *text) { settings_push_error(text); pf_redraw(); }
 void pn_fetched(int id, const char *body, int n) { pal_fetched(id, body, n); pf_redraw(); }
 
 void pn_pointer(int kind, float x, float y, int id, int touch, int mods) {
+    if (kind == PN_DOWN && A.screen == SC_TABLE) table_input();
     ui_pointer(kind, x, y, id, touch, mods);
     if (A.screen == SC_TABLE) table_pointer_any();
 }
@@ -672,16 +717,6 @@ static void draw_motd(void) {
         }
     }
     ui_scroll_end();
-    {
-        /* the scroll bar: a track, and a thumb as long as the part in view is of the whole message */
-        float sy, smax, sh, tx = in.x + in.w - 12 * s;
-        ui_scroll_info(ui_id("motd", 1), &sy, &smax, &sh);
-        gx_fill(tx, top, 5 * s, th, 0x1d242b, 1, 2.5f * s);
-        if (smax > 0) {
-            float bar = th * th / (nl * lh), at = top + (th - bar) * sy / smax;
-            gx_fill(tx, at, 5 * s, bar < 16 * s ? 16 * s : bar, 0x6b7785, 1, 2.5f * s);
-        }
-    }
     if (ui_button(ui_id("motd", 2), in.x + in.w - 100 * s, in.y + th + 40 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;
     ui_modal_end();
     if (closed) { motd_seen(); pf_redraw(); }
@@ -860,6 +895,12 @@ int pn_layout(char *out, int size) {
     return 0;
 }
 
+int pn_spots(char *out, int size) {
+    out[0] = 0;
+    if (A.screen == SC_TABLE) return table_spots(out, size);
+    return 0;
+}
+
 void pn_frame(void) {
     float W, H, s;
     app_area a;
@@ -894,12 +935,14 @@ void pn_frame(void) {
         gx_text(t, 10 * s, H - 12 * s, 12 * s, 400, 0xffffff, 1, GX_LEFT);
         pf_redraw();
     }
+    if (readout[0]) draw_readout(W, s);
     auth_frame_end();
     ui_end();
     gx_end();
 }
 
 int pn_key(int key, int mods, int intext) {
+    if (A.screen == SC_TABLE) table_input();
     if (motd_up && !intext && ui_scroll_key(ui_id("motd", 1), key, motd_lh)) return 1;      /* the message of the day scrolls by the keys */
     if (ui_key(key, mods, intext)) return 1;
     if (app_modal_open()) return 0;

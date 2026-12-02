@@ -313,7 +313,7 @@ static void fire_button(float *x, float *y, float *w, float *h) { float k = KL()
 static void cf_pointer(int kind, float px, float py, int id, int touch, int mods) {
     float qx, qy, bx, by, fx, fy, fw, fh;
     (void)id; (void)touch; (void)mods;
-    if (!C.have || !mine()) { C.dragging = 0; return; }
+    if (!C.have || !mine()) { C.dragging = 0; tb_cursor(PF_CUR_DEFAULT); return; }
     tb_at(px, py, TZ, &qx, &qy);
     tb_at(px, py, TD + 0.3f, &bx, &by);
     fire_button(&fx, &fy, &fw, &fh);
@@ -333,7 +333,8 @@ static void cf_pointer(int kind, float px, float py, int id, int touch, int mods
         if (C.dragging) say_aim();
         C.dragging = 0;
     }
-    tb_cursor(C.dragging ? PF_CUR_AIM : PF_CUR_DEFAULT);
+    /* the crosshair over the board while it is your turn to aim, and the arrow over Fire */
+    tb_cursor(kind == PN_LEAVE || kind == PN_CANCEL || (fabs(bx - fx) <= fw / 2 && fabs(by - fy) <= fh / 2 && !C.dragging) ? PF_CUR_DEFAULT : PF_CUR_AIM);
 }
 static int cf_key(int key, int mods) {
     int step = mods & PN_SHIFT ? 5 : 1;
@@ -624,4 +625,4 @@ static int cf_animating(double now) { return anim_now || advance(now ? now : C.l
 static unsigned cf_seat_color(int s) { return s >= 0 && s < TANKS ? SEAT[s] : 0; }
 
 const game_def g_cannonfire = {"cannonfire/1", "Cannon Fire", cf_open, cf_close, cf_view, cf_event, cf_describe, cf_frame, cf_animating,
-                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0, 0};
+                               cf_pointer, cf_key, cf_status, cf_hint, cf_actions, cf_act, cf_seat_color, 0, 0, 0, 0, 0, 0};

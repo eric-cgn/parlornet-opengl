@@ -1,8 +1,8 @@
 /* ParlorNet Play's core: a table. The board takes the screen but a small margin. Around it are the players with their
  * scores and clocks, a line saying whose move it is at the board's top edge, and the game's actions. On a wide
  * screen they lie over the board's corners, where the perspective leaves the screen empty, or stand in columns beside
- * the board where the corners will not do. On a tall screen they are in slim strips over and under the board, so the
- * layout follows a phone as it turns. The table talk is in a window that opens from the chat button, which counts
+ * the board where the corners will not do. On a tall screen, or on one that is only a little wider than it is tall, they are in slim strips
+ * over and under the board, so the layout follows a phone as it turns. The table talk is in a window that opens from the chat button, which counts
  * the messages that came while it was closed. Leaving a
  * table never resigns: the seat waits and the turn clock runs. Resign is in the table's menu and asks first.
  *
@@ -108,6 +108,8 @@ int tb_motion(void) { return app_motion(); }
 void tb_redraw(void) { pf_redraw(); }
 int tb_board_focused(void) { return ui_focused() == T.board_id; }
 int tb_bg_left(void) { return A.bg_left; }
+void tb_wake(int ms) { pf_timer(T_GAME, ms < 1 ? 1 : ms); }
+int tb_auto_turn(void) { return A.auto_turn; }
 void tb_at(float px, float py, float z, float *bx, float *by) { gx_unproject(px, py, z, bx, by); }
 void tb_cursor(int shape) { ui_cursor(shape); }
 void tb_ask_letter(void (*fn)(char)) { app_ask_letter(fn); }
@@ -682,12 +684,21 @@ void table_open(const char *tid) {
     pf_redraw();
 }
 
+/* Full screen that the table asked for. A table leaves it when it closes. Full screen that the platform went to by itself, as a
+ * program that is full screen all the time does, stays. */
+static int table_full;
+static void table_fullscreen(int on) {
+    table_full = on;
+    pf_fullscreen(on);
+}
+
 void table_close(void) {
     char l[32];
     if (!T.open) return;
     if (T.g && T.g->close) T.g->close();
     if (T.seat < 0 && A.up) { s_fmt(l, sizeof l, "LEAVE\t%s", T.tid); app_send(l); }
-    if (pf_is_fullscreen()) pf_fullscreen(0);
+    if (table_full && pf_is_fullscreen()) pf_fullscreen(0);
+    table_full = 0;
     T.open = 0; T.g = 0;
     T.gen++;
 }
@@ -708,6 +719,7 @@ void table_timer(int id) {
         pf_timer(T_POLL, 1000);
     }
     else if (id == T_CLOCK) { pf_redraw(); pf_timer(T_CLOCK, 1000); }
+    else if (id == T_GAME && T.g && T.g->tick) T.g->tick();
 }
 
 /* ---- the actions of the table itself ------------------------------------------------------------------------ */
@@ -921,20 +933,33 @@ static float player_chip(int i, float x, float y, float w, float h, int draw) {
 static struct { char name[16]; ui_rect r; } rects[RECTS];
 static int nrects;
 static const char *layout_mode = "";
+static float layout_outline[8];     /* where the board is drawn: its four corners, from the top left round to the bottom left */
 static void note(const char *name, float x, float y, float w, float h) {
     if (nrects >= RECTS) return;
     s_cpy(rects[nrects].name, name, sizeof rects[nrects].name);
     rects[nrects].r.x = x; rects[nrects].r.y = y; rects[nrects].r.w = w; rects[nrects].r.h = h;
     nrects++;
 }
-/* the lines "layout mode", and "name x y w h" for the board, the players, the line about the move and the way back, then the buttons */
+/* the lines "layout mode", "outline" and the board's four corners as x and y, and "name x y w h" for the board, the players, the line about the move and the way back, then the buttons */
 int table_layout(char *out, int size) {
     int i, o;
     o = s_fmt(out, size, "layout %s\n", layout_mode);
+    o += s_fmt(out + o, size - o, "outline %d %d %d %d %d %d %d %d\n", (int)(layout_outline[0] + 0.5f), (int)(layout_outline[1] + 0.5f), (int)(layout_outline[2] + 0.5f), (int)(layout_outline[3] + 0.5f),
+               (int)(layout_outline[4] + 0.5f), (int)(layout_outline[5] + 0.5f), (int)(layout_outline[6] + 0.5f), (int)(layout_outline[7] + 0.5f));
     for (i = 0; i < nrects && o < size - 80; i++)
         o += s_fmt(out + o, size - o, "%s %d %d %d %d\n", rects[i].name, (int)(rects[i].r.x + 0.5f), (int)(rects[i].r.y + 0.5f), (int)(rects[i].r.w + 0.5f), (int)(rects[i].r.h + 0.5f));
     ui_layout(out + o, size - o);
     return (int)strlen(out);
+}
+
+/* where the movable things of the board are, for the tests of the pointer (only some games say) */
+int table_spots(char *out, int size) {
+    out[0] = 0;
+    if (T.g == &g_reversi) return rv_spots(out, size);
+    if (T.g == &g_gridwords) return gw_spots(out, size);
+    if (T.g == &g_rummytile) return rt_spots(out, size);
+    if (T.g == &g_backgammon) return bg_spots(out, size);
+    return 0;
 }
 
 /* the line over the board: whose move it is, or the game's end */
@@ -979,7 +1004,7 @@ static void pill(float cx, float y, float maxw) {
 
 /* how the game's actions are laid out */
 #define A_VERT 1        /* in a column; without it, in rows */
-#define A_PACK 2        /* in a column: two plain buttons side by side, and a slider's name over its track */
+#define A_PACK 2        /* in a column: two plain buttons side by side, and a slider's name over its track (a column under 190 points always puts it there) */
 #define A_NOLINE 4      /* without the line of words over them */
 static int get_actions(g_action *acts, char *line, int size) {
     int n = 0;
@@ -1012,7 +1037,7 @@ static float actions(float x, float y, float w, int flags, int draw, int *count)
         if (a->kind == GA_SLIDER) {
             float lw = 70 * s, sw = vertical ? w : (w > 420 * s ? 360 * s : w);
             char v[48];
-            int stacked = vertical && pack && w < 200 * s;
+            int stacked = vertical && (w < 190 * s || (pack && w < 200 * s));
             if (!vertical && cx > x) { cx = x; y += bh + gap; }
             if (draw) {
                 s_fmt(v, sizeof v, "%s %d", a->label, a->value ? *a->value : 0);
@@ -1197,7 +1222,7 @@ static void menu_window(void) {
         y += bh + 8 * s;
     }
     if (pf_has(PF_FULLSCREEN)) {
-        if (ui_button(ui_id("tmenu", 3), in.x, y, in.w, bh, pf_is_fullscreen() ? "Leave full screen" : "Full screen", UI_PLAIN, 1)) { T.menu_up = 0; pf_fullscreen(!pf_is_fullscreen()); }
+        if (ui_button(ui_id("tmenu", 3), in.x, y, in.w, bh, pf_is_fullscreen() ? "Leave full screen" : "Full screen", UI_PLAIN, 1)) { T.menu_up = 0; table_fullscreen(!pf_is_fullscreen()); }
         y += bh + 8 * s;
     }
     if (T.seat >= 0 && !T.over && T.started && T.have_tab && s_eq(T.tab.status, "playing")) {
@@ -1236,7 +1261,7 @@ static float tools(float right, float y) {
     tx -= ib + 6 * s;
     if (pf_has(PF_FULLSCREEN)) {
         if (ui_icon_button(ui_id("table", 3), tx, y, ib, pf_is_fullscreen() ? GX_I_UNFULL : GX_I_FULL, pf_is_fullscreen() ? "Leave full screen" : "Full screen", 0))
-            pf_fullscreen(!pf_is_fullscreen());
+            table_fullscreen(!pf_is_fullscreen());
         tx -= ib + 6 * s;
     }
     if (A.chat_mode != APP_CHAT_OFF) {
@@ -1274,67 +1299,134 @@ static float chips_h(int n, float w, int draw_gap) {
     for (i = 0; i < n; i++) h += (w < 210 * s ? 52 : T.clients[i][0] ? 58 : 40) * s + (draw_gap ? 6 * s : 0);
     return h;
 }
-/* The layout is one of three. With corners, on a wide screen and a board that does not fill its room, the board has
- * the whole canvas and the way back, the players, the tools and the actions lie over its corners. With sides, on a
- * wide screen where the corners will not do or for a board that fills its room, the way back and the players are in
- * a column at the left, the tools and the actions are in a column at the right, and the board is between them. When
- * the actions are too tall for their column they pack two to a row, and the words over them move to the left column.
- * With strips, on a tall screen or where nothing else fits, one strip across the top holds the way back, the tools
- * and the players, and one under the board holds the actions. A board that fills its room takes all the height
- * between the strips. */
-static layout_t choose(float W, float H, float aw, float ah, int n, float tilt, int fill) {
-    float s = ui_scale(), m = 6 * s, pad = 10 * s;
+/* How far a box reaches into the board's outline, in points. The outline is the board's four corners as gx_outline gives
+ * them. A box at the left reaches in from the outline's left edge, and one at the right from its right edge. */
+static float intrusion(const float *o, float W, float x0, float y0, float x1, float y1) {
+    int left = x0 + x1 < W;
+    float ya = y0 > o[1] ? y0 : o[1], yb = y1 < o[7] ? y1 : o[7], a, b;
+    if (ya >= yb) return 0;
+    if (left) {
+        a = x1 - (o[0] + (o[6] - o[0]) * (ya - o[1]) / (o[7] - o[1]));
+        b = x1 - (o[0] + (o[6] - o[0]) * (yb - o[1]) / (o[7] - o[1]));
+    } else {
+        a = (o[2] + (o[4] - o[2]) * (ya - o[3]) / (o[5] - o[3])) - x0;
+        b = (o[2] + (o[4] - o[2]) * (yb - o[3]) / (o[5] - o[3])) - x0;
+    }
+    return a > b ? a : b;
+}
+
+/* the columns: the way back and the players at the left, the tools and the actions at the right, the board between.
+ * L.sides is 0 when no columns fit */
+static layout_t sides_layout(float W, float H, int n) {
+    float s = ui_scale(), m = 6 * s;
+    float tw = 44 * s + 10 * s + gx_measure(app_game_name(T.key), 14 * s, 600 | TX_SERIF) + 6 * s;      /* the way back and the name, at its smaller size */
+    int pass;
     layout_t L;
     memset(&L, 0, sizeof L);
-    if (W >= H * 1.15f) {
-        int pass;
-        float tw = 44 * s + 10 * s + gx_measure(app_game_name(T.key), 14 * s, 600 | TX_SERIF) + 6 * s;      /* the way back and the name, at its smaller size */
-        if (!fill) {
-            float f = fit(ui_rect_of(m, m, W - 2 * m, H - 2 * m), aw, ah), sx = (W - aw * f) / 2, lh, rh, over;
-            L.cw = clampf(sx - 4 * s, 150 * s, 210 * s);
-            L.rw = clampf(sx - 4 * s, 156 * s, 230 * s);
-            lh = m + 44 * s + 14 * s + chips_h(n, L.cw, 1);
-            rh = m + 44 * s + 10 * s + actions(0, 0, L.rw, A_VERT, 0, 0);
-            /* a flat board fills its corners, and a tilted one leaves them empty, so only it may have something over them */
-            over = (L.cw > L.rw ? L.cw : L.rw) + m - sx;
-            if (lh <= H - m && rh <= H - m && (over <= 0 || (tilt >= 15 && over <= 70 * s))) {
-                L.board = ui_rect_of(m, m, W - 2 * m, H - 2 * m);
+    /* the board must have a fair part of the width, and where nothing does it takes less before the strips are tried.
+     * Packed actions try wider columns, one after another, until they are short enough. */
+    for (pass = 0; pass < 4; pass++) {
+        int pk = pass & 1, fl = A_VERT | (pk ? A_PACK | A_NOLINE : 0), k;
+        float cw = clampf(W * 0.2f, 150 * s, 210 * s), least = pass < 2 ? 0.35f : 0.25f;
+        if (cw < tw) cw = tw < 210 * s ? tw : 210 * s;
+        for (k = 0; k < (pk ? 5 : 1); k++) {
+            float rw = pk ? (176 + 21 * k) * s : clampf(W * 0.22f, 156 * s, 230 * s);
+            float lh = m + 44 * s + 14 * s + chips_h(n, cw, 1) + (pk ? action_line(0, 0, cw, 0) : 0);
+            float rh = m + 44 * s + 10 * s + actions(0, 0, rw, fl, 0, 0);
+            if (lh <= H - m && rh <= H - m && W - 4 * m - cw - rw >= W * least) {
+                L.sides = 1; L.cw = cw; L.rw = rw; L.aflags = fl;
+                L.board = ui_rect_of(2 * m + cw, m, W - 4 * m - cw - rw, H - 2 * m);
                 return L;
             }
         }
-        /* the board must have a fair part of the width, and where nothing does it takes less before the strips are tried.
-         * Packed actions try wider columns, one after another, until they are short enough. */
-        for (pass = 0; pass < 4; pass++) {
-            int pk = pass & 1, fl = A_VERT | (pk ? A_PACK | A_NOLINE : 0), k;
-            float cw = clampf(W * 0.2f, 150 * s, 210 * s), least = pass < 2 ? 0.35f : 0.25f;
-            if (cw < tw) cw = tw < 210 * s ? tw : 210 * s;
-            for (k = 0; k < (pk ? 5 : 1); k++) {
-                float rw = pk ? (176 + 21 * k) * s : clampf(W * 0.22f, 156 * s, 230 * s);
-                float lh = m + 44 * s + 14 * s + chips_h(n, cw, 1) + (pk ? action_line(0, 0, cw, 0) : 0);
-                float rh = m + 44 * s + 10 * s + actions(0, 0, rw, fl, 0, 0);
-                if (lh <= H - m && rh <= H - m && W - 4 * m - cw - rw >= W * least) {
-                    L.sides = 1; L.cw = cw; L.rw = rw; L.aflags = fl;
-                    L.board = ui_rect_of(2 * m + cw, m, W - 4 * m - cw - rw, H - 2 * m);
-                    return L;
+    }
+    return L;
+}
+
+/* one strip across the top and one under the board */
+static layout_t strips_layout(float W, float H, int n) {
+    float s = ui_scale(), m = 6 * s, pad = 10 * s, avail = W - 2 * m;
+    layout_t L;
+    memset(&L, 0, sizeof L);
+    L.strips = 1;
+    L.cols = (int)(avail / (170 * s));
+    if (L.cols < 1) L.cols = 1;
+    if (L.cols > n) L.cols = n;
+    if (L.cols > 2 && W < 600 * s) L.cols = 2;
+    L.chip_h = (avail - (L.cols - 1) * 6 * s) / L.cols < 210 * s ? 50 * s : 40 * s;
+    L.chips = ((n + L.cols - 1) / L.cols) * (L.chip_h + 6 * s);
+    L.top = m + 44 * s + 6 * s + L.chips;
+    L.bottom = actions(0, 0, W - 2 * pad, 0, 0, 0) + m;
+    L.board = ui_rect_of(m, L.top, W - 2 * m, H - L.top - L.bottom);
+    return L;
+}
+
+/* whether the boxes of the corners stay out of where a board is drawn, for the board's rectangle (before the line over a
+ * board's top edge takes its room) */
+static int corners_clear(float W, float H, const gx_view *v, int top_room, ui_rect b, float cw, float rw, float lh, float rh) {
+    float s = ui_scale(), m = 6 * s, ib = 44 * s, o[8], ty = top_room ? 38 * s : 0;
+    float tl = gx_measure(app_game_name(T.key), 17 * s, 600 | TX_SERIF) + ib + 26 * s;     /* the way back and the name */
+    (void)H;
+    gx_outline(v, b.x, b.y + ty, b.w, b.h - ty, 0.3f, o);
+    tl = tl < cw + 70 * s ? tl : cw + 70 * s;
+    return intrusion(o, W, m, m, m + tl, m + ib) <= 16 * s
+        && intrusion(o, W, m, m + ib + 14 * s, m + cw, lh) <= 16 * s
+        && intrusion(o, W, W - m - 3 * (ib + 6 * s), m, W - m, m + ib) <= 16 * s
+        && intrusion(o, W, W - m - rw, m + ib + 10 * s, W - m, rh) <= 16 * s;
+}
+
+/* The layout is one of three. With corners, on a wide screen, the board has the canvas and the way back, the players,
+ * the tools and the actions lie over its corners, where the board's drawing leaves them empty. The camera's view of the
+ * board says where it is drawn (gx_outline). A board that the boxes would cover is drawn smaller, down to four fifths of
+ * the width and height, centered and low, until they clear it. With sides,
+ * on a wide screen where the corners will not do or for a board that fills its room, the way back and the players are
+ * in a column at the left, the tools and the actions are in a column at the right, and the board is between them. When
+ * the actions are too tall for their column they pack two to a row, and the words over them move to the left column.
+ * With strips, on a tall screen or where nothing else fits, one strip across the top holds the way back, the tools and
+ * the players, and one under the board holds the actions. A board that fills its room takes all the height between the
+ * strips. On a wide screen the layout that leaves the board largest wins, the corners first and then the columns. */
+static layout_t choose(float W, float H, const gx_view *v, int top_room, float aw, float ah, int n, int fill) {
+    float s = ui_scale(), m = 6 * s, ty = top_room ? 38 * s : 0, fc = 0, fs = 0, fr = 0;
+    layout_t L, C, S, R;
+    memset(&L, 0, sizeof L);
+    memset(&C, 0, sizeof C);
+    memset(&S, 0, sizeof S);
+    if (W >= H * 1.15f) {
+        if (!fill) {
+            ui_rect full = ui_rect_of(m, m, W - 2 * m, H - 2 * m);
+            float f = fit(full, aw, ah), sx = (W - aw * f) / 2, lh, rh;
+            float cw = clampf(sx - 4 * s, 150 * s, 210 * s), rw = clampf(sx - 4 * s, 156 * s, 230 * s);
+            lh = m + 44 * s + 14 * s + chips_h(n, cw, 1);
+            rh = m + 44 * s + 10 * s + actions(0, 0, rw, A_VERT, 0, 0);
+            if (lh <= H - m && rh <= H - m) {
+                int k;
+                for (k = 100; k >= 80; k -= 2) {
+                    ui_rect b = ui_rect_of(0, 0, full.w * k / 100, full.h * k / 100);
+                    b.x = (W - b.w) / 2; b.y = H - m - b.h;
+                    if (corners_clear(W, H, v, top_room, b, cw, rw, lh, rh)) {
+                        C.cw = cw; C.rw = rw; C.board = b;
+                        fc = fit(ui_rect_of(b.x, b.y + ty, b.w, b.h - ty), aw, ah);
+                        if (k == 100) return C;
+                        break;
+                    }
                 }
             }
         }
-        memset(&L, 0, sizeof L);
+        S = sides_layout(W, H, n);
+        if (S.sides) fs = fit(ui_rect_of(S.board.x, S.board.y + ty, S.board.w, S.board.h - ty), aw, ah);
+        if (fc > 0 && !fill) {
+            R = strips_layout(W, H, n);
+            fr = fit(ui_rect_of(R.board.x, R.board.y + ty, R.board.w, R.board.h - ty), aw, ah);
+            if (fc >= fs && fc >= fr) return C;
+        }
+        if (S.sides && fill) return S;
+        if (S.sides) {
+            R = strips_layout(W, H, n);
+            fr = fit(ui_rect_of(R.board.x, R.board.y + ty, R.board.w, R.board.h - ty), aw, ah);
+            return fr <= fs ? S : R;
+        }
     }
-    {
-        float avail = W - 2 * m;
-        L.strips = 1;
-        L.cols = (int)(avail / (170 * s));
-        if (L.cols < 1) L.cols = 1;
-        if (L.cols > n) L.cols = n;
-        if (L.cols > 2 && W < 600 * s) L.cols = 2;
-        L.chip_h = (avail - (L.cols - 1) * 6 * s) / L.cols < 210 * s ? 50 * s : 40 * s;
-        L.chips = ((n + L.cols - 1) / L.cols) * (L.chip_h + 6 * s);
-        L.top = m + 44 * s + 6 * s + L.chips;
-        L.bottom = actions(0, 0, W - 2 * pad, 0, 0, 0) + m;
-        L.board = ui_rect_of(m, L.top, W - 2 * m, H - L.top - L.bottom);
-    }
-    return L;
+    return strips_layout(W, H, n);
 }
 
 /* the table of a game Play has no board for yet */
@@ -1373,7 +1465,7 @@ void table_draw(void) {
     ah = sc.view.h + 2 * (sc.view.pad ? sc.view.pad : 0.4f);
     if (n > 8) n = 8;
     nrects = 0;
-    L = choose(W, H, aw, ah, n, sc.view.tilt, sc.fill);
+    L = choose(W, H, &sc.view, sc.top_room, aw, ah, n, sc.fill);
     layout_mode = L.strips ? "strips" : L.sides ? "sides" : "corners";
     b = L.board;
     if (L.strips) {
@@ -1390,6 +1482,10 @@ void table_draw(void) {
     if (sc.top_room) { b.y += 38 * s; b.h -= 38 * s; }     /* the line about the move has its own room above this board */
     T.board = b;
     note("board", b.x, b.y, b.w, b.h);
+    if (sc.fill) {
+        layout_outline[0] = b.x; layout_outline[1] = b.y; layout_outline[2] = b.x + b.w; layout_outline[3] = b.y;
+        layout_outline[4] = b.x + b.w; layout_outline[5] = b.y + b.h; layout_outline[6] = b.x; layout_outline[7] = b.y + b.h;
+    } else if (b.w > 10 && b.h > 10) gx_outline(&sc.view, b.x, b.y, b.w, b.h, 0.3f, layout_outline);
     /* the board first, so that what lies over it takes the pointer before it */
     if (T.g && b.w > 10 && b.h > 10) {
         gx_scene(b.x, b.y, b.w, b.h, &sc.view, sc.items, sc.n, sc.bg);
@@ -1453,12 +1549,13 @@ int table_key(int key, int mods, int intext) {
     if (T.chat_up || T.menu_up) return 0;
     if (ui_focused() == T.board_id || !ui_focused()) {
         if (T.g && T.g->keydown && T.g->keydown(key, mods)) { pf_redraw(); return 1; }
-        if ((key == 'f' || key == 'F') && !(mods & (PN_CTRL | PN_CMD | PN_ALT)) && pf_has(PF_FULLSCREEN)) { pf_fullscreen(!pf_is_fullscreen()); return 1; }
-        if (key == PN_K_ESC && pf_is_fullscreen()) { pf_fullscreen(0); return 1; }
+        if ((key == 'f' || key == 'F') && !(mods & (PN_CTRL | PN_CMD | PN_ALT)) && pf_has(PF_FULLSCREEN)) { table_fullscreen(!pf_is_fullscreen()); return 1; }
+        if (key == PN_K_ESC && pf_is_fullscreen()) { table_fullscreen(0); return 1; }
     }
     return 0;
 }
 void table_pointer_any(void) {}
+void table_input(void) { if (T.open && T.g && T.g->input) T.g->input(); }
 int table_wheel(float x, float y, float dx, float dy, int mods) {
     ui_rect b = T.board;
     if (!T.g || !T.g->wheel || T.chat_up || T.menu_up || app_modal_open()) return 0;

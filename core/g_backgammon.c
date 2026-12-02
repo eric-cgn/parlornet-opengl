@@ -9,6 +9,10 @@
  * the one nearest the middle, carries how many checkers it stands for, itself and the ones hidden under it. The
  * bar does the same. The trays hold the borne-off checkers edge on, and all fifteen fit.
  *
+ * A click on a checker that can move picks it up, and the next click on a marked place drops it. The checker in hand is
+ * drawn lifted and follows a mouse. Pressing on a checker, dragging it and letting go works as well. With two dice, a
+ * place that both of them reach together is marked too, when every step on the way is open.
+ *
  * Every action is around the board: Roll and Double, Take and Drop, Undo and Done. Enter and the space bar roll at
  * the start of a turn, move the checker the arrow keys picked during this turn, and finish the turn only once no
  * step is left to play. */
@@ -59,8 +63,13 @@ static struct {
     int aimed;                  /* the arrow keys picked something during this turn */
     int done;                   /* every step played: Done finishes the turn */
     int dragging, drag_moved;
+    int held;                   /* a click picked the checker of sel up, and the next click drops it */
+    int hov;                    /* 1: a mouse is over the board while a checker is held, and the checker follows it */
+    char over[8];               /* the place the held checker would be dropped on, where the pointer is, or "" */
     float dx, dy, sx, sy;
     char drag_from[8];
+    char chain[3][12];          /* the steps of a move over both dice that wait for the step before them to be played */
+    int nchain;
     int offer_menu;
     int ev_used[4], nev_used;   /* the pips of the steps played back since the roll, to gray the dice as they are used */
     /* checkers flying in: the stack's key and where the top one comes from */
@@ -164,11 +173,14 @@ static void fly(int seat, const char *from, const char *to, double delay) {
 }
 
 /* ---- the view and the events --------------------------------------------------------------------------------- */
-static void bg_open(void) { memset(&B, 0, sizeof B); B.cube = 1; B.owner = -1; B.turn = -1; }
+static struct { int kind, held, shown; double due; } AU;       /* the automatic roll and end of turn, below */
+static void bg_open(void) { memset(&AU, 0, sizeof AU); memset(&B, 0, sizeof B); B.cube = 1; B.owner = -1; B.turn = -1; }
 static void bg_close(void) {}
 
+static int moves_from(const char *from, int *idx);
+static void auto_update(void);
 static void bg_view(int n, const char **lines) {
-    int i, k, new_turn, started = 0;
+    int i, k, new_turn, started = 0, tmp[24];
     char phase[12];
     int turn = -1;
     phase[0] = 0;
@@ -206,10 +218,14 @@ static void bg_view(int n, const char **lines) {
         B.nfly = g;
     }
     B.nev_used = 0;
-    if (new_turn) { B.sel[0] = 0; B.kbd[0] = 0; B.aimed = 0; B.offer_menu = 0; }
+    if (new_turn) { B.sel[0] = 0; B.kbd[0] = 0; B.aimed = 0; B.offer_menu = 0; B.held = 0; B.hov = 0; B.dragging = 0; B.nchain = 0; }
+    /* a checker in hand whose place has nothing to move any more goes back */
+    if (B.sel[0] && !moves_from(B.sel, tmp)) { B.sel[0] = 0; B.held = 0; B.hov = 0; B.dragging = 0; }
     if (!(s_eq(B.phase, "move") && tb_my_turn())) B.done = 0;
-    if (s_eq(B.phase, "move") && tb_my_turn() && !B.nmoves && !B.ndice) B.done = 1;
+    /* nothing can be played: the turn is complete, with a die left or not */
+    if (s_eq(B.phase, "move") && tb_my_turn() && !B.nmoves) B.done = 1;
     if (!B.have_dice && B.has_rolled) { B.have_dice = 1; B.dice_seat = B.turn; B.dice_vals[0] = B.rolled[0]; B.dice_vals[1] = B.rolled[1]; B.dice_dur = 0; }
+    auto_update();
 }
 
 /* the pips a step uses: how far it goes, counting the bar as before the first point and off as past the last */
@@ -314,12 +330,92 @@ static int moves_from(const char *from, int *idx) {
     return n;
 }
 static int find_move(const char *tok) { int i; for (i = 0; i < B.nmoves; i++) if (s_eq(B.moves[i], tok)) return i; return -1; }
+/* the step that waits after a step of a move over both dice: it goes once the board after the first is in, and only
+ * if the list of legal steps has it */
 static void played(const char *final) {
+    if (B.nchain && s_starts(final, "OK")) {
+        char tok[12];
+        s_cpy(tok, B.chain[0], sizeof tok);
+        memmove(B.chain[0], B.chain[1], sizeof B.chain[0] * 2);
+        B.nchain--;
+        if (find_move(tok) >= 0) { tb_mov(tok, played); return; }
+        B.nchain = 0;
+        tb_toast("The second step of that move is not possible. You can undo the first.", 0);
+        return;
+    }
+    B.nchain = 0;
     if (s_eq(final, "OK done")) { B.done = 1; tb_say("All steps are played. Press Done to finish the turn, or undo a step."); }
 }
 static void play(const char *tok) {
-    B.sel[0] = 0; B.kbd[0] = 0; B.dragging = 0;
+    B.sel[0] = 0; B.kbd[0] = 0; B.dragging = 0; B.held = 0; B.nchain = 0;
     tb_mov(tok, played);
+}
+
+/* Where the checker of a place can go: each legal step, and each move over both dice (or, with a double, over more of
+ * its dice) whose steps are all open. The list of legal steps has the first step of such a move. The later steps are
+ * not in it before the first is played, so they are checked against the board here, and again against the list when
+ * their turn comes. */
+typedef struct { char to[8]; char tok[4][12]; int n; } plan_t;
+static int opp_count(int p) { int v = B.m.pts[p - 1]; if (tb_seat() == 1) v = -v; return v < 0 ? -v : 0; }
+static int plans_from(const char *from, plan_t *pl, int max) {
+    int idx[24], n, i, k, np = 0, seat = tb_seat() == 1 ? 1 : 0, dir = seat ? 1 : -1, base, same = 1;
+    n = moves_from(from, idx);
+    for (i = 0; i < n && np < max; i++) {
+        const char *to = strchr(B.moves[idx[i]], '-') + 1;
+        memset(&pl[np], 0, sizeof pl[np]);
+        s_cpy(pl[np].to, to, sizeof pl[np].to);
+        s_cpy(pl[np].tok[0], B.moves[idx[i]], sizeof pl[np].tok[0]);
+        pl[np++].n = 1;
+    }
+    if (B.ndice < 2 || (s_eq(from, "bar") && B.m.bar[seat] != 1)) return np;
+    base = pos_of(seat, from);
+    for (k = 1; k < B.ndice; k++) if (B.dice[k] != B.dice[0]) same = 0;
+    if (same) {
+        /* a double: the places 2, 3 and 4 dice away, when every place on the way is open */
+        int d = B.dice[0], pos = base, step;
+        for (step = 1; step <= B.ndice && np < max; step++) {
+            pos += dir * d;
+            if (pos < 1 || pos > 24 || opp_count(pos) > 1) break;
+            if (step == 1) continue;
+            memset(&pl[np], 0, sizeof pl[np]);
+            s_fmt(pl[np].to, sizeof pl[np].to, "%d", pos);
+            s_cpy(pl[np].tok[0], pl[0].tok[0], sizeof pl[np].tok[0]);
+            for (k = 1; k < step; k++) {
+                s_fmt(pl[np].tok[k], sizeof pl[np].tok[k], "%d-%d", base + dir * d * k, base + dir * d * (k + 1));
+            }
+            pl[np++].n = step;
+        }
+        return np;
+    }
+    for (i = 0; i < n && np < max; i++) {
+        int d1 = step_pips(seat, from, pl[i].to), e, dest, mid = pos_of(seat, pl[i].to), dup = 0;
+        if (s_eq(pl[i].to, "off") || pl[i].n != 1 || d1 < 1) continue;
+        e = B.dice[0] == d1 ? B.dice[1] : B.dice[0];
+        if (B.dice[0] != d1 && B.dice[1] != d1) continue;
+        dest = mid + dir * e;
+        if (dest < 1 || dest > 24 || opp_count(dest) > 1) continue;
+        for (k = 0; k < np; k++) { char t[8]; s_fmt(t, sizeof t, "%d", dest); if (s_eq(pl[k].to, t)) dup = 1; }
+        if (dup) continue;
+        memset(&pl[np], 0, sizeof pl[np]);
+        s_fmt(pl[np].to, sizeof pl[np].to, "%d", dest);
+        s_cpy(pl[np].tok[0], pl[i].tok[0], sizeof pl[np].tok[0]);
+        s_fmt(pl[np].tok[1], sizeof pl[np].tok[1], "%d-%d", mid, dest);
+        pl[np++].n = 2;
+    }
+    return np;
+}
+static int find_plan(const plan_t *pl, int n, const char *to) {
+    int i;
+    for (i = 0; i < n; i++) if (s_eq(pl[i].to, to)) return i;
+    return -1;
+}
+/* drops the checker in hand on a place: the plan's first step goes now and the rest follow */
+static void drop(const plan_t *p) {
+    int i;
+    B.sel[0] = 0; B.kbd[0] = 0; B.dragging = 0; B.held = 0; B.hov = 0; B.over[0] = 0;
+    B.nchain = p->n - 1;
+    for (i = 1; i < p->n; i++) s_cpy(B.chain[i - 1], p->tok[i], sizeof B.chain[0]);
+    tb_mov(p->tok[0], played);
 }
 static void cmd(const char *tok) { tb_mov(tok, 0); }
 static void finish(void) { B.done = 0; tb_end(); }
@@ -347,50 +443,147 @@ static void board_point(float px, float py, float z, float *x, float *y) {
     if (mirror()) *x = W - *x;
 }
 
-static void bg_pointer(int kind, float px, float py, int id, int touch, int mods) {
-    float x, y;
-    char here[8], tok[20], t[8];
-    int idx[24], n;
-    (void)id; (void)touch; (void)mods;
-    board_point(px, py, 0, &x, &y);
-    source_at(x, y, here);
-    if (kind == PN_MOVE) {
-        int h = can_move() && here[0] && moves_from(here, idx) > 0;
-        if (B.dragging) { board_point(px, py, 0.7f, &B.dx, &B.dy); tb_redraw(); }
-        if (!s_eq(h ? here : "", B.hover)) { s_cpy(B.hover, h ? here : "", 8); tb_redraw(); }
-        target_at(x, y, t);
-        tb_cursor(B.dragging ? PF_CUR_GRABBING : (h || (B.sel[0] && t[0])) ? PF_CUR_POINTER : PF_CUR_DEFAULT);
+/* ---- the automatic roll and end of turn ------------------------------------------------------------------------
+ * Like the telnet front end: at the start of the player's turn the dice are rolled after a countdown of five seconds,
+ * and once nothing is left to play the turn is ended after another. A press of the pointer or a key anywhere stops the
+ * countdown and leaves the roll, or Done and Undo, to the player. A countdown that was stopped or that ran does not
+ * start again until the turn moves on. The countdowns run here and leave the server's turn clock alone. */
+#define AUTO_MS 5000
+enum { AU_NONE, AU_ROLL, AU_END };
+static int auto_kind_now(void) {
+    if (!tb_auto_turn() || tb_over() || !tb_my_turn() || B.offer_menu) return AU_NONE;
+    if (s_eq(B.phase, "roll")) return AU_ROLL;
+    if (s_eq(B.phase, "move") && !B.nmoves && !B.dragging) return AU_END;
+    return AU_NONE;
+}
+static int auto_left(double now) {
+    int n = (int)((AU.due - now + 999) / 1000);
+    return n < 1 ? 1 : n > 5 ? 5 : n;
+}
+static void auto_text(char *out, int size) {
+    int n = auto_left(pf_now_ms());
+    char t[16];
+    s_fmt(t, sizeof t, "%d second%s", n, n == 1 ? "" : "s");
+    if (AU.kind == AU_END) s_fmt(out, size, "Ending your turn in %s. Tap or press a key to undo.", t);
+    else s_fmt(out, size, "Rolling in %s. Tap or press a key to %s.", t, B.cube_ok[tb_seat() == 1 ? 1 : 0] ? "double or wait" : "wait");
+}
+/* the next change of the number: the whole second after the start */
+static void auto_wake(double now) {
+    double left = AU.due - now, part = left - (double)((int)(left / 1000)) * 1000;
+    tb_wake(part < 1 ? 1000 : (int)(part + 1));
+}
+static void auto_update(void) {
+    double now = pf_now_ms();
+    int k = auto_kind_now();
+    char t[96];
+    if (!k) { AU.kind = AU.held = 0; return; }
+    if (k == AU.held) { AU.kind = 0; return; }
+    if (AU.kind != k) {
+        AU.kind = k; AU.due = now + AUTO_MS; AU.shown = 5;
+        auto_text(t, sizeof t);
+        tb_say(t);
+        tb_redraw();
+        auto_wake(now);
         return;
     }
-    if (kind == PN_LEAVE) { B.hover[0] = 0; tb_redraw(); return; }
+    if (now >= AU.due) {
+        AU.held = k; AU.kind = 0;
+        if (k == AU_ROLL) cmd("roll"); else finish();
+        tb_redraw();
+        return;
+    }
+    if (auto_left(now) != AU.shown) { AU.shown = auto_left(now); tb_redraw(); }
+    auto_wake(now);
+}
+static void auto_stop(void) {
+    if (!AU.kind) return;
+    AU.held = AU.kind; AU.kind = 0;
+    tb_say("Automatic play stopped.");
+    tb_redraw();
+}
+
+/* What the pointer shows: a checker in hand is the closed hand, and a checker that can be picked up is the open hand. */
+static void pointer_shape(const char *here) {
+    int idx[24];
+    tb_cursor(B.dragging || B.held ? PF_CUR_GRABBING : can_move() && here[0] && moves_from(here, idx) > 0 ? PF_CUR_GRAB : PF_CUR_DEFAULT);
+}
+/* the checker goes back where it was, with nothing played */
+static void put_back(void) {
+    if (!B.sel[0] && !B.held && !B.dragging) return;
+    B.sel[0] = 0; B.kbd[0] = 0; B.dragging = 0; B.held = 0; B.hov = 0; B.over[0] = 0;
+    tb_redraw();
+}
+/* the place under the pointer that the checker in hand may be dropped on, or "" */
+static void note_over(float x, float y) {
+    char t[8];
+    plan_t pl[8];
+    int np;
+    B.over[0] = 0;
+    if (!B.sel[0]) return;
+    target_at(x, y, t);
+    np = plans_from(B.sel, pl, 8);
+    if (t[0] && find_plan(pl, np, t) >= 0) s_cpy(B.over, t, sizeof B.over);
+}
+
+/* One click picks a checker up, and the next click drops it on a marked place. Pressing on a checker, dragging it and
+ * letting go on a marked place does the same. A click anywhere else, on the place it came from, or Escape puts it back.
+ * A checker in hand is drawn lifted and follows a mouse, and the place under it that it may go to is lit. */
+static void bg_pointer(int kind, float px, float py, int id, int touch, int mods) {
+    float x, y;
+    char here[8], t[8];
+    plan_t pl[8];
+    int idx[24], n, np;
+    (void)id; (void)mods;
+    board_point(px, py, 0, &x, &y);
+    source_at(x, y, here);
+    if (kind == PN_LEAVE) { B.hover[0] = 0; B.hov = 0; tb_cursor(PF_CUR_DEFAULT); tb_redraw(); return; }
+    if (kind == PN_MOVE) {
+        int h = can_move() && here[0] && moves_from(here, idx) > 0;
+        if (B.dragging || (B.held && !touch)) { board_point(px, py, 0.7f, &B.dx, &B.dy); B.hov = 1; tb_redraw(); }
+        note_over(x, y);
+        if (!s_eq(h ? here : "", B.hover)) { s_cpy(B.hover, h ? here : "", 8); tb_redraw(); }
+        pointer_shape(here);
+        return;
+    }
     if (!can_move()) return;
     if (kind == PN_DOWN) {
-        if (B.sel[0]) {
+        if (B.held || B.sel[0]) {
+            /* a checker is in hand: this click drops it on a marked place, or puts it back */
             target_at(x, y, t);
-            s_fmt(tok, sizeof tok, "%s-%s", B.sel, t);
-            if (t[0] && find_move(tok) >= 0) { play(tok); return; }
+            np = plans_from(B.sel, pl, 8);
+            n = t[0] ? find_plan(pl, np, t) : -1;
+            if (n >= 0) { drop(&pl[n]); pointer_shape(here); return; }
+            if (!here[0] || s_eq(here, B.sel) || !moves_from(here, idx)) { put_back(); pointer_shape(here); return; }
         }
         if (here[0] && moves_from(here, idx)) {
+            /* pressing on a checker that can move: it is in hand if this turns out to be a click, or dragged if the pointer moves */
             s_cpy(B.sel, here, 8); s_cpy(B.drag_from, here, 8);
-            B.dragging = 1; B.drag_moved = 0;
-            B.dx = B.sx = x; B.dy = B.sy = y;
-        } else B.sel[0] = 0;
+            B.held = 0; B.hov = 0; B.dragging = 1; B.drag_moved = 0;
+            B.sx = x; B.sy = y;
+            board_point(px, py, 0.7f, &B.dx, &B.dy);
+        } else put_back();
+        pointer_shape(here);
         tb_redraw();
     } else if (kind == PN_UP && B.dragging) {
         float hx, hy, moved;
         board_point(px, py, 0.7f, &hx, &hy);
         moved = (float)sqrt((x - B.sx) * (x - B.sx) + (y - B.sy) * (y - B.sy));
-        target_at(hx, hy, t);
-        s_fmt(tok, sizeof tok, "%s-%s", B.drag_from, t);
         B.dragging = 0;
-        if (moved > 0.4f && t[0] && find_move(tok) >= 0) { play(tok); return; }
-        if (moved <= 0.4f && B.sel[0]) {
-            /* a single click on a checker with one way to go plays it */
-            n = moves_from(B.sel, idx);
-            if (n == 1) { play(B.moves[idx[0]]); return; }
+        if (moved > 0.4f) {
+            /* dragged: dropped where it was let go, or back where it came from */
+            target_at(hx, hy, t);
+            np = plans_from(B.drag_from, pl, 8);
+            n = t[0] ? find_plan(pl, np, t) : -1;
+            if (n >= 0) { drop(&pl[n]); pointer_shape(here); return; }
+            put_back();
+        } else {
+            B.held = 1;
+            B.hov = !touch;
+            tb_say("Picked up. Click a marked place to drop it, or click it again to put it back.");
         }
+        pointer_shape(here);
         tb_redraw();
-    } else if (kind == PN_CANCEL) { B.dragging = 0; tb_redraw(); }
+    } else if (kind == PN_CANCEL) { B.dragging = 0; if (!B.held) B.sel[0] = 0; pointer_shape(here); tb_redraw(); }
 }
 
 static int bg_key(int key, int mods) {
@@ -455,7 +648,7 @@ static int bg_key(int key, int mods) {
         }
         if (strchr(B.kbd, '-')) { char tok[12]; s_cpy(tok, B.kbd, sizeof tok); play(tok); return 1; }
     }
-    if (key == PN_K_ESC && B.sel[0]) { B.sel[0] = 0; B.kbd[0] = 0; return 1; }
+    if (key == PN_K_ESC && (B.sel[0] || B.held)) { put_back(); tb_cursor(PF_CUR_DEFAULT); return 1; }
     (void)mods;
     return 0;
 }
@@ -540,11 +733,13 @@ static void list_steps(char *out, int size) {
 }
 static void bg_hint(char *out, int size) {
     out[0] = 0;
+    if (AU.kind) { auto_text(out, size); return; }
     if (s_eq(B.phase, "roll")) s_cpy(out, "Your turn: roll the dice", size);
     else if (s_eq(B.phase, "take")) s_cpy(out, "Take or drop the double", size);
     else if (s_eq(B.phase, "resign")) s_cpy(out, "Accept or reject the offer", size);
     else if (s_eq(B.phase, "move")) {
         if (B.done || !B.nmoves) s_cpy(out, "Done, or undo a step", size);
+        else if (B.held) s_cpy(out, "Click a marked place to drop it", size);
         else if (B.ndice) {
             int i;
             s_cpy(out, "Move ", size);
@@ -555,6 +750,7 @@ static void bg_hint(char *out, int size) {
 static void bg_status(char *out, int size) {
     out[0] = 0;
     if (!tb_my_turn()) return;
+    if (AU.kind) { auto_text(out, size); return; }
     if (s_eq(B.phase, "roll")) s_cpy(out, "Roll the dice, or double.", size);
     else if (s_eq(B.phase, "take")) s_cpy(out, "Take or drop the double.", size);
     else if (s_eq(B.phase, "move")) {
@@ -728,7 +924,7 @@ static void bg_frame(double now, g_scene *sc) {
     /* marks: which checkers can move, and where the picked one may go */
     if (can_move()) {
         char srcs[24][8];
-        int ns = 0, k, idx[24], n;
+        int ns = 0, k, n;
         for (i = 0; i < B.nmoves; i++) {
             char s[8];
             const char *dash = strchr(B.moves[i], '-');
@@ -747,13 +943,15 @@ static void bg_frame(double now, g_scene *sc) {
             quad(sc, tp.x, tp.y, tp.z + CH + 0.01f, 2 * R * 1.25f, 2 * R * 1.25f, GX_RING, hl ? 0xffd27a : 0xe3a83c, hl ? 0.95f : 0.55f);
         }
         if (B.sel[0]) {
-            n = moves_from(B.sel, idx);
+            plan_t pl[8];
+            n = plans_from(B.sel, pl, 8);
             for (k = 0; k < n; k++) {
-                const char *to = strchr(B.moves[idx[k]], '-') + 1;
-                float big = s_eq(B.moves[idx[k]], B.kbd) ? 1.3f : 1;
+                const char *to = pl[k].to;
+                int kb = (pl[k].n == 1 && s_eq(pl[k].tok[0], B.kbd)) || (B.over[0] && s_eq(to, B.over));
+                float big = kb ? 1.3f : 1;
                 if (s_eq(to, "off")) {
                     quad(sc, (TRAY_L + TRAY_R) / 2, (H / 2 + BOT) / 2 + 0.1f, 0.02f, TRAY_R - TRAY_L - 0.1f, BOT - H / 2 - 0.3f, GX_ROUND, MARK_RING,
-                         s_eq(B.moves[idx[k]], B.kbd) ? 0.5f : 0.3f);
+                         kb ? 0.5f : 0.3f);
                 } else {
                     char key[8];
                     int c;
@@ -796,10 +994,14 @@ static void bg_frame(double now, g_scene *sc) {
                     lifted = 1;
                 }
             }
-            if (B.dragging && B.drag_from[0] && ((s_eq(B.drag_from, "bar") && key[0] == 'b' && (int)s_num(key + 3) == tb_seat()) ||
+            if ((B.dragging || B.held) && B.drag_from[0] && ((s_eq(B.drag_from, "bar") && key[0] == 'b' && (int)s_num(key + 3) == tb_seat()) ||
                 (key[0] == 'p' && s_eq(B.drag_from, key + 1))) &&
-                (float)sqrt((B.dx - B.sx) * (B.dx - B.sx) + (B.dy - B.sy) * (B.dy - B.sy)) > 0.3f) {
-                lift.x = B.dx; lift.y = B.dy; lift.z = 0.7f; lift.slab = 0; lifted = 1;
+                (B.held || (float)sqrt((B.dx - B.sx) * (B.dx - B.sx) + (B.dy - B.sy) * (B.dy - B.sy)) > 0.3f)) {
+                if (B.held && !B.hov) {
+                    /* held with no mouse to follow, as on a touch screen: the checker stands lifted where it was */
+                    lift = stack_pos(key, room_shown(key, n) - 1, n); lift.z += 0.35f;
+                } else { lift.x = B.dx; lift.y = B.dy; lift.z = 0.7f; lift.slab = 0; }
+                lifted = 1;
             }
             rest = lifted ? n - 1 : n;
             k = room_shown(key, rest);
@@ -834,6 +1036,14 @@ static void bg_frame(double now, g_scene *sc) {
             it->ink = 0x1d1d1d; it->a = dd[i].used ? 0x9d978b : 0xf7f3ea;
         }
     }
+    /* the countdown before the automatic roll, as a number on the player's side where the dice come, when the cube may be offered */
+    if (AU.kind == AU_ROLL && B.cube_ok[viewer()]) {
+        static char count[4];
+        float cx = (BAR_R + BAR_R + 6) / 2;
+        s_fmt(count, sizeof count, "%d", auto_left(now));
+        quad(sc, cx, H / 2, 0.05f, 1.1f, 1.1f, GX_ROUND, 0x14110d, 0.8f);
+        it = g_item(sc, GX_TEXT); it->x = cx; it->y = H / 2 + 0.05f; it->z = 0.08f; it->text = count; it->size = 0.65f; it->a = 0xf4efe5; it->align = GX_CENTER;
+    }
     /* the doubling cube: on the bar showing its value, or on its owner's side */
     {
         static const int FACE[] = {0, 1, 2, 0, 3, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 5};
@@ -849,9 +1059,46 @@ static void bg_frame(double now, g_scene *sc) {
     if (mirror()) for (i = start; i < sc->n; i++) if (sc->items[i].t != GX_BOARD) sc->items[i].x = W - sc->items[i].x;
 }
 
+/* where the places are on the surface, in points, for the tests: "point n" for each of the 24 points (absolute numbers, as
+ * in the steps), "bar" and "off", each where a checker is picked up or dropped */
+int bg_spots(char *out, int size) {
+    int p, o = 0, c;
+    float px, py, bx;
+    out[0] = 0;
+    for (p = 1; p <= 24 && o < size - 40; p++) {
+        c = column(p);
+        bx = col_x(c);
+        gx_project(mirror() ? W - bx : bx, is_top(p) ? 2.0f : 9.6f, 0, &px, &py);
+        o += s_fmt(out + o, size - o, "point %d %d %d\n", p, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    gx_project(mirror() ? W - (BAR_L + BAR_R) / 2 : (BAR_L + BAR_R) / 2, H / 2, 0, &px, &py);
+    o += s_fmt(out + o, size - o, "bar %d %d\n", (int)(px + 0.5f), (int)(py + 0.5f));
+    gx_project(mirror() ? W - (TRAY_L + TRAY_R) / 2 : (TRAY_L + TRAY_R) / 2, (H / 2 + BOT) / 2, 0, &px, &py);
+    o += s_fmt(out + o, size - o, "off %d %d\n", (int)(px + 0.5f), (int)(py + 0.5f));
+    /* "checker key i w" for each checker drawn on a point or the bar ("w" for seat 0, "r" for seat 1), where the middle of
+     * its top is, counted from the edge of its stack */
+    {
+        int seat, k, i, n;
+        char key[8];
+        for (k = 0; k < 26; k++) for (seat = 0; seat < 2; seat++) {
+            if (k < 24) { if (!(B.shown.pts[k] * (seat ? -1 : 1) > 0)) continue; s_fmt(key, 8, "p%d", k + 1); }
+            else if (k == 24 + seat) s_fmt(key, 8, "bar%d", seat);
+            else continue;
+            n = count(&B.shown, key);
+            for (i = 0; i < room_shown(key, n) && o < size - 60; i++) {
+                pos_t c = stack_pos(key, i, n);
+                gx_project(mirror() ? W - c.x : c.x, c.y, c.z + CH, &px, &py);
+                o += s_fmt(out + o, size - o, "checker %s %d %s %d %d\n", key, i, seat ? "r" : "w", (int)(px + 0.5f), (int)(py + 0.5f));
+            }
+        }
+    }
+    return o;
+}
+static void bg_tick(void) { auto_update(); }
+static void bg_input(void) { auto_stop(); }
 static int bg_animating(double now) { (void)now; return animating_now || B.nfly > 0; }
 static unsigned bg_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 static void bg_palette(void) { tb_redraw(); }
 
 const game_def g_backgammon = {"backgammon/1", "Backgammon", bg_open, bg_close, bg_view, bg_event, bg_describe, bg_frame, bg_animating,
-                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0, bg_event_ms};
+                               bg_pointer, bg_key, bg_status, bg_hint, bg_actions, bg_act, bg_seat_color, 0, bg_palette, 0, bg_event_ms, bg_tick, bg_input};

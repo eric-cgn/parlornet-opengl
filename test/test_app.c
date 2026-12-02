@@ -1,6 +1,7 @@
 /* Tests of the program around the games, through the test platform: the string helpers, the readers of the
  * server's lists, the colors, and what Play asks of a parlor when it connects and signs in. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../core/platform.h"
 #include "../core/str.h"
@@ -262,6 +263,7 @@ static void agreement(void) {
 static const char *BODY_ROLL = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nCA 1 0\n";
 static const char *BODY_MOVE = "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nD 5 2\nDR 5 2\nM 13-8\nM 13-11\n";
 static const char *BODY_DONE = "P 1 -2 0 0 0 1 5 0 3 0 0 0 0 -4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ move\nDR 5 2\n";
+static void backgammon_pointer(void);
 static void table(void) {
     feed("OK\nOK\nOK\nOK\nOK\n");        /* the lobby's lists: tables, invitations, who is online, turns, scores */
     CHECK(pn_proto_waiting() == 0);
@@ -311,6 +313,348 @@ static void table(void) {
     feed("EVENT 7 10 NEXT 1\n");
     feed_board(7, 11, "W 1\nQ roll\n", "OK 11\n");
     CHECK(gl_errors == 0);
+    backgammon_pointer();
+}
+
+/* Picking a checker up and dropping it with the pointer, on a board of this player's (seat 0, home board at the bottom
+ * right). The pointer is put where the board's point is drawn. */
+static void bg_pointer_at(int kind, int touch, int point) {
+    int c = point <= 12 ? 12 - point : point - 13;
+    float bx = c < 6 ? 1.0f + (float)c : 8.1f + (float)(c - 6), by = point >= 13 ? 2.0f : 9.6f, px, py;
+    if (tb_bg_left()) bx = 16.0f - bx;
+    gx_project(bx, by, 0, &px, &py);
+    pn_pointer(kind, px, py, 0, touch, 0);
+}
+static void bg_click(int point) { bg_pointer_at(PN_DOWN, 0, point); bg_pointer_at(PN_UP, 0, point); }
+/* the bar is point 0 here */
+static void bg_bar_at(int kind) {
+    float px, py, bx = tb_bg_left() ? 16.0f - 7.05f : 7.05f;
+    gx_project(bx, 5.8f, 0, &px, &py);
+    pn_pointer(kind, px, py, 0, 0, 0);
+}
+static int count_moves(void) { int i, n = 0; for (i = 0; i < np_nsent; i++) if (!strncmp(np_sent[i], "MOVE\t7\t", 7)) n++; return n; }
+static int bgs = 11;                    /* the number of the table's newest event */
+/* the opponent has moved, and it is this player's turn with a 6 and a 1 */
+static void bg_roll(const char *body) {
+    char ev[64];
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 0\nEVENT 7 %d ROLL 0 6 1\n", bgs + 1, bgs + 2);
+    feed(ev);
+    bgs += 3;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+/* the reply to a step: its event and the board after it, the reply that says more steps are left */
+static void bg_step(const char *from_to, const char *body) {
+    char ev[64];
+    s_fmt(ev, sizeof ev, "EVENT 7 %d STEP 0 %s\n", bgs + 1, from_to);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK more %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+static int sent_move(const char *tok) {
+    char l[48];
+    s_fmt(l, sizeof l, "MOVE\t7\t@%d/*/MC\t%s", bgs, tok);
+    return sent(l);
+}
+static void backgammon_pointer_run(void) {
+    static const char *HEAD = "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\n";
+    static const char *ROLL61 = "D 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM 13-7\nM 24-18\nM 24-23\nM 8-2\nM 8-7\nM 6-5\n";
+    static const char *AFTER_13_7 = "P 1 -2 0 0 0 0 5 1 3 0 0 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 1\nC 1 -\nW 0\nQ move\nN 1\nDR 6 1\nM 24-23\nM 8-7\nM 6-5\nM 7-6\n";
+    char body[800], start[800];
+    s_fmt(start, sizeof start, "%s%s", HEAD, ROLL61);
+    bg_roll(start);
+    /* a click on a checker that can move picks it up and sends nothing, and a click on the same place puts it back */
+    np_nsent = 0;
+    bg_pointer_at(PN_MOVE, 0, 13);
+    CHECK(np_cursor == PF_CUR_GRAB);                 /* a checker that can be picked up is the open hand */
+    bg_pointer_at(PN_MOVE, 0, 20);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    bg_click(13);
+    CHECK(count_moves() == 0 && np_cursor == PF_CUR_GRABBING);     /* in hand, it is the closed hand */
+    bg_pointer_at(PN_MOVE, 0, 20);
+    CHECK(np_cursor == PF_CUR_GRABBING);
+    bg_click(13);
+    CHECK(np_cursor == PF_CUR_GRAB);                 /* put back */
+    bg_click(7);
+    CHECK(count_moves() == 0 && np_cursor == PF_CUR_DEFAULT);
+    /* a click on a place that is not marked puts it back, and a click on a marked one then does nothing */
+    bg_click(13);
+    bg_click(20);
+    bg_click(7);
+    CHECK(count_moves() == 0);
+    /* a move over both dice to a place that is blocked is not offered */
+    bg_click(24);
+    bg_click(17);
+    bg_click(18);
+    CHECK(count_moves() == 0);
+    /* one click picks a checker up and the next click drops it on a marked place, which sends the step */
+    bg_click(13);
+    bg_click(7);
+    CHECK(sent_move("13-7") && count_moves() == 1);
+    bg_step("13 7", AFTER_13_7);
+    np_nsent = 0;
+    bg_click(8);
+    bg_click(7);
+    CHECK(sent_move("8-7") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a move over both dice sends its first step at once and its second once the board after the first is in */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_click(13);
+    bg_click(6);
+    CHECK(sent_move("13-7") && count_moves() == 1);
+    bg_step("13 7", AFTER_13_7);
+    CHECK(sent_move("7-6") && count_moves() == 2);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* pressing on a checker, dragging it and letting go on a marked place drops it there, and letting go
+     * anywhere else puts it back */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_pointer_at(PN_DOWN, 0, 8);
+    bg_pointer_at(PN_MOVE, 0, 5);
+    bg_pointer_at(PN_UP, 0, 4);
+    CHECK(count_moves() == 0);
+    bg_click(2);
+    CHECK(count_moves() == 0);
+    bg_pointer_at(PN_DOWN, 0, 8);
+    bg_pointer_at(PN_MOVE, 0, 4);
+    bg_pointer_at(PN_UP, 0, 2);
+    CHECK(sent_move("8-2") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a finger does the same: a tap picks up and a tap drops */
+    bg_roll(start);
+    np_nsent = 0;
+    bg_pointer_at(PN_DOWN, 1, 24);
+    bg_pointer_at(PN_UP, 1, 24);
+    CHECK(count_moves() == 0);
+    bg_pointer_at(PN_DOWN, 1, 18);
+    bg_pointer_at(PN_UP, 1, 18);
+    CHECK(sent_move("24-18") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a checker on the bar is picked up from the bar and dropped on the point it enters */
+    bg_roll("P 1 -2 0 0 0 0 4 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 0 0 0 0 0 2\nB 1 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM bar-19\nM bar-24\n");
+    np_nsent = 0;
+    bg_click(8);
+    bg_click(2);
+    CHECK(count_moves() == 0);                       /* only the bar can move first */
+    bg_bar_at(PN_DOWN);
+    bg_bar_at(PN_UP);
+    CHECK(count_moves() == 0);
+    bg_click(19);
+    CHECK(sent_move("bar-19") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* with a double, a move over three of its dice goes one step after another */
+    s_fmt(body, sizeof body, "%sD 3 3 3 3\nC 1 -\nW 0\nQ move\nN 4\nDR 3 3\nM 13-10\nM 24-21\nM 8-5\nM 6-3\n", HEAD);
+    bg_roll(body);
+    np_nsent = 0;
+    bg_click(13);
+    bg_click(4);
+    CHECK(sent_move("13-10") && count_moves() == 1);
+    bg_step("13 10", "P 1 -2 0 0 0 0 5 0 3 0 1 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 3 3 3\nC 1 -\nW 0\nQ move\nN 3\nDR 3 3\nM 10-7\nM 24-21\nM 8-5\nM 6-3\n");
+    CHECK(sent_move("10-7") && count_moves() == 2);
+    bg_step("10 7", "P 1 -2 0 0 0 0 5 1 3 0 0 0 -5\nP 13 4 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nD 3 3\nC 1 -\nW 0\nQ move\nN 2\nDR 3 3\nM 7-4\nM 24-21\nM 8-5\nM 6-3\n");
+    CHECK(sent_move("7-4") && count_moves() == 3);
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+/* Where the checkers are drawn: each checker's middle falls in the column of the point it is on (or on the bar), which is
+ * what a click is read from, and the places do not depend on the graphics detail. */
+static int spot_of(const char *spots, const char *name, int *x, int *y) {
+    char line[80];
+    const char *p = spots;
+    size_t n = strlen(name);
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len < sizeof line) {
+            memcpy(line, p, len);
+            line[len] = 0;
+            if (!strncmp(line, name, n) && line[n] == ' ' && sscanf(line + n, " %d %d", x, y) == 2) return 1;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return 0;
+}
+static void backgammon_pieces(void) {
+    static char first[4000], spots[4000];
+    int detail, saved = A.detail;
+    char name[40];
+    bg_roll("P 1 -2 0 0 0 0 7 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 1\nB 1 1\nO 2 3\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\nM bar-19\nM 13-7\n");
+    for (detail = GX_LOW; detail <= GX_EXTREME; detail++) {
+        const char *p;
+        int px = 0, py = 0, qx = 0, qy = 0, bx = 0, by = 0, cy, pitch, seen = 0;
+        gx_set_detail(detail);
+        pn_frame();
+        pn_frame();
+        pn_spots(spots, sizeof spots);
+        if (detail == GX_LOW) memcpy(first, spots, sizeof first);
+        CHECK(!strcmp(first, spots));                  /* the same places at every detail */
+        CHECK(spot_of(spots, "point 1", &px, &py) && spot_of(spots, "point 2", &qx, &qy) && spot_of(spots, "bar", &bx, &by));
+        cy = by;
+        pitch = abs(px - qx);
+        for (p = spots; (p = strstr(p, "checker ")) != 0; p++) {
+            char key[8], c[2];
+            int i, x, y, pt;
+            if (sscanf(p, "checker %7s %d %1s %d %d", key, &i, c, &x, &y) != 5) continue;
+            seen++;
+            if (key[0] == 'b') {
+                CHECK(abs(x - bx) < pitch / 2);
+                continue;
+            }
+            pt = atoi(key + 1);
+            s_fmt(name, sizeof name, "point %d", pt);
+            CHECK(spot_of(spots, name, &qx, &qy));
+            CHECK(abs(x - qx) < pitch / 3 + 1);            /* in the column, near its middle */
+            CHECK(pt >= 13 ? y < cy : y > cy);                    /* on the half of the board it belongs to */
+        }
+        CHECK(seen >= 20 && gl_errors == 0);
+    }
+    gx_set_detail(saved);
+    pn_frame();
+}
+/* The automatic roll and end of turn: five seconds after the turn starts, and again once nothing is left to play, on a
+ * clock the test sets. A click, a key or a screen reader's press stops a countdown. */
+static void bg_start_turn(const char *body) {
+    char ev[64];
+    while (pn_proto_waiting()) feed("OK\n");
+    /* the other player's turn first, so that this one is a new turn */
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 1\n", bgs + 1);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, "W 1\nQ roll\n", ev);
+    np_now += 1000;
+    pn_frame();
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(ev, sizeof ev, "EVENT 7 %d NEXT 0\n", bgs + 1);
+    feed(ev);
+    bgs += 2;
+    s_fmt(ev, sizeof ev, "OK %d\n", bgs);
+    feed_board(7, bgs, body, ev);
+    np_now += 3000;
+    pn_frame();
+    pn_frame();
+}
+static void tick(int ms) {
+    np_now += ms;
+    pn_timer(T_GAME);
+    pn_frame();
+}
+static void backgammon_auto(void) {
+    static const char *HEAD = "P 1 -2 0 0 0 0 5 0 3 0 0 0 -5\nP 13 5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\n";
+    char roll[400], rollnocube[400], end[400];
+    s_fmt(roll, sizeof roll, "%sC 1 -\nW 0\nQ roll\nCA 1 0\n", HEAD);
+    s_fmt(rollnocube, sizeof rollnocube, "%sC 1 -\nW 0\nQ roll\nCA 0 0\n", HEAD);
+    s_fmt(end, sizeof end, "%sD\nC 1 -\nW 0\nQ move\nN 0\nDR 6 1\n", HEAD);
+    A.auto_turn = 1;
+    /* the dice are rolled after five seconds, and the number counts down once a second */
+    bg_start_turn(roll);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to double or wait.") != 0);
+    np_nsent = 0;
+    tick(1000);
+    CHECK(strstr(np_mirror, "Rolling in 4 seconds") != 0);
+    tick(2000);
+    CHECK(strstr(np_mirror, "Rolling in 2 seconds") != 0 && count_moves() == 0);
+    tick(2000);
+    CHECK(sent_move("roll") && count_moves() == 1);
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* without a cube to offer the words say only to wait */
+    bg_start_turn(rollnocube);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to wait.") != 0);
+    /* a click stops it, anywhere, and the roll waits for the player */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    bg_click(20);
+    pn_frame();
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    tick(6000);
+    CHECK(count_moves() == 0);
+    CHECK(press("Roll"));
+    CHECK(sent_move("roll") && count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a key stops it as well */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    tick(2000);
+    pn_key('x', 0, 0);
+    tick(6000);
+    CHECK(count_moves() == 0 && strstr(np_mirror, "Rolling in") == 0);
+    /* the double is there during the countdown and after it, and offering it stops the countdown */
+    bg_start_turn(roll);
+    np_nsent = 0;
+    tick(2000);
+    CHECK(press("Double to 2"));
+    CHECK(sent_move("double") && count_moves() == 1);
+    tick(6000);
+    CHECK(count_moves() == 1);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* with the setting off nothing counts */
+    A.auto_turn = 0;
+    bg_start_turn(roll);
+    CHECK(strstr(np_mirror, "Rolling in") == 0);
+    np_nsent = 0;
+    tick(9000);
+    CHECK(count_moves() == 0);
+    A.auto_turn = 1;
+    /* once nothing is left to play the turn is ended after five seconds */
+    bg_start_turn(end);
+    CHECK(strstr(np_mirror, "Ending your turn in 5 seconds. Tap or press a key to undo.") != 0);
+    np_nsent = 0;
+    tick(4000);
+    CHECK(strstr(np_mirror, "Ending your turn in 1 second.") != 0 && !sent("END\t7\t@0"));
+    tick(1000);
+    {
+        char l[40];
+        s_fmt(l, sizeof l, "END\t7\t@%d/*/MC", bgs);
+        CHECK(sent(l));
+    }
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a key stops that one, and Done and Undo stay with the player */
+    bg_start_turn(end);
+    np_nsent = 0;
+    pn_key('x', 0, 0);
+    tick(7000);
+    CHECK(!sent("END") && strstr(np_mirror, "Ending your turn") == 0);
+    CHECK(press("Done"));
+    CHECK(strstr(np_nsent ? np_sent[0] : "", "END") != 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    /* a die that cannot be played leaves the turn complete when the board is read afresh, and Done sends it */
+    s_fmt(end, sizeof end, "%sD 1\nC 1 -\nW 0\nQ move\nN 0\nDR 6 1\n", HEAD);
+    bg_start_turn(end);
+    np_nsent = 0;
+    pn_key('x', 0, 0);
+    CHECK(press("Done"));
+    CHECK(strstr(np_nsent ? np_sent[0] : "", "END") != 0);
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
+static void backgammon_pointer(void) {
+    /* with the home board at the bottom left, as the earlier tests left it, and at the bottom right */
+    backgammon_pointer_run();
+    A.bg_left = 0;
+    backgammon_pointer_run();
+    backgammon_pieces();
+    A.bg_left = 1;
+    backgammon_pieces();
+    backgammon_auto();
 }
 
 /* The chat window: a line that starts with a slash is a command, which the server runs and answers to this player
@@ -651,6 +995,18 @@ static void safety(void) {
     CHECK(press("Stop ignoring"));
     CHECK(sent("IGNORE\tDELETE\tbob"));
     while (pn_proto_waiting()) feed("OK\n");
+    /* the automatic roll and end of turn are on, and Settings turns them off and on */
+    CHECK(A.auto_turn && press("Automatic roll and end of turn"));
+    CHECK(press("Save"));
+    pn_frame();
+    CHECK(!A.auto_turn);
+    settings_open();
+    while (pn_proto_waiting()) feed("OK\n");
+    pn_frame();
+    pn_frame();
+    CHECK(press("Automatic roll and end of turn") && press("Save"));
+    pn_frame();
+    CHECK(A.auto_turn);
     pn_key(PN_K_ESC, 0, 0);
     pn_frame();
     CHECK(gl_errors == 0);
@@ -693,36 +1049,48 @@ static const char *VIEWS[5][2] = {
     {"cannonfire/1", "ARN 72 63\nZ 0 UVSTRNMNLNNNPRUTWWWX\\[]______`_a_^_]\\ZYZZYZYZXZYYYYXWVVVUUUS\nZ 60 SRQPOPQQTTVV\nK 0 17 100\nK 1 49 100\nA 0 45 50\nA 1 135 50\nL 0 4\nL 1 4\nN -3\nW 0\nB 72 0\nT 0 0\nT 1 0\nS Your shot\n"},
     {"rummytile/1", "TIL RBKY 13 2 2\nP 78\nC 14 14\nI 0 0\nG 0 0\nW 0\nH R1 R2 R7 R9 R12 B9 B10 B12 K2 K7 K8 Y1 Y3 Y6\nTP 0 0 none\nS Your turn: play tiles, or end the turn to draw a tile\n"}};
 
-/* a game's board drawn once at the detail, with the cards textures made anew: what the frame cost */
-static gx_stats game_frame(int g, int detail, int w, int h) {
+/* a game's board drawn n times at the detail the core has now; ups[i] is how many uploads of pixels frame i made, and the last frame's cost comes back */
+static gx_stats scene_frames(int g, int w, int h, int n, int *ups) {
     static gx_item items[3000];
     static char text[4000];
     const char *lines[80];
     const game_def *d = game_for(VIEWS[g][0]);
     g_scene sc;
-    int n = 0, i;
+    int k = 0, i;
     char *p;
     gx_stats st;
-    gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
-    np_w = 64; np_h = 64; gx_begin(0); gx_end();
-    gx_set_detail(detail);
     np_w = w; np_h = h;
     tabify(VIEWS[g][1], text);
-    for (p = strtok(text, "\n"); p && n < 80; p = strtok(0, "\n")) lines[n++] = p;
+    for (p = strtok(text, "\n"); p && k < 80; p = strtok(0, "\n")) lines[k++] = p;
     memset(&sc, 0, sizeof sc);
     sc.items = items; sc.max = 3000;
     d->open();
-    d->view(n, lines);
-    for (i = 0; i < 2; i++) {          /* the second frame, with everything made */
+    d->view(k, lines);
+    for (i = 0; i < n; i++) {
+        int before = gl_up_total;
         sc.n = 0;
         d->frame(100.0 + i, &sc);
         gx_begin(0x14171b);
         gx_scene(0, 0, gx_w(), gx_h(), &sc.view, sc.items, sc.n, sc.bg);
         gx_end();
+        if (ups) ups[i] = gl_up_total - before;
     }
     st = *gx_stats_last();
     d->close();
     return st;
+}
+/* a game's board drawn at the detail, with the card's textures made anew: what the frame cost. The uploads of the frames are in gf_ups, and every upload's size in gl_up. */
+static int gf_ups[2];
+/* the detail, with every texture forgotten */
+static void fresh_detail(int detail) {
+    gx_set_detail(detail == GX_LOW ? GX_HIGH : GX_LOW);     /* a change forgets every texture */
+    np_w = 64; np_h = 64; gx_begin(0); gx_end();
+    gx_set_detail(detail);
+}
+static gx_stats game_frame(int g, int detail, int w, int h) {
+    fresh_detail(detail);
+    gl_up_clear();
+    return scene_frames(g, w, h, 2, gf_ups);        /* the second frame, with everything made */
 }
 static double cpu_ms(const gx_stats *s) { return ((double)s->lit * 100 + (double)(s->verts - s->lit) * 30) / 233000.0; }
 
@@ -733,12 +1101,14 @@ static void budgets(void) {
         gx_stats lo = game_frame(g, GX_LOW, 640, 480), hi = game_frame(g, GX_HIGH, 1024, 768), ex = game_frame(g, GX_EXTREME, 1024, 768);
         long tri_cap = g == 0 ? 20000 : 10000, vert_cap = g == 0 ? 60000 : 30000;
         if (g == 0) printf("budgets: %s low %ld tris %ld calls %ld bytes, high %ld tris %ld verts %ld calls %ld bytes %.1f ms, extreme %ld tris\n", VIEWS[g][0], lo.tris, lo.calls, lo.tex_bytes, hi.tris, hi.verts, hi.calls, hi.tex_bytes, cpu_ms(&hi), ex.tris);
-        /* low: no lighting at all, at most 3,000 triangles and 100 calls for the whole screen (the board takes 2,500 and 40 of them),
-         * and the textures within 0.5 MB */
+        /* low: no lighting at all, at most 6,000 triangles and 100 calls for the whole screen (the board takes 5,000 and 40 of them),
+         * the textures within 1 MB, and under half of what High draws */
         CHECK(lo.lit == 0);
-        CHECK(lo.tris > 0 && lo.tris <= 2500);
+        CHECK(lo.tris > 0 && lo.tris <= 5000);
+        CHECK(lo.tris * 2 <= hi.tris);
         CHECK(lo.calls <= 40);
-        CHECK(lo.tex_bytes <= 512 * 1024);
+        CHECK(lo.tex_bytes <= 1024 * 1024);
+        CHECK(lo.tex_bytes <= hi.tex_bytes);
         /* high: lit, within the budgets of a 16 MB card on a 233 MHz CPU */
         if (!(hi.tris <= tri_cap && hi.verts <= vert_cap)) printf("high %s: %ld tris %ld verts\n", VIEWS[g][0], hi.tris, hi.verts);
         CHECK(hi.tris <= tri_cap && hi.verts <= vert_cap);
@@ -750,6 +1120,135 @@ static void budgets(void) {
         CHECK(g != 0 || (ex.tris > 30000 && ex.tris < 60000));
     }
     CHECK(gl_errors == 0);
+}
+
+/* ---- the textures at each graphics detail -------------------------------------------------------------------------------
+ * Low's pictures are twice as wide and as high as they were and none is larger than 256 by 256, they stay under what High holds,
+ * they are made once, and every upload is a whole number of 4-byte units a row. */
+static int up_count(int w, int h) {
+    int i, n = 0;
+    for (i = 0; i < gl_nup; i++) if (gl_up[i].bpp == 4 && gl_up[i].w == w && gl_up[i].h == h) n++;
+    return n;
+}
+static long up_largest(int *w, int *h, int sub_only) {
+    int i;
+    long best = 0;
+    *w = *h = 0;
+    for (i = 0; i < gl_nup; i++) if (gl_up[i].bpp == 4 && (!sub_only || gl_up[i].sub) && (long)gl_up[i].w * gl_up[i].h > best) { best = (long)gl_up[i].w * gl_up[i].h; *w = gl_up[i].w; *h = gl_up[i].h; }
+    return best;
+}
+static void texture_sizes(void) {
+    int g, w, h;
+    np_scale = 1;
+    for (g = 0; g < 5; g++) {
+        gx_stats lo = game_frame(g, GX_LOW, 640, 480);
+        long lo_area = up_largest(&w, &h, 0);
+        /* a picture is uploaded when it is first drawn, and the next frame uploads nothing. Every row is a whole number of 4-byte units,
+         * so a card left at GL's default alignment reads it right. */
+        CHECK(gl_up_total > 0 && gf_ups[1] == 0 && gl_misaligned == 0);
+        if (g == 0) {
+            /* Backgammon: a board of 500 by 363 in four pieces, the dice's and the cube's faces at 256 by 128, and marks at 128 by 128 */
+            CHECK(up_count(252, 252) == 2 && up_count(252, 115) == 2);
+            CHECK(up_count(256, 128) == 2 && up_count(128, 128) >= 3);
+        }
+        if (g == 1) CHECK(up_count(252, 252) == 4 && up_count(128, 128) >= 1);        /* Reversi: a board of 500 by 500 in four pieces */
+        if (g == 2 || g == 3) CHECK(up_count(252, 252) >= 2);
+        {
+            gx_stats hi = game_frame(g, GX_HIGH, 1024, 768);
+            long hi_area = up_largest(&w, &h, 0);
+            gx_stats ex;
+            CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
+            ex = game_frame(g, GX_EXTREME, 1024, 768);
+            CHECK(gf_ups[1] == 0 && gl_misaligned == 0);
+            /* no picture at Low is larger than 256 by 256 or than High's largest, and the textures held at Low are fewer bytes than High's */
+            CHECK(lo_area <= 256L * 256 && lo_area <= hi_area);
+            CHECK(lo.tex_w <= 256 && lo.tex_h <= 256);
+            CHECK(lo.tex_bytes <= 1024 * 1024 && lo.tex_bytes <= hi.tex_bytes && hi.tex_bytes <= ex.tex_bytes);
+            CHECK(g == 4 || lo.tex_bytes < hi.tex_bytes);
+        }
+    }
+    CHECK(gl_errors == 0);
+}
+
+/* a table of 54 tiles with a face each, drawn at Low on a small and a large screen: the faces are about twice as wide and as high as they
+ * were, they are made once and held within fewer bytes than at High */
+static void paint_test_face(pn_image *im, void *ctx) {
+    pn_paint bg = pn_solid(0xf4efe4, 1);
+    pn_fill_rect(im, 0, 0, (float)im->w, (float)im->h, &bg);
+    tx_paint(im, (const char *)ctx, im->w / 2.0f, im->h * 0.54f, im->w * 0.6f, 700, 0x15181c, 1);
+}
+static gx_stats tile_table(int detail, int w, int h) {
+    static gx_item items[60];
+    static char labels[60][4];
+    gx_view v;
+    gx_stats st;
+    int i, f;
+    fresh_detail(detail);
+    np_w = w; np_h = h;
+    gl_up_clear();
+    for (f = 0; f < 3; f++) {
+        int before = gl_up_total;
+        memset(items, 0, sizeof items);
+        for (i = 0; i < 54; i++) {
+            labels[i][0] = (char)('A' + i % 26); labels[i][1] = (char)('0' + i / 26); labels[i][2] = 0;
+            /* a tile 0.74 by 1, with a face painted by its own function, as Rummy Tile Classic's are */
+            items[i].t = GX_TILE; items[i].x = 1 + (float)(i % 12) * 1.2f; items[i].y = 1 + (float)(i / 12) * 1.5f; items[i].w = 0.74f; items[i].h = 1.0f;
+            items[i].a = 0xfafafa; items[i].key = labels[i]; items[i].paint = paint_test_face; items[i].ctx = labels[i];
+        }
+        memset(&v, 0, sizeof v);
+        v.w = 16; v.h = 11.6f; v.tilt = 20; v.pad = 0.15f; v.z = 0.8f;
+        gx_begin(0x14171b); gx_scene(0, 0, gx_w(), gx_h(), &v, items, 54, 0x121519); gx_end();
+        CHECK(f == 0 || gl_up_total == before);
+    }
+    st = *gx_stats_last();
+    CHECK(gl_misaligned == 0);
+    return st;
+}
+static void tile_faces(void) {
+    gx_stats lo = tile_table(GX_LOW, 640, 480), hi;
+    int faces = up_count(40, 53);
+    CHECK(faces >= 50 && up_count(32, 43) == 0);                /* 40 by 53, where they were 32 by 43: never smaller than the tile is drawn */
+    CHECK(lo.tex_bytes <= 1024 * 1024);
+    hi = tile_table(GX_HIGH, 640, 480);
+    CHECK(lo.tex_bytes < hi.tex_bytes);
+    lo = tile_table(GX_LOW, 1024, 768);
+    faces = up_count(64, 86);
+    CHECK(faces >= 50);                                         /* 64 by 86, which they were */
+    CHECK(lo.tex_bytes <= 1024 * 1024);
+    hi = tile_table(GX_HIGH, 1024, 768);
+    CHECK(lo.tex_bytes < hi.tex_bytes);
+    CHECK(gl_errors == 0);
+}
+
+/* a player who goes from table to table at Low: the sheets fill with the pictures of the tables left, and are made empty when they run out. A board
+ * is drawn from the first frame (from a texture of its own when the sheets are full), and from the third frame nothing is uploaded. */
+static void tables_in_turn(void) {
+    static const int order[10] = {1, 0, 2, 3, 4, 1, 0, 1, 2, 0};
+    int k, ups[4];
+    np_scale = 1;
+    fresh_detail(GX_LOW);
+    for (k = 0; k < 10; k++) {
+        gx_stats st = scene_frames(order[k], 640, 480, 4, ups);
+        CHECK(st.calls > 0 && st.tris > 0);
+        CHECK(ups[3] == 0 && ups[2] == 0);
+        CHECK(st.tex_bytes <= 2 * 1024 * 1024);
+    }
+    CHECK(gl_misaligned == 0 && gl_errors == 0);
+}
+
+/* a change of the detail makes the textures anew, once */
+static void detail_change(void) {
+    int ups[3], k;
+    np_scale = 1;
+    gx_set_detail(GX_HIGH);
+    scene_frames(1, 1024, 768, 2, ups);
+    for (k = 0; k < 3; k++) {
+        static const int steps[3] = {GX_LOW, GX_EXTREME, GX_LOW};
+        gx_set_detail(steps[k]);
+        scene_frames(1, k == 1 ? 1024 : 640, k == 1 ? 768 : 480, 3, ups);
+        CHECK(ups[0] > 0 && ups[1] == 0 && ups[2] == 0);
+    }
+    CHECK(gl_misaligned == 0 && gl_errors == 0);
 }
 
 /* the lowest detail redraws only what changed, where the platform keeps the picture */
@@ -793,10 +1292,22 @@ static void dirty_rectangles(void) {
 /* a card with a small largest texture, and a card that runs out of memory: pictures come out smaller and text and boards still draw */
 static void card_limits(void) {
     gx_stats st;
+    int i;
     gl_max_texture = 256;
     gx_reread_limits();
     st = game_frame(1, GX_EXTREME, 1024, 768);
     CHECK(st.tris > 0 && st.tex_w <= 256 && st.tex_h <= 256);
+    /* the lowest detail on a card of 256 and one of 128: the sheets and the board's pieces are made no larger, and a board and a table of discs are drawn */
+    for (i = 0; i < 2; i++) {
+        int g, e0 = gl_errors;
+        gl_max_texture = i ? 128 : 256;
+        gx_reread_limits();
+        for (g = 0; g < 2; g++) {
+            st = game_frame(g, GX_LOW, 640, 480);
+            CHECK(st.tris > 0 && gf_ups[1] == 0 && gl_misaligned == 0);
+        }
+        CHECK(gl_errors == e0);
+    }
     gl_max_texture = 1024; gl_oom_above = 70000; gl_oom_count = 0;
     gx_reread_limits();
     st = game_frame(1, GX_EXTREME, 1024, 768);
@@ -983,6 +1494,65 @@ static void kept_key(void) {
     CHECK(gl_errors == 0);
 }
 
+/* The sign-in screen under the message of the day: the window has the keyboard, and the name field behind it does not, so no focus ring is drawn
+ * over the window. */
+static void field_behind_a_window(void) {
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    A.me[0] = 0;
+    signin_show("", 0);
+    pn_frame();
+    CHECK(ui_focused() == ui_id("signin", 3));          /* with nothing over it the name field has the keyboard */
+    A.motd[0] = 0;
+    s_cat(A.motd, "Welcome.", sizeof A.motd);
+    app_motd();
+    pn_frame();
+    pn_frame();
+    CHECK(ui_focused() != ui_id("signin", 3) && ui_focused() == ui_id("motd", 2));
+    pn_key('x', 0, 0);                                    /* a key typed with the window up does not reach the field behind it */
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    CHECK(gl_errors == 0);
+}
+
+/* The platform's readout is drawn in the corner of every frame, and goes away when it is taken away */
+static void readout_in_the_corner(void) {
+    gx_stats a, b, c;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    pn_readout("");
+    pn_frame();
+    a = *gx_stats_last();
+    pn_readout("12.5 frames/s, 80 ms/frame\ndraw calls 35");
+    pn_frame();
+    b = *gx_stats_last();
+    CHECK(b.tris > a.tris && b.calls >= a.calls);            /* the panel and its text */
+    pn_readout("");
+    pn_frame();
+    c = *gx_stats_last();
+    CHECK(c.tris == a.tris);
+    CHECK(gl_errors == 0);
+}
+
+/* Full screen that a table asked for ends when the table closes. Full screen that the platform went to by itself, as a program
+ * that fills the screen all the time does, stays. */
+static void full_screen_and_the_table(void) {
+    int feats = np_feats;
+    np_feats |= PF_FULLSCREEN;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    np_full = 1;                                          /* the platform made it full screen */
+    table_open("t1");
+    table_close();
+    CHECK(np_full == 1);
+    np_full = 0;
+    table_open("t2");
+    CHECK(table_key('f', 0, 0) == 1 && np_full == 1);     /* the table's own key */
+    table_close();
+    CHECK(np_full == 0);
+    table_open("t3");
+    CHECK(table_key('f', 0, 0) == 1 && np_full == 1);
+    CHECK(table_key(PN_K_ESC, 0, 0) == 1 && np_full == 0);   /* Escape leaves it, which the platform sees as used */
+    table_close();
+    np_feats = feats;
+}
+
 int main(void) {
     strings();
     lists();
@@ -1003,9 +1573,16 @@ int main(void) {
     agreement();
     slow_frames();
     budgets();
+    texture_sizes();
+    detail_change();
+    tile_faces();
+    tables_in_turn();
     dirty_rectangles();
     card_limits();
     kept_key();
+    field_behind_a_window();
+    readout_in_the_corner();
+    full_screen_and_the_table();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

@@ -133,6 +133,18 @@ static void rv_pointer(int kind, float px, float py, int id, int touch, int mods
     } else if (kind == PN_DOWN && in) { V.cursor[0] = x; V.cursor[1] = y; V.has_cursor = 1; play(x, y); tb_redraw(); }
 }
 
+/* where the squares are on the surface, in points, for the tests: "square x y" with x and y counted from 0 */
+int rv_spots(char *out, int size) {
+    int x, y, o = 0;
+    float px, py;
+    out[0] = 0;
+    for (y = 0; y < V.n; y++) for (x = 0; x < V.n && o < size - 40; x++) {
+        gx_project(cx(x), cx(y), 0, &px, &py);
+        o += s_fmt(out + o, size - o, "square %d %d %d %d\n", x, y, (int)(px + 0.5f), (int)(py + 0.5f));
+    }
+    return o;
+}
+
 static int rv_key(int key, int mods) {
     int dx = key == PN_K_LEFT ? -1 : key == PN_K_RIGHT ? 1 : 0, dy = key == PN_K_UP ? -1 : key == PN_K_DOWN ? 1 : 0;
     (void)mods;
@@ -260,4 +272,4 @@ static int rv_actions(g_action *a, char *line, int size) {
 static unsigned rv_seat_color(int s) { return s >= 0 && s < 2 ? SEAT[s] : 0; }
 
 const game_def g_reversi = {"reversi/1", "Reversi", rv_open, rv_close, rv_view, rv_event, rv_describe, rv_frame, rv_animating,
-                            rv_pointer, rv_key, rv_status, rv_hint, rv_actions, 0, rv_seat_color, 0, 0, 0, 0};
+                            rv_pointer, rv_key, rv_status, rv_hint, rv_actions, 0, rv_seat_color, 0, 0, 0, 0, 0, 0};

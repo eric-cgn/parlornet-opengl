@@ -9,8 +9,10 @@
 #include "version.h"
 
 /* The Mac has no sign-in form of its own, no notifications while the program is closed, no address for each screen, no
- * session kept for it, no way to open a link in another program yet, and no files from the parlor. Typing is the core's own. */
-int pf_has(int feature) { (void)feature; return 0; }
+ * session kept for it, no way to open a link in another program yet, and no files from the parlor. Typing is the core's own.
+ * Its mouse has no wheel that a program with no scroll bars can hear, so a drag and the keys scroll. It can fill the screen
+ * (main.c). */
+int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND || feature == PF_FULLSCREEN; }
 
 /* The native clients start at the "high" graphics detail (docs/platform.md). The player's own choice, which Settings
  * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. */
@@ -34,8 +36,6 @@ void pf_text_end(void) { typing = 0; }
 void pf_say(const char *text) { (void)text; }
 void pf_label(const char *text) { (void)text; }
 void pf_mirror(const char *items) { (void)items; }
-void pf_fullscreen(int on) { (void)on; }
-int pf_is_fullscreen(void) { return 0; }
 void pf_fetch(int id, const char *path) { (void)id; (void)path; }
 void pf_open_url(const char *url) { (void)url; }
 void pf_cred_open(int kind, const char *name, const char *label, const char *button) { (void)kind; (void)name; (void)label; (void)button; }

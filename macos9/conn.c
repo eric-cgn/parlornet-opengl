@@ -7,6 +7,7 @@
 
 #define OUTMAX 16384
 #define CONNECT_MS 30000.0
+#define LOOKUP_MS 20000.0
 #define READ_MAX 65536L
 
 enum { IDLE, CONNECTING, UP, CLOSING };
@@ -20,7 +21,19 @@ static int port = PM_PORT;
 static char out[OUTMAX];
 static long out_head, out_tail;
 static double started;
+static int looking;
 static char error[100];
+
+/* what the program is doing, said in the connect screen: the sentence made of a start, the server's name and an end */
+static void note_about(const char *start, const char *end) {
+    char text[300];
+    size_t n = 0, k;
+    for (k = 0; start[k] && n < sizeof text - 1; k++) text[n++] = start[k];
+    for (k = 0; host[k] && n < sizeof text - 1; k++) text[n++] = host[k];
+    for (k = 0; end[k] && n < sizeof text - 1; k++) text[n++] = end[k];
+    text[n] = 0;
+    if (ev.note) ev.note(text);
+}
 
 static void say(const char *text) {
     size_t n = strlen(text);
@@ -33,6 +46,7 @@ void pm_conn_init(const pm_transport *t, const pm_conn_events *e) {
     net = t;
     ev = *e;
     state = IDLE;
+    looking = 0;
     server[0] = 0;
     error[0] = 0;
 }
@@ -98,6 +112,7 @@ void pm_conn_open(void) {
     out_head = out_tail = 0;
     error[0] = 0;
     if (state != IDLE) return;
+    looking = 0;
     if (!pm_parse_server(server, host, sizeof host, &port)) {
         say("There is no server address.");
         state = CLOSING;
@@ -130,8 +145,23 @@ const char *pm_conn_error(void) { return error; }
 static void finish(void) {
     net->close();
     state = IDLE;
+    looking = 0;
     out_head = out_tail = 0;
     ev.down();
+    if (error[0] && ev.note) ev.note(error);        /* the core's own words say only that the server is not answering */
+}
+
+/* the name of the server was not found, or the resolver did not answer in time */
+static void lookup_failed(void) {
+    char text[300];
+    size_t n = 0, k;
+    const char *a = "Cannot find ", *b = ". Check the network connection.";
+    for (k = 0; a[k]; k++) text[n++] = a[k];
+    for (k = 0; host[k] && n < 250; k++) text[n++] = host[k];
+    for (k = 0; b[k]; k++) text[n++] = b[k];
+    text[n] = 0;
+    say(text);
+    finish();
 }
 
 void pm_conn_idle(double now_ms) {
@@ -140,6 +170,20 @@ void pm_conn_idle(double now_ms) {
     if (state == CONNECTING) {
         int s = net->state();
         if (started < 0) started = now_ms;
+        if (s == PM_NET_RESOLVING) {
+            if (!looking) { looking = 1; note_about("Looking up ", PM_ELLIPSIS); }
+            if (now_ms - started > LOOKUP_MS) lookup_failed();
+            return;
+        }
+        if (looking) {
+            looking = 0;
+            started = now_ms;               /* the time to connect counts from the end of the lookup */
+            if (s != PM_NET_NAME_FAILED) note_about("Connecting to ", PM_ELLIPSIS);
+        }
+        if (s == PM_NET_NAME_FAILED) {
+            lookup_failed();
+            return;
+        }
         if (s == PM_NET_UP) {
             state = UP;
             queue("PARLORNET/1\r\n", 13);

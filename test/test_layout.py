@@ -20,9 +20,20 @@ WEB = os.path.join(ROOT, "build", "web")
 CHROME = find_chrome()
 SHOTS = os.environ.get("LAYOUT_SHOTS")
 
-# the sizes in points: three phones upright and turned on their sides, and two desktop windows
+# the sizes in points: three phones upright and turned on their sides, and the windows of a desktop and of Mac OS 9:
+# a laptop's window and its full screen, a large screen, and the sizes of older screens
 PHONES = [(360, 640), (390, 844), (412, 915), (640, 360), (844, 390), (915, 412)]
-DESKTOPS = [(1280, 800), (1920, 1080)]
+DESKTOPS = [(1280, 800), (1920, 1080), (1288, 856), (1440, 900), (1024, 768), (800, 600), (640, 480)]
+# how far a part may reach into where the board is drawn: the board's outer frame, which has nothing to press or read
+INTRUDE = 18
+# At a desktop size the board must reach this share of the canvas's width or of its height, and its drawing must cover
+# this share of the canvas. A board with a wide shape reaches the width and one with a square shape reaches the height.
+# On a screen that is wider than 1.4 to 1 the board has the whole canvas, so it must come close to the full size.
+REACH, REACH_WIDE, AREA = 0.70, 0.85, 0.35
+# the smallest window is the exception: Cannon Fire has two sliders and four buttons there, which take the room that the
+# board would need
+SMALLEST = (640, 480)
+REACH_SMALL, AREA_SMALL = 0.55, 0.22
 
 # a position of each game with ann to move, as the server sends a board
 STATES = [
@@ -107,11 +118,36 @@ def parse(text):
         f = line.split(" ", 5)
         if f[0] == "layout":
             mode = f[1]
+        elif f[0] == "outline":
+            pass
         elif f[0] in ("b", "s", "g"):
             widgets.append((f[0], tuple(int(v) for v in f[1:5]), f[5] if len(f) > 5 else ""))
         else:
             boxes.append((f[0], tuple(int(v) for v in f[1:5])))
     return mode, boxes, widgets
+
+
+def outline_of(text):
+    """Where the board is drawn, as the page says: its four corners from the top left round to the bottom left."""
+    for line in text.split("\n"):
+        if line.startswith("outline "):
+            v = [int(n) for n in line.split()[1:]]
+            return list(zip(v[0::2], v[1::2]))
+    raise AssertionError("the page gave no outline of the board")
+
+
+def intrusion(o, box):
+    """How far a box at the left or the right of the canvas reaches into the outline's left or right edge."""
+    x, y, w, h = box
+    (tlx, tly), (trx, try_), (brx, bry), (blx, bly) = o
+    ya, yb = max(y, tly), min(y + h, bly)
+    if ya >= yb:
+        return 0
+    if x + w / 2 < (tlx + trx) / 2:
+        edge = lambda yy: tlx + (blx - tlx) * (yy - tly) / (bly - tly)
+        return max(x + w - edge(ya), x + w - edge(yb))
+    edge = lambda yy: trx + (brx - trx) * (yy - try_) / (bry - try_)
+    return max(edge(ya) - x, edge(yb) - x)
 
 
 def overlap(a, b):
@@ -141,11 +177,13 @@ class Layout(unittest.TestCase):
         cls.b.close()
         cls.httpd.shutdown()
 
-    def open_table(self, key, seats, body):
+    def open_table(self, key, seats, body, detail=None):
         b = self.b
         ident = fakeserver.install(b, key, body, seats)
+        # a countdown that changes the status line is not what these tests measure
+        b.call("Page.addScriptToEvaluateOnNewDocument", source="try { localStorage.setItem('pn-autoturn', 'off'); } catch (e) {}")
         b.size(390, 844, scale=1, mobile=True)
-        b.open(self.url)
+        b.open(self.url + ("?detail=" + detail if detail else ""))
         self.assertTrue(b.wait("typeof Module !== 'undefined' && !!Module._pn_layout && document.getElementById('pn').width > 0"))
         self.assertTrue(b.wait(CRED % ('"ann"', 'null'), 10), "no sign-in form")
         time.sleep(0.5)
@@ -208,6 +246,28 @@ class Layout(unittest.TestCase):
         self.assertTrue(fw >= 0.85 or fh >= 0.85, "%s: the board's drawing takes %.0f%% by %.0f%% of its room %s" % (where, fw * 100, fh * 100, board))
         return mode, board
 
+    def check_reach(self, name, w, h, text, mode, game_fills):
+        """At a desktop size the board is as large as the room allows, and the parts in the corners stay off its drawing."""
+        o = outline_of(text)
+        xs, ys = [p[0] for p in o], [p[1] for p in o]
+        fw, fh = (max(xs) - min(xs)) / w, (max(ys) - min(ys)) / h
+        where = "%s at %dx%d (%s)" % (name, w, h, mode)
+        self.assertGreaterEqual(min(xs), -1, "%s: the board's drawing leaves the screen" % where)
+        self.assertGreaterEqual(min(ys), -1, "%s: the board's drawing leaves the screen" % where)
+        self.assertLessEqual(max(xs), w + 1, "%s: the board's drawing leaves the screen" % where)
+        self.assertLessEqual(max(ys), h + 1, "%s: the board's drawing leaves the screen" % where)
+        need, area = (REACH_SMALL, AREA_SMALL) if (w, h) == SMALLEST else (REACH_WIDE if w >= 1.4 * h else REACH, AREA)
+        self.assertGreaterEqual(max(fw, fh), need, "%s: the board's drawing reaches %.0f%% of the width and %.0f%% of the height" % (where, fw * 100, fh * 100))
+        self.assertGreaterEqual(fw * fh, area, "%s: the board's drawing covers %.0f%% of the screen" % (where, fw * fh * 100))
+        if mode == "corners" and not game_fills:
+            mode_, boxes, widgets = parse(text)
+            for n, r in boxes:
+                if n not in ("board", "pill"):
+                    self.assertLessEqual(intrusion(o, r), INTRUDE, "%s: %s %s lies over the board's drawing %s" % (where, n, r, o))
+            for kind, r, label in widgets:
+                if kind in ("b", "s") and not label.startswith(("Zoom", "Show the whole")):
+                    self.assertLessEqual(intrusion(o, r), INTRUDE, "%s: %r %s lies over the board's drawing %s" % (where, label, r, o))
+
     def walk(self, sizes, tag=""):
         """Every state at every size: the checks, and where the layout went."""
         b = self.b
@@ -222,6 +282,8 @@ class Layout(unittest.TestCase):
                         if SHOTS:
                             b.screenshot(os.path.join(SHOTS, "%s%s-%dx%d.png" % (name.replace(" ", "-"), tag, w, h)))
                         seen[(name, w, h)] = self.check(name, w, h, text)
+                        if (w, h) in DESKTOPS:
+                            self.check_reach(name, w, h, text, seen[(name, w, h)][0], name.startswith("rummytile"))
             self.assertEqual(b.errors, [])
         return seen
 
@@ -234,6 +296,23 @@ class Layout(unittest.TestCase):
         for name in ("cannonfire", "rummytile", "rummytile four", "gridwords"):
             for w, h in ((640, 360), (844, 390), (915, 412)):
                 self.assertIn(seen[(name, w, h)][0], ("sides", "corners"), "%s at %dx%d" % (name, w, h))
+
+    def test_the_layout_is_the_same_at_every_graphics_detail(self):
+        """The graphics detail changes how the board is drawn and nothing else: the boxes of the table, the buttons and the
+        outline of the board are the same at the lowest, the high and the highest detail, at a phone's size and at the
+        sizes of a window."""
+        sizes = ((True, [(390, 844), (844, 390)]), (False, [(1288, 856), (1024, 768), (1440, 900)]))
+        for name, key, seats, body in STATES:
+            texts = {}
+            for detail in ("low", "high", "extreme"):
+                self.open_table(key, seats, body, detail)
+                for mobile, group in sizes:
+                    for w, h in group:
+                        self.b.size(w, h, scale=1, mobile=mobile)
+                        texts[(detail, w, h)] = self.settle(w, h)
+            for (detail, w, h), text in texts.items():
+                with self.subTest(game=name, size="%dx%d" % (w, h), detail=detail):
+                    self.assertEqual(text, texts[("low", w, h)], "%s at %dx%d is laid out differently at the %s detail" % (name, w, h, detail))
 
     def tap(self, x, y):
         for kind in ("mousePressed", "mouseReleased"):
