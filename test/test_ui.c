@@ -42,6 +42,15 @@ static void scroll_frame(void) {
     ui_end();
     gx_end();
 }
+/* a link and a check box, with plain space around them */
+static void press_frame(void) {
+    gx_begin(UI_BG);
+    ui_begin();
+    ui_link(11, 10, 500, "Terms and privacy", 14);
+    ui_check(12, 10, 540, 200, "Stay signed in", 0);
+    ui_end();
+    gx_end();
+}
 static float scrolled(void) {
     float y;
     ui_scroll_info(9, &y, 0, 0);
@@ -83,8 +92,9 @@ static void test_scroll_by_hand(void) {
     np_feats = feats;
 }
 
-/* the pointer's shape: the arrow over what is pressed, the I-beam over a text field, the open hand over a slider, a scroll
- * bar and, on a platform with no wheel, a scroll area, and the closed hand while one of them is dragged */
+/* the pointer's shape: the pointing hand over what is pressed, the arrow over plain space, the I-beam over a text field,
+ * the open hand over a slider, a scroll bar and, on a platform with no wheel, a scroll area, and the closed hand while
+ * one of them is dragged */
 static void test_cursor_and_bar(void) {
     int feats = np_feats;
     float y;
@@ -93,9 +103,21 @@ static void test_cursor_and_bar(void) {
     scroll_frame();
     frame();
     ui_pointer(PN_MOVE, 50, 30, 1, 0, 0);
-    CHECK(np_cursor == PF_CUR_DEFAULT);
+    CHECK(np_cursor == PF_CUR_POINTER);
+    ui_pointer(PN_MOVE, 160, 30, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_POINTER);
     ui_pointer(PN_MOVE, 50, 80, 1, 0, 0);
     CHECK(np_cursor == PF_CUR_TEXT);
+    ui_pointer(PN_MOVE, 300, 30, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
+    /* a link and a check box press as buttons do */
+    press_frame();
+    ui_pointer(PN_MOVE, 40, 500, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_POINTER);
+    ui_pointer(PN_MOVE, 40, 558, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_POINTER);
+    ui_pointer(PN_MOVE, 40, 520, 1, 0, 0);
+    CHECK(np_cursor == PF_CUR_DEFAULT);
     scroll_frame();
     /* a slider: the open hand, the closed hand while it is dragged, the open hand again after */
     ui_pointer(PN_MOVE, 100, 320, 1, 0, 0);

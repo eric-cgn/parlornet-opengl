@@ -502,8 +502,7 @@ void ui_board_label(int id, const char *label) {
     for (i = nhits[cur] - 1; i >= 0; i--) if (hits[cur][i].id == id) { s_cpy(hits[cur][i].label, label, sizeof hits[cur][i].label); return; }
 }
 
-/* the pointing hand is no shape the core asks for: what is pressed gets the arrow */
-void ui_cursor(int shape) { board_cursor = shape == PF_CUR_POINTER ? PF_CUR_DEFAULT : shape; }
+void ui_cursor(int shape) { board_cursor = shape; }
 
 void ui_toast(const char *text, int good) {
     s_cpy(toast_text, text, sizeof toast_text);
@@ -811,9 +810,10 @@ static int pointer_inner(int kind, float x, float y, int id, int touch, int mods
     return 0;
 }
 
-/* The pointer's shape. A game says what it wants over its board (ui_cursor) and the rest follows the widgets: the arrow
- * for everything that is pressed, the I-beam over a text field, the open hand over what can be dragged, which are a
- * slider, a scroll bar and, where the pointer has no wheel, the scroll areas, and the closed hand while one is dragged. */
+/* The pointer's shape. A game says what it wants over its board (ui_cursor) and the rest follows the widgets: the pointing
+ * hand over what is pressed (a button, a link or a check box), which a platform may draw as the arrow, the I-beam over a
+ * text field, the open hand over what can be dragged, which are a slider, a scroll bar and, where the pointer has no
+ * wheel, the scroll areas, and the closed hand while one is dragged. The arrow is for everything else. */
 static int cursor_shape(void) {
     hit *hv = hovered ? find(hovered) : 0;
     int thumb = 0;
@@ -823,6 +823,7 @@ static int cursor_shape(void) {
         if (hv->kind == K_BOARD) return board_cursor;
         if (hv->kind == K_FIELD) return PF_CUR_TEXT;
         if (hv->kind == K_SLIDER) return PF_CUR_GRAB;
+        if (hv->kind == K_BUTTON) return PF_CUR_POINTER;
         return PF_CUR_DEFAULT;
     }
     if (hv) return PF_CUR_DEFAULT;
