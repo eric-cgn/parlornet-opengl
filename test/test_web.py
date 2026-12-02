@@ -72,6 +72,19 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_GET(self):
+        # /classic.html is the page as a parlor with a web site serves it: with that site's address in the meta tag
+        if self.path.split("?")[0] == "/classic.html":
+            with open(os.path.join(WEB, "index.html"), "rb") as f:
+                body = f.read().replace(b'<meta name="pn-classic" content="">', b'<meta name="pn-classic" content="https://games.example.org/">')
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            super().do_GET()
+
 
 @unittest.skipUnless(os.path.exists(os.path.join(WEB, "play.wasm")), "no build (tools/build.sh)")
 @unittest.skipUnless(CHROME, "no Chrome or Chromium")
@@ -122,6 +135,38 @@ class Web(unittest.TestCase):
              "document.documentElement.webkitRequestFullscreen = function () {}; true")
         self.assertEqual(b.js("PNW.fsInfo().api"), True)                       # an iPad: the prefixed API
         self.assertEqual(b.js("PNW.fsInfo().note"), False)
+
+    # the elements the keyboard reaches, in the order it reaches them
+    TABBABLE = """Array.prototype.filter.call(document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'),
+      function (e) { return e.tabIndex >= 0 && !e.hidden && !e.closest('[hidden]'); }).map(function (e) { return e.id; })"""
+
+    def test_the_plain_pages_link_comes_first(self):
+        """Play is not offered as accessible: the plain web pages are. The first thing the keyboard reaches is a link to
+        them, which shows only while it has the focus, and the canvas's name points there too."""
+        b = self.b
+        b.size(390, 844, scale=3, mobile=True)
+        b.open(self.url)
+        self.assertTrue(b.wait("typeof _pn_frame === 'function' && document.getElementById('pn').width > 0"))
+        order = b.js(self.TABBABLE)
+        self.assertEqual(order[:2], ["pn-skip", "pn"])
+        link = "document.getElementById('pn-skip')"
+        self.assertEqual(b.js(link + ".textContent"), "Using a screen reader? The plain web pages are the accessible version.")
+        self.assertEqual(b.js(link + ".getAttribute('href')"), "/welcome.htm", "no parlor address: this host's welcome page")
+        self.assertTrue(b.js(link + ".href.endsWith('/welcome.htm')"))
+        self.assertLess(b.js(link + ".getBoundingClientRect().right"), 0, "off the screen until it has the focus")
+        b.call("Emulation.setFocusEmulationEnabled", enabled=True)    # the page counts as focused, so :focus applies
+        b.js(link + ".focus(); true")
+        self.assertEqual(b.js("document.activeElement.id"), "pn-skip")
+        self.assertGreaterEqual(b.js(link + ".getBoundingClientRect().left"), 0, "on the screen with the focus")
+        self.assertIn("The plain web pages are the accessible version.", b.js("document.getElementById('pn').getAttribute('aria-label')"))
+        self.assertEqual(b.errors, [])
+
+    def test_the_plain_pages_link_goes_to_the_parlors_address(self):
+        b = self.b
+        b.size(390, 844, scale=3, mobile=True)
+        b.open(self.url.replace("/index.html", "/classic.html"))
+        self.assertTrue(b.wait("typeof _pn_frame === 'function' && document.getElementById('pn').width > 0"))
+        self.assertEqual(b.js("document.getElementById('pn-skip').href"), "https://games.example.org/welcome.htm")
 
     def scene(self, n):
         b = self.b
