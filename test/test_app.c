@@ -1876,6 +1876,36 @@ static void full_screen_and_the_table(void) {
     np_feats = feats;
 }
 
+/* The Rummy Tile layout kept for each table: only the last 8 tables keep one, and a table that is saved again counts as the newest. */
+static void kept_layouts(void) {
+    char v[64], k[24];
+    int i;
+    for (i = 1; i <= 10; i++) {
+        s_fmt(k, sizeof k, "t%d", i);
+        table_open(k);
+        tb_store_set("rtlayout", "1|0");
+        tb_store_recent("rtlayout", 8);
+        table_close();
+    }
+    CHECK(pf_store_get("rtlayout:t1", v, sizeof v) < 0 && pf_store_get("rtlayout:t2", v, sizeof v) < 0);
+    for (i = 3; i <= 10; i++) {
+        s_fmt(k, sizeof k, "rtlayout:t%d", i);
+        CHECK(pf_store_get(k, v, sizeof v) > 0);
+    }
+    CHECK(pf_store_get("rtlayout.recent", v, sizeof v) > 0 && !strcmp(v, "t3,t4,t5,t6,t7,t8,t9,t10"));
+    table_open("t3");                                  /* the oldest is saved again, so t4 is the oldest now */
+    tb_store_set("rtlayout", "1|1");
+    tb_store_recent("rtlayout", 8);
+    table_close();
+    table_open("t11");
+    tb_store_set("rtlayout", "1|0");
+    tb_store_recent("rtlayout", 8);
+    table_close();
+    CHECK(pf_store_get("rtlayout:t4", v, sizeof v) < 0 && pf_store_get("rtlayout:t3", v, sizeof v) > 0 && pf_store_get("rtlayout:t11", v, sizeof v) > 0);
+    CHECK(pf_store_get("rtlayout.recent", v, sizeof v) > 0 && !strcmp(v, "t5,t6,t7,t8,t9,t10,t3,t11"));
+    CHECK(pf_store_get("rtlayout:t5", v, sizeof v) > 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1910,6 +1940,7 @@ int main(void) {
     field_behind_a_window();
     readout_in_the_corner();
     full_screen_and_the_table();
+    kept_layouts();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;

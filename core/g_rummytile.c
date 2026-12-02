@@ -296,6 +296,7 @@ static void save(void) {
         for (j = 0; j < R.sets[i].s.n; j++) { tile_text(R.sets[i].s.t[j], tt); s_cat(buf, tt, sizeof buf); }
     }
     tb_store_set("rtlayout", buf);
+    tb_store_recent("rtlayout", 8);
 }
 static void restore(void) {
     static char buf[6000];
