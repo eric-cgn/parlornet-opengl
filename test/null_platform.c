@@ -24,18 +24,21 @@ void pf_conn_close(void) {}
 int pf_conn_open_now(void) { return np_open; }
 int pf_store_get(const char *k, char *out, int size) {
     int i;
-    for (i = 0; i < nkeys; i++) if (!strcmp(keys[i], k)) { strncpy(out, vals[i], size - 1); out[size - 1] = 0; return (int)strlen(out); }
+    for (i = 0; i < nkeys; i++) if (keys[i][0] && !strcmp(keys[i], k)) { strncpy(out, vals[i], size - 1); out[size - 1] = 0; return (int)strlen(out); }
     return -1;
 }
 void pf_store_set(const char *k, const char *v) {
-    int i;
-    for (i = 0; i < nkeys && strcmp(keys[i], k); i++) {}
-    if (!v) {                                   /* removed, as the platforms do */
-        if (i < nkeys) { nkeys--; if (i < nkeys) { memcpy(keys[i], keys[nkeys], sizeof keys[i]); memcpy(vals[i], vals[nkeys], sizeof vals[i]); } }
-        return;
+    int i, free_slot = -1;
+    for (i = 0; i < nkeys && strcmp(keys[i], k); i++) if (!keys[i][0] && free_slot < 0) free_slot = i;
+    if (!v) { if (i < nkeys) keys[i][0] = 0; return; }       /* removed, as the platforms do: the slot is empty */
+    if (i == nkeys) {
+        if (free_slot >= 0) i = free_slot;
+        else if (nkeys < 64) nkeys++;
+        else return;
+        strcpy(keys[i], k);
     }
-    if (i == nkeys && nkeys < 64) strcpy(keys[nkeys++], k);
-    if (i < 64) { strncpy(vals[i], v, sizeof vals[i] - 1); vals[i][sizeof vals[i] - 1] = 0; }
+    strncpy(vals[i], v, sizeof vals[i] - 1);
+    vals[i][sizeof vals[i] - 1] = 0;
 }
 void pf_sound(int w) { (void)w; }
 int np_full;
