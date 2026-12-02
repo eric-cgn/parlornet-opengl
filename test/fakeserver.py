@@ -17,6 +17,7 @@ FAKE = """(function () {
       else if (v === 'SESSION') out = 'ERROR\\tNOSESSION\\tno session';
       else if (v === 'SIGNIN') out = 'ASK\\tpassword\\tPassword\\tsecret\\tcred';
       else if (v === 'ANSWER') out = 'HANDLE\\tabc\\nOK\\t-';
+      else if (v === 'KEY') out = 'HANDLE\\tdef\\nOK\\tAAAAAAAAAAAAAAAAAAAAAA';
       else if (v === 'GAMES') out = S.games + '\\nOK';
       else if (v === 'TIME') out = 'TIME\\t5\\t2026-11-24T21:05:33Z\\tleft=unl\\nOK';
       else if (v === 'LIST' && f[1] === 'table=7') out = S.table + '\\nOK';

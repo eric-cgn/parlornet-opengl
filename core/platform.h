@@ -131,13 +131,16 @@ void pf_fetch(int id, const char *path);
  * can fill it and offer to save what was typed. kind: PF_CRED_SIGNIN (name and current password), PF_CRED_NEW
  * (a new password, with the name for the manager), PF_CRED_SECRET (a code or a password the server sent),
  * PF_CRED_CURRENT (the current password, with the name for the manager). The platform calls pn_cred_submit(name,
- * secret) when it is sent, and pn_cred_cancel() on Escape. */
+ * secret) when it is sent, and pn_cred_cancel() on Escape. A PF_CRED_SIGNIN form also holds the Stay signed in
+ * check box, between the password and the button, which the core draws and the platform's own check box covers. The
+ * platform keeps it in step with the core's stored "stay" setting ("on" or nothing), and calls pn_cred_stay(on) when
+ * the box changes and again just before pn_cred_submit, so a manager's sign-in uses the box as it is. */
 #define PF_CRED_SIGNIN 1
 #define PF_CRED_NEW 2
 #define PF_CRED_SECRET 3
 #define PF_CRED_CURRENT 4
 void pf_cred_open(int kind, const char *name, const char *label, const char *button);
-void pf_cred_place(int field, int x, int y, int w, int h);      /* field 0 the name, 1 the secret, 2 the button */
+void pf_cred_place(int field, int x, int y, int w, int h);      /* field 0 the name, 1 the secret, 2 the button, 3 the Stay signed in box */
 void pf_cred_close(void);
 
 /* ---- the address of each screen (PF_ROUTE) ------------------------------------------------------------------------------ */
@@ -205,6 +208,7 @@ void pn_visible(int shown);
 void pn_route(void);
 void pn_cred_submit(const char *name, const char *secret);
 void pn_cred_cancel(void);
+void pn_cred_stay(int on);
 void pn_push_state(int state, const char *kinds);
 void pn_push_error(const char *text);
 void pn_mirror(int id, int press);

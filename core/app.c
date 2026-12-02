@@ -508,6 +508,7 @@ void pn_mirror(int id, int press) {
 }
 void pn_cred_submit(const char *name, const char *secret) { signin_cred(name, secret); pf_redraw(); }
 void pn_cred_cancel(void) { signin_cred_cancel(); pf_redraw(); }
+void pn_cred_stay(int on) { signin_stay(on); pf_redraw(); }
 void pn_push_state(int state, const char *kinds) { settings_push_state(state, kinds); pf_redraw(); }
 void pn_push_error(const char *text) { settings_push_error(text); pf_redraw(); }
 void pn_fetched(int id, const char *body, int n) { pal_fetched(id, body, n); pf_redraw(); }

@@ -37,7 +37,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **Links.** `pf_open_url` (with `PF_LINKS`).
 - **What the platform was told.** `pf_param` gives a value the platform has, such as the address of the parlor's classic pages, or whether the system asks for less motion.
 - **Files from the parlor.** `pf_fetch` asks for a file the parlor serves beside the program (with `PF_FILES`), and the platform answers with `pn_fetched`.
-- **The sign-in form.** `pf_cred_open`, `pf_cred_place` and `pf_cred_close` (with `PF_CREDENTIALS`), and the platform calls `pn_cred_submit` or `pn_cred_cancel`. The core opens it for signing in, for a new password and for a password the server asks for, as when the password is changed, and draws the rest of the screen around it.
+- **The sign-in form.** `pf_cred_open`, `pf_cred_place` and `pf_cred_close` (with `PF_CREDENTIALS`), and the platform calls `pn_cred_submit` or `pn_cred_cancel`. The core opens it for signing in, for a new password and for a password the server asks for, as when the password is changed, and draws the rest of the screen around it. The form for signing in also holds the Stay signed in check box, which is field 3 of `pf_cred_place`, after the password and before the button. The core draws the box and the platform's own box lies over it. The platform tells the core about the box with `pn_cred_stay` when it changes and again just before `pn_cred_submit`, so a password manager that fills the form and sends it at once uses the box as it stands. The core keeps the box on the device as the stored value `stay` (`on`, or nothing), and the platform opens its box from the same value. The web page's form also carries what managers on phones look for: `autocomplete` of `username` and `current-password`, `name` attributes, `autocapitalize`, `autocorrect` and `spellcheck` turned off, `enterkeyhint` of `next` and `go`, a real submit button, and a labeled check box. The core reads the name and the password when the form is sent and never from events, so a fill that sends none of them still reaches it.
 - **The address.** `pf_route_get` and `pf_route_set` (with `PF_ROUTE`), and the platform calls `pn_route`.
 - **The session.** `pf_session_keep` and `pf_session_forget` (with `PF_SESSION`).
 - **Notifications.** `pf_push_state`, `pf_push_on`, `pf_push_off` and `pf_push_kinds` (with `PF_PUSH`), answered through `pn_push_state` or `pn_push_error`.
@@ -45,7 +45,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 - **What the connection is doing.** `pn_conn_note(text)` replaces the words on the connect screen while it is up, as when the platform looks up the parlor's name or says why it could not connect. The web never calls it.
 - **What the client is.** `pf_client` gives the program's and the machine's names for `IDENTIFY PROGRAM` and `IDENTIFY MACHINE`.
 
-The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_conn_note`, `pn_readout`, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's two calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
+The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connection's three calls, `pn_conn_note`, `pn_readout`, `pn_pointer`, `pn_wheel`, `pn_key`, `pn_text`, `pn_resize`, `pn_visible`, `pn_route`, the sign-in form's three calls, the notifications' two calls, `pn_mirror` and `pn_fetched`.
 
 ## The pointer's shape
 
