@@ -129,7 +129,7 @@ static void rv_pointer(int kind, float px, float py, int id, int touch, int mods
     if (kind == PN_MOVE || kind == PN_LEAVE) {
         int h = kind == PN_MOVE && in && tb_my_turn() && legal(x, y);
         if (h != V.has_hover || (h && (x != V.hover[0] || y != V.hover[1]))) { V.has_hover = h; V.hover[0] = x; V.hover[1] = y; tb_redraw(); }
-        tb_cursor(PF_CUR_DEFAULT);
+        tb_cursor(h ? PF_CUR_POINTER : PF_CUR_DEFAULT);
     } else if (kind == PN_DOWN && in) { V.cursor[0] = x; V.cursor[1] = y; V.has_cursor = 1; play(x, y); tb_redraw(); }
 }
 

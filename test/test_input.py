@@ -28,7 +28,7 @@ CRED = """(function (n, p) {
 })(%s, %s)"""
 LAYOUT = "(function(){var p=Module._malloc(12000);Module._pn_layout(p,12000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
 SPOTS = "(function(){var p=Module._malloc(16000);Module._pn_spots(p,16000);var s=Module.UTF8ToString(p);Module._free(p);return s})()"
-CURSOR = "document.getElementById('pn').style.cursor"
+CURSOR = "getComputedStyle(document.getElementById('pn')).cursor"
 # the colors of the canvas at some points, read back from the page
 PIXELS = """(function (pts) {
   var cv = document.getElementById('pn'), c = document.createElement('canvas');
@@ -506,16 +506,18 @@ class Input(unittest.TestCase):
             self.b.js("localStorage.removeItem('pn-autoturn'); true")
 
     # ---- Reversi, Cannon Fire and the interface ----
-    def test_reversi_a_click_plays_and_the_pointer_stays_the_arrow(self):
+    def test_reversi_a_square_to_press_is_the_pointing_hand_and_a_click_plays(self):
         self.open_table(REVERSI)
         sq = self.where("square 7 7")
+        self.move(*self.where("square 0 0"))
+        self.shows("default", "a square that cannot be played is the arrow")
         self.move(*sq)
-        self.shows("default", "a square to press is the arrow")
+        self.shows("pointer", "a square to press is the pointing hand")
         self.click(*sq)
         self.assertTrue(self.b.wait(SENT + ".length === 1", 5))
         self.assertTrue(self.b.js(SENT)[0].endswith("h8"))
 
-    def test_buttons_are_the_arrow_and_sliders_are_the_open_hand(self):
+    def test_buttons_are_the_pointing_hand_and_sliders_are_the_open_hand(self):
         self.open_table(CANNON)
         b = self.b
         widgets = self.widgets("Fire")
@@ -524,7 +526,7 @@ class Input(unittest.TestCase):
         self.assertTrue(buttons and sliders)
         x, y, w, h = buttons[0]
         self.move(x + w / 2, y + h / 2)
-        self.shows("default", "a button is the arrow")
+        self.shows("pointer", "a button is the pointing hand")
         x, y, w, h = sliders[0]
         self.move(x + w / 2, y + h / 2)
         self.shows("grab", "a slider can be dragged")
@@ -536,6 +538,45 @@ class Input(unittest.TestCase):
         self.move(board[0] + board[2] / 2, board[1] + board[3] / 2)
         self.shows("crosshair", "aiming has its own shape")
         self.assertEqual(b.errors, [])
+
+    def test_links_and_buttons_show_the_pointing_hand_and_plain_space_the_arrow(self):
+        self.open_table(REVERSI)
+        widgets = self.widgets("Table talk")
+        for label in ("Table talk", "Back to the lobby", "ann"):
+            x, y, w, h = [r for k, r, name in widgets if k == "b" and name == label][0]
+            self.move(x + w / 2, y + h / 2)
+            self.shows("pointer", "%s is pressed, so it shows the pointing hand" % label)
+        # a point at the left edge of the board, beside the squares, where nothing is
+        board = [r for k, r, name in widgets if k == "g"][0]
+        self.move(board[0] + 4, board[1] + board[3] / 2)
+        self.shows("default", "plain space is the arrow")
+        self.move(self.where("square 7 7")[0], self.where("square 7 7")[1])
+        self.shows("pointer")
+        self.move(board[0] + 4, board[1] + board[3] / 2)
+        self.shows("default", "the pointing hand went away with the square")
+
+    def test_a_text_field_is_the_text_cursor(self):
+        self.open_table(REVERSI)
+        x, y, w, h = [r for k, r, name in self.widgets("Table talk") if k == "b" and name == "Table talk"][0]
+        self.click(x + w / 2, y + h / 2)
+        x, y, w, h = [r for k, r, name in self.widgets("Say") if k == "b" and name == "Say"][0]
+        self.move(x + w / 2, y + h / 2)
+        self.shows("pointer", "the Say button is pressed")
+        self.move(x - 30, y + h / 2)
+        self.shows("text", "the field beside the button takes text")
+
+    def test_a_movable_tile_is_the_open_hand_and_a_dragged_one_the_closed_hand(self):
+        self.open_table(GRIDWORDS)
+        r0 = self.where("rack 0")
+        self.move(self.where("square 8 8")[0], self.where("square 8 8")[1])
+        self.shows("default", "a square with nothing to move is the arrow")
+        self.move(*r0)
+        self.shows("grab", "a tile on the rack can be moved")
+        self.down(*r0)
+        self.move(r0[0] + 30, r0[1] - 30)
+        self.move(r0[0] + 60, r0[1] - 60)
+        self.shows("grabbing", "a tile being dragged")
+        self.up(r0[0] + 60, r0[1] - 60)
 
     # ---- scroll bars ----
     def lobby(self, size):

@@ -49,17 +49,16 @@ The platform calls the core with `pn_start`, `pn_frame`, `pn_timer`, the connect
 
 ## The pointer's shape
 
-The core asks for one shape at a time, and a platform draws it however it likes. The web uses the CSS cursors, and Mac OS 9 draws its own pictures. The core asks for the open hand over anything the player can drag, so that a drag can be found by moving the pointer. It asks for the closed hand while something is dragged or held, and for the arrow everywhere else.
+The core asks for one shape at a time, and a platform draws it however it likes. The web uses the CSS cursors, and Mac OS 9 draws its own pictures. The core asks for the pointing hand over anything the player presses, and a platform draws it as the pointing hand where it has one. The web does, and Mac OS 9 keeps the arrow there, as the Mac always has. The core asks for the open hand over anything the player can drag, so that a drag can be found by moving the pointer. It asks for the closed hand while something is dragged or held, and for the arrow everywhere else.
 
 | The pointer is | Shape | `pf_cursor` | CSS cursor |
 |---|---|---|---|
-| Over a button, a link, a check box or a square to press, or over nothing | Arrow | `PF_CUR_DEFAULT` | `default` |
+| Over a button, a link, a check box or a square to press | The pointing hand where the platform has one (the web), the arrow on Mac OS 9 | `PF_CUR_POINTER` | `pointer` |
+| Over plain things, or over nothing | Arrow | `PF_CUR_DEFAULT` | `default` |
 | Over a text field | I-beam | `PF_CUR_TEXT` | `text` |
 | Over a piece or a tile the player can move, a slider, a scroll bar's thumb, a scroll area on a platform with no wheel, or a Rummy Tile table that is zoomed in and can be panned | Open hand | `PF_CUR_GRAB` | `grab` |
 | Dragging any of these, or holding a piece that was picked up with a click | Closed hand | `PF_CUR_GRABBING` | `grabbing` |
 | Over Cannon Fire's board on the player's turn, or aiming there | Crosshair | `PF_CUR_AIM` | `crosshair` |
-
-The pointing hand (`PF_CUR_POINTER`) is not asked for. A button is pressed, not dragged, so it gets the arrow. A game that still asks for the pointing hand gets the arrow.
 
 Pieces and tiles move by clicks. The first click picks one up and the second click puts it down on a valid place, while press, drag and release works as well. A piece in hand is marked, and where the player has a mouse it follows the pointer. A click on a place where it cannot go, and the Escape key, put it back. A finger does the same with two taps.
 

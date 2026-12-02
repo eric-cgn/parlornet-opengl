@@ -74,6 +74,7 @@ double pf_now_ms(void) { return (double)TickCount() * (1000.0 / 60.0); }
 void pf_redraw(void) { want_frame(); }
 void pf_timer(int id, int ms) { pm_timer_set(id, pf_now_ms() + ms); }
 void pf_cursor(int shape) {
+    if (shape == PF_CUR_POINTER) shape = PF_CUR_DEFAULT;    /* on the Mac a thing to press keeps the arrow */
     if (shape != cursor_shape) { cursor_shape = shape; if (own_pointer) want_frame(); }
 }
 void pf_conn_open(void) { pm_conn_open(); }
