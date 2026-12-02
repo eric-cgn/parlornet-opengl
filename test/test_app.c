@@ -1752,6 +1752,71 @@ static void kept_key(void) {
     CHECK(gl_errors == 0);
 }
 
+/* A platform that has no addresses for the parlor's pages has the core ask SERVICES after the greeting. The terms page is the
+ * line SERVICE TERMS, the classic pages are at the same place, or at the HTTP service's port on the platform's host. A
+ * platform's own addresses come first, and its fallbacks are used only where the server says nothing. */
+static void links_from_the_server(void) {
+    np_feats = PF_LINKS;
+    np_classic[0] = np_terms[0] = np_host[0] = np_classic_fb[0] = np_terms_fb[0] = 0;
+    /* the terms line gives both addresses, and the classic one has no port when the web site has an address of its own */
+    np_nsent = 0;
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    CHECK(sent("SERVICES") > sent("GET\tmotd"));
+    CHECK(!A.classic[0] && !A.terms[0]);
+    feed("OK\nOK\n");
+    feed("SERVICE DOCS 0 http://docs.example.test/\nSERVICE TERMS 0 https://games.example.test/terms.htm\n"
+         "SERVICE HTTP 6500 HTTP_and_HTML\nSERVICE PARLORNET/1 6501 ParlorNet\nOK\n");
+    CHECK(!strcmp(A.terms, "https://games.example.test/terms.htm") && !strcmp(A.classic, "https://games.example.test/"));
+    /* no terms page: the HTTP service's port, on the host the platform names */
+    np_nsent = 0;
+    strcpy(np_host, "play.example.test");
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");
+    feed("SERVICE HTTP 6500 HTTP_and_HTML\nSERVICE PARLORNET/1 6501 ParlorNet\nOK\n");
+    CHECK(!strcmp(A.classic, "http://play.example.test:6500/") && !A.terms[0]);
+    /* nothing from the server: the fallbacks, and nothing where there are none */
+    strcpy(np_classic_fb, "https://fallback.example.test/");
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");
+    feed("SERVICE PARLORNET/1 6501 ParlorNet\nOK\n");
+    CHECK(!strcmp(A.classic, "https://fallback.example.test/") && !A.terms[0]);
+    strcpy(np_terms_fb, "https://fallback.example.test/terms.htm");
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");
+    feed("ERROR UNKNOWN no such request\n");                        /* an older server */
+    CHECK(!strcmp(A.classic, "https://fallback.example.test/") && !strcmp(A.terms, "https://fallback.example.test/terms.htm"));
+    /* what the server says wins over the fallbacks, and an address that is not http or https is not taken */
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");
+    feed("SERVICE TERMS 0 https://games.example.test/terms.htm\nOK\n");
+    CHECK(!strcmp(A.classic, "https://games.example.test/") && !strcmp(A.terms, "https://games.example.test/terms.htm"));
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    feed("OK\nOK\n");
+    feed("SERVICE TERMS 0 file:///terms.htm\nOK\n");
+    CHECK(!strcmp(A.classic, "https://fallback.example.test/") && !strcmp(A.terms, "https://fallback.example.test/terms.htm"));
+    /* the platform's own addresses (the web's page) come first: nothing is asked */
+    strcpy(np_classic, "https://parlornet.org/");
+    strcpy(np_terms, "https://parlornet.org/terms.htm");
+    np_nsent = 0;
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    CHECK(!sent("SERVICES") && !strcmp(A.classic, "https://parlornet.org/") && !strcmp(A.terms, "https://parlornet.org/terms.htm"));
+    /* a platform with no links asks nothing and has no addresses */
+    np_feats = 0;
+    np_nsent = 0;
+    pn_start();
+    feed("PARLORNET/1 test AUTH=password SIGNUP=password\n");
+    CHECK(!sent("SERVICES") && !A.classic[0] && !A.terms[0]);
+    np_classic[0] = np_terms[0] = np_host[0] = np_classic_fb[0] = np_terms_fb[0] = 0;
+    CHECK(gl_errors == 0);
+}
+
 /* The sign-in screen under the message of the day: the window has the keyboard, and the name field behind it does not, so no focus ring is drawn
  * over the window. */
 static void field_behind_a_window(void) {
@@ -1811,6 +1876,36 @@ static void full_screen_and_the_table(void) {
     np_feats = feats;
 }
 
+/* The Rummy Tile layout kept for each table: only the last 8 tables keep one, and a table that is saved again counts as the newest. */
+static void kept_layouts(void) {
+    char v[64], k[24];
+    int i;
+    for (i = 1; i <= 10; i++) {
+        s_fmt(k, sizeof k, "t%d", i);
+        table_open(k);
+        tb_store_set("rtlayout", "1|0");
+        tb_store_recent("rtlayout", 8);
+        table_close();
+    }
+    CHECK(pf_store_get("rtlayout:t1", v, sizeof v) < 0 && pf_store_get("rtlayout:t2", v, sizeof v) < 0);
+    for (i = 3; i <= 10; i++) {
+        s_fmt(k, sizeof k, "rtlayout:t%d", i);
+        CHECK(pf_store_get(k, v, sizeof v) > 0);
+    }
+    CHECK(pf_store_get("rtlayout.recent", v, sizeof v) > 0 && !strcmp(v, "t3,t4,t5,t6,t7,t8,t9,t10"));
+    table_open("t3");                                  /* the oldest is saved again, so t4 is the oldest now */
+    tb_store_set("rtlayout", "1|1");
+    tb_store_recent("rtlayout", 8);
+    table_close();
+    table_open("t11");
+    tb_store_set("rtlayout", "1|0");
+    tb_store_recent("rtlayout", 8);
+    table_close();
+    CHECK(pf_store_get("rtlayout:t4", v, sizeof v) < 0 && pf_store_get("rtlayout:t3", v, sizeof v) > 0 && pf_store_get("rtlayout:t11", v, sizeof v) > 0);
+    CHECK(pf_store_get("rtlayout.recent", v, sizeof v) > 0 && !strcmp(v, "t5,t6,t7,t8,t9,t10,t3,t11"));
+    CHECK(pf_store_get("rtlayout:t5", v, sizeof v) > 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1840,10 +1935,12 @@ int main(void) {
     dirty_rectangles();
     card_limits();
     kept_key();
+    links_from_the_server();
     settings_load();
     field_behind_a_window();
     readout_in_the_corner();
     full_screen_and_the_table();
+    kept_layouts();
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("ok\n");
     return 0;
