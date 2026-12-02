@@ -10,7 +10,7 @@ double np_now;
 char np_sent[64][96];
 int np_nsent;
 char np_said[256];
-static char keys[16][32], vals[16][128];
+static char keys[64][40], vals[64][128];
 static int nkeys;
 
 int pf_has(int f) { return (np_feats & f) != 0; }
@@ -30,8 +30,12 @@ int pf_store_get(const char *k, char *out, int size) {
 void pf_store_set(const char *k, const char *v) {
     int i;
     for (i = 0; i < nkeys && strcmp(keys[i], k); i++) {}
-    if (i == nkeys && nkeys < 16) strcpy(keys[nkeys++], k);
-    if (i < 16) strncpy(vals[i], v ? v : "", sizeof vals[i] - 1);
+    if (!v) {                                   /* removed, as the platforms do */
+        if (i < nkeys) { nkeys--; if (i < nkeys) { strcpy(keys[i], keys[nkeys]); strcpy(vals[i], vals[nkeys]); } }
+        return;
+    }
+    if (i == nkeys && nkeys < 64) strcpy(keys[nkeys++], k);
+    if (i < 64) { strncpy(vals[i], v, sizeof vals[i] - 1); vals[i][sizeof vals[i] - 1] = 0; }
 }
 void pf_sound(int w) { (void)w; }
 int np_full;

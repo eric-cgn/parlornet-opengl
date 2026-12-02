@@ -123,6 +123,40 @@ void tb_store_set(const char *what, const char *value) {
     s_fmt(k, sizeof k, "%s:%s", what, T.tid);
     pf_store_set(k, value);
 }
+/* The values kept for each table (what:tid) are never read again once the table is long over. This one keeps a list of the tables
+ * that have one, the newest last, and deletes the oldest values past keep. The list is kept as the value what.recent. */
+#define RECENT_TABLES 12
+void tb_store_recent(const char *what, int keep) {
+    char k[40], list[RECENT_TABLES * 13 + 16], rest[sizeof list], v[24];
+    int n = 0, i, o = 0;
+    char ids[RECENT_TABLES + 2][12];
+    s_fmt(k, sizeof k, "%s.recent", what);
+    list[0] = 0;
+    pf_store_get(k, list, sizeof list);
+    /* the tables, oldest first, without this one */
+    for (i = 0; list[i] && n < RECENT_TABLES; ) {
+        int len = 0;
+        while (list[i] && list[i] != ',' && len < 11) ids[n][len++] = list[i++];
+        ids[n][len] = 0;
+        while (list[i] && list[i] != ',') i++;
+        if (list[i] == ',') i++;
+        if (len && !s_eq(ids[n], T.tid)) n++;
+    }
+    if (n >= RECENT_TABLES) n = RECENT_TABLES - 1;
+    s_cpy(ids[n++], T.tid, sizeof ids[0]);
+    if (keep > RECENT_TABLES) keep = RECENT_TABLES;
+    for (i = 0; i < n - keep; i++) {
+        s_fmt(v, sizeof v, "%s:%s", what, ids[i]);
+        pf_store_set(v, 0);
+    }
+    rest[0] = 0;
+    for (i = n - keep > 0 ? n - keep : 0; i < n; i++) {
+        if (o) s_cat(rest, ",", sizeof rest);
+        s_cat(rest, ids[i], sizeof rest);
+        o = 1;
+    }
+    pf_store_set(k, rest);
+}
 
 /* ---- the table talk ------------------------------------------------------------------------------------------ */
 static void log_add(const char *text, int say, int chat_seat, long seq, int move) {

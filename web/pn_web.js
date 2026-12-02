@@ -23,6 +23,18 @@ var PnWeb = {
       if (v === null) delete PNW.mem[k]; else PNW.mem[k] = v;
       try { if (v !== null) localStorage.setItem("pn-" + k, v); else localStorage.removeItem("pn-" + k); } catch (e) { /* private mode */ }
     },
+    // The Rummy Tile layouts kept before the core listed the recent tables (pn-rtlayout.recent) were never deleted. Eight of them stay,
+    // listed as the newest, and the rest go. Once the list is there, the core keeps it.
+    trimLayouts: function () {
+      try {
+        if (localStorage.getItem("pn-rtlayout.recent") !== null) return;
+        var old = [], i, k, p = "pn-rtlayout:";
+        for (i = 0; i < localStorage.length; i++) { k = localStorage.key(i); if (k && k.indexOf(p) === 0) old.push(k); }
+        if (!old.length) return;
+        old.slice(0, Math.max(0, old.length - 8)).forEach(function (x) { localStorage.removeItem(x); });
+        localStorage.setItem("pn-rtlayout.recent", old.slice(-8).map(function (x) { return x.slice(p.length); }).join(","));
+      } catch (e) { /* no storage */ }
+    },
     key: function (e) {
       var K = {Enter: 0x100, Escape: 0x101, Tab: 0x102, Backspace: 0x103, ArrowLeft: 0x104, ArrowRight: 0x105, ArrowUp: 0x106,
                ArrowDown: 0x107, PageUp: 0x108, PageDown: 0x109, Home: 0x10A, End: 0x10B, Delete: 0x10C};
@@ -40,6 +52,7 @@ var PnWeb = {
         var base = PNW.meta("pn-classic");
         if (base) a.href = base + "welcome.htm"; else a.hidden = true;
       });
+      PNW.trimLayouts();
       try { PNGL.init(cv); }
       catch (e) { cv.hidden = true; document.getElementById("pn-nogl").hidden = false; return; }
       cv.addEventListener("contextmenu", function (e) { e.preventDefault(); });
@@ -381,9 +394,16 @@ var PnWeb = {
     fetch("/play/session", {method: "POST", credentials: "same-origin", body: "h=" + encodeURIComponent(UTF8ToString(h)),
                             headers: {"Content-Type": "application/x-www-form-urlencoded"}}).catch(function () {});
   },
+  // The sign-out shows at once, whatever the server answers. The request that clears the cookies is sent again once, a second
+  // later, when it fails or the server refuses it, so a short loss of the network does not leave the cookies behind.
   pf_session_forget: function () {
-    fetch("/play/session", {method: "POST", credentials: "same-origin", body: "out=1",
-                            headers: {"Content-Type": "application/x-www-form-urlencoded"}}).catch(function () {});
+    function out(again) {
+      fetch("/play/session", {method: "POST", credentials: "same-origin", body: "out=1", keepalive: true,
+                              headers: {"Content-Type": "application/x-www-form-urlencoded"}})
+        .then(function (r) { if (!r.ok) throw new Error("refused"); })
+        .catch(function () { if (again) setTimeout(function () { out(false); }, 1000); });
+    }
+    out(true);
   },
   // ---- notifications: a push subscription for this browser, through the service worker (sw.js), told to the Play
   // extension at /play/push; its VAPID key is in the page's meta pn-push ----

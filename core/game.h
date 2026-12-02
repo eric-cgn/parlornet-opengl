@@ -120,6 +120,7 @@ void tb_ask_letter(void (*fn)(char letter));
 /* small things kept on this machine for each table, such as the places of a table's sets */
 int tb_store_get(const char *what, char *out, int size);
 void tb_store_set(const char *what, const char *value);
+void tb_store_recent(const char *what, int keep);   /* after a tb_store_set: keeps the values of the last keep tables (at most 12) and deletes the rest */
 
 /* the games */
 /* Backgammon: the number on the last checker drawn of a point or of the bar that holds more than it draws, or 0 */
