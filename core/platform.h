@@ -118,7 +118,10 @@ void pf_open_url(const char *url);
 
 /* ---- what the platform was told about this parlor --------------------------------------------------------------------
  * Copies the value of name into out and returns its length, or -1 when the platform has none: "classic", the address
- * of the parlor's classic pages; "motion", "reduce" when the system asks for less motion; "detail", the graphics detail a
+ * of the parlor's classic pages, and "terms", the address of its terms page (both with PF_LINKS: a platform that has none
+ * of them has the core ask the server with SERVICES, and "classic_fallback" and "terms_fallback" are what the platform
+ * uses where the server says nothing; "host" is the name of the parlor the program connects to, with which the core makes
+ * the classic address from the server's HTTP port); "motion", "reduce" when the system asks for less motion; "detail", the graphics detail a
  * new player starts at ("low" or "high"); "large", "on" when Large textures start on; "stay", "on" when Stay signed in
  * starts checked. A player's own choice, once it is stored, comes before all three. */
 int pf_param(const char *name, char *out, int size);

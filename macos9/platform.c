@@ -19,15 +19,28 @@ int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND || feature == PF_F
 /* The native clients start at the "high" graphics detail (docs/platform.md), with Large textures off and Stay signed in
  * unchecked, which is what answering nothing for "large" and "stay" means. The player's own choice, which Settings
  * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. The addresses of the
- * parlor's pages come from openurl.c. */
+ * parlor's pages come from the server (the core asks SERVICES), and openurl.c has the addresses to use when it says nothing. */
 int pf_param(const char *name, char *out, int size) {
-    int which = !strcmp(name, "classic") ? PM_PAGE_CLASSIC : !strcmp(name, "terms") ? PM_PAGE_TERMS : -1;
-    if (which >= 0) {
-        char server[300], web[300], terms[300];
+    int which = !strcmp(name, "classic_fallback") ? PM_PAGE_CLASSIC : !strcmp(name, "terms_fallback") ? PM_PAGE_TERMS : -1;
+    char server[300];
+    server[0] = 0;
+    if (which >= 0 || !strcmp(name, "host")) {
         if (pm_store_get("server", server, sizeof server) <= 0) strcpy(server, PM_DEFAULT_SERVER);
+    }
+    if (which >= 0) {
+        char web[300], terms[300];
         if (pm_store_get("web", web, sizeof web) < 0) web[0] = 0;
         if (pm_store_get("terms", terms, sizeof terms) < 0) terms[0] = 0;
         return pm_page_address(which, server, web, terms, out, size);
+    }
+    if (!strcmp(name, "host")) {
+        char host[260];
+        int port, n;
+        if (!pm_parse_server(server, host, sizeof host, &port)) return -1;
+        n = (int)strlen(host);
+        if (n >= size) return -1;
+        strcpy(out, host);
+        return n;
     }
     if (!strcmp(name, "detail") && size > 4) { strcpy(out, "high"); return 4; }
     return -1;
