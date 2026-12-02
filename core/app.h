@@ -39,7 +39,8 @@ typedef struct {
     /* this machine's settings */
     int sound, less_motion;
     int auto_turn;              /* Backgammon rolls and ends the turn after a countdown */
-    int detail;                 /* graphics detail: GX_LOW, GX_HIGH or GX_EXTREME (gx_set_detail) */
+    int detail;                 /* graphics detail: GX_LOW or GX_HIGH (gx_set_detail) */
+    int large;                  /* large textures, 1 or 0 (gx_set_large) */
     /* the account's */
     int bg_left;                /* Backgammon's home board on the left */
     char notify[24];            /* the kinds of notification, PREFS notify, or "" when not known */
@@ -151,6 +152,7 @@ int signin_key(int key, int mods);
 void signin_cred(const char *name, const char *secret);
 void signin_cred_cancel(void);
 void signin_stay(int on);
+int signin_stay_is(void);       /* whether Stay signed in is checked now */
 void auth_change_password(void);
 void auth_draw(void);
 int auth_is_open(void);

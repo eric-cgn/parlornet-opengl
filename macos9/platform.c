@@ -14,7 +14,8 @@
  * (main.c). */
 int pf_has(int feature) { return feature == PF_SCROLL_BY_HAND || feature == PF_FULLSCREEN; }
 
-/* The native clients start at the "high" graphics detail (docs/platform.md). The player's own choice, which Settings
+/* The native clients start at the "high" graphics detail (docs/platform.md), with Large textures off and Stay signed in
+ * unchecked, which is what answering nothing for "large" and "stay" means. The player's own choice, which Settings
  * stores, comes first, and the program never changes it. Mac OS 9 has no setting for less motion. */
 int pf_param(const char *name, char *out, int size) {
     if (!strcmp(name, "detail") && size > 4) { strcpy(out, "high"); return 4; }
