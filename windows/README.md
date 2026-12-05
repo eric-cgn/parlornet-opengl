@@ -1,6 +1,6 @@
 # ParlorNet Play for Windows
 
-This folder will hold the platform layer for a native Windows program that runs as far back as Windows XP. It is a stub for now. `platform_stub.c` has every function the core needs, empty, and it compiles and links with the core on every build (with the system's C compiler, as the Mac OS 9 stub does), so the interface stays whole.
+This folder holds the stub of a platform layer for a native Windows program that runs as far back as Windows XP. `platform_stub.c` has every function the core needs, empty, and it compiles and links with the core on every build (with the system's C compiler, as the Mac OS 9 stub does), so the interface stays whole.
 
 The platform draws with the OpenGL 1.1 that `opengl32.dll` exports, which is what Windows XP's own GDI Generic renderer has. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes the system's `gl.h`, and the core's calls are its own. The drawing contract in `docs/platform.md` keeps the core within OpenGL 1.1's core.
 
