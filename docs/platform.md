@@ -1,6 +1,6 @@
 # The platform interface
 
-The core (`core/`) runs on any platform that fills in two headers. `core/pn_gl.h` lists the OpenGL 1.1 calls the core draws with, and `core/platform.h` lists everything else. The core calls nothing else of a platform's, and a platform reaches the core only through the `pn_` entry points at the end of `platform.h`. The web platform (`web/`) fills them in for browsers. The Mac OS 9 platform (`macos9/`) fills them in with Apple's OpenGL, Open Transport and the Toolbox, and a Windows platform (`windows/`) would fill them in with OpenGL 1.1, WGL and Winsock.
+The core (`core/`) runs on any platform that fills in two headers. `core/pn_gl.h` lists the OpenGL 1.1 calls the core draws with, and `core/platform.h` lists everything else. The core calls nothing else of a platform's, and a platform reaches the core only through the `pn_` entry points at the end of `platform.h`. The web platform (`web/`) fills them in for browsers. The Mac OS 9 platform (`macos9/`) fills them in with Apple's OpenGL, Open Transport and the Toolbox, The Windows and X11 folders (`windows/`, `x11/`) hold stubs that compile and link with the core.
 
 ## Drawing: OpenGL 1.1's core
 
@@ -25,7 +25,7 @@ WebGL has no fixed function, so `web/pn_gl.js` emulates 1.1's exactly, specular 
 
 - **What it has.** `pf_has(feature)` says whether the platform has a feature only some platforms have: `PF_CREDENTIALS` (a sign-in form of its own, for password managers), `PF_PUSH` (notifications while the program is closed), `PF_ROUTE` (an address for each screen), `PF_SESSION` (a session kept between runs), `PF_FULLSCREEN`, `PF_LINKS` (opening an address in a browser), `PF_FILES` (files the parlor serves beside the program, such as its color presets) and `PF_SCROLL_BY_HAND` (a pointer with no wheel, which a program with no scroll bars can hear). With `PF_SCROLL_BY_HAND` a press in a scroll area followed by a drag scrolls it, as a finger does, and the arrow keys, Page Up, Page Down, Home and End scroll the area under the pointer.
 - **The surface.** `pf_size` gives its size in points and the device pixels to a point. `pf_redraw` asks for `pn_frame()` to be called soon.
-- **The clock.** `pf_now_ms` and `pf_timer`, which calls `pn_timer(id)` once.
+- **The clock.** `pf_now_ms` and `pf_timer`, which calls `pn_timer(id)` once. On the web, `pf_now_ms` gives the time the browser stamped on a pointer event while the core handles that event, so a slow frame between the event and its handling does not make a finger that is still moving look as if it had rested.
 - **The connection.** `pf_conn_open`, `pf_conn_send` (one request line), `pf_conn_close` and `pf_conn_open_now`. The platform calls `pn_conn_up`, `pn_conn_bytes` and `pn_conn_down`. A request line is printable ASCII with a TAB between its fields, at most 127 characters. A WebSocket sends it as one message with no line ending. On the parlor's native port the platform sends the opening line `PARLORNET/1` first, and then ends each line with the line ending that the opening chose. [protocol.md](protocol.md) says how the program uses the protocol.
 - **Storage.** `pf_store_get` and `pf_store_set` keep small values between runs.
 - **Sound.** `pf_sound` plays one of the `PF_SND_` sounds.
