@@ -1,6 +1,6 @@
 # ParlorNet Play for X11
 
-This folder holds the stub of a platform layer for a native program on X11 systems: Sun, SGI, HP, IBM and DEC workstations, and Linux and the BSDs. `platform_stub.c` has every function the core needs, empty, with a comment on what each would use, and it compiles and links with the core on every build (with the system's C compiler, as the Mac OS 9 and Windows stubs do), so the interface stays whole.
+This folder holds the stub of a platform layer for a native program on X11 systems: Sun, SGI, HP, IBM and DEC workstations, and Linux and the BSDs. `platform_stub.c` has every function the core needs, empty, with a comment on what each would use, and it compiles and links with the core on every build (with the system's C compiler, as the Windows stub does), so the interface stays whole.
 
 The platform draws with the system's OpenGL through GLX. With `PN_GL_NATIVE` defined, `core/pn_gl.h` includes the system's `gl.h`, and the core's calls are its own. The drawing contract in `docs/platform.md` keeps the core within OpenGL 1.1's core, which is what the workstation vendors' OpenGL 1.1 and Mesa have. The core is C89, for those vendors' compilers.
 
