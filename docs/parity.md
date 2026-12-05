@@ -1,6 +1,6 @@
 # Parity with the JavaScript Play
 
-ParlorNet Play in OpenGL replaces the JavaScript Play that the parlornet repository served at `/play/` up to its version 0.3.18 (`adapters/play/` there). This page compares the two, part by part, as of this program's version 0.2.0. Each line says what the JavaScript Play did and how this program does it. "The same" means it behaves and looks alike. "Changed" means it was changed on purpose, and the line says how. "Left out" means this program doesn't have it, and the line says why.
+ParlorNet Play in OpenGL replaces the JavaScript Play that the parlornet repository served at `/play/` up to its version 0.3.18 (`adapters/play/` there). This page compares the two, part by part. Each line says what the JavaScript Play did and how this program does it. "The same" means it behaves and looks alike. "Changed" means it was changed on purpose, and the line says how. "Left out" means this program doesn't have it, and the line says why.
 
 Five games have boards here, as in the JavaScript Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The JavaScript Play showed the parlor's other games with a plain view of the game's lines and its moves as buttons. Here they are marked Coming soon. Their tables are listed, and their buttons look disabled and explain that the game is played on the classic pages, by telnet or with its own programs.
 
