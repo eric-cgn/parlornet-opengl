@@ -1,5 +1,6 @@
 /* Tests of the program around the games, through the test platform: the string helpers, the readers of the
  * server's lists, the colors, and what Play asks of a parlor when it connects and signs in. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -551,6 +552,50 @@ static void backgammon_pieces(void) {
     gx_set_detail(saved);
     pn_frame();
 }
+/* The mark of a point that a picked checker may go to can be seen, however many checkers the column holds. The marks are
+ * painted before the checkers, so a mark inside a checker's outline is hidden. A column of five or more closes up as it
+ * grows, so the place after its last checker is the place of that checker. This puts 1 to 15 checkers on a point of the
+ * bottom half and of the top half, picks up a checker that can move there, and checks that the mark is not inside the
+ * outline of any checker of the column. */
+static int mark_seen(const char *spots, const char *key, int *mx, int *my, int *rad) {
+    char name[16];
+    const char *p;
+    s_fmt(name, sizeof name, "mark %s ", key + 1);
+    p = strstr(spots, name);
+    return p && sscanf(p + strlen(name), "%d %d %d", mx, my, rad) == 3;
+}
+static void backgammon_marks(void) {
+    static char spots[8000];
+    int half, c;
+    for (half = 0; half < 2; half++) {
+        for (c = 1; c <= 15; c++) {
+            char body[400], key[8];
+            const char *p;
+            int px = 0, py = 0, qx = 0, qy = 0, mx = 0, my = 0, rad = 0, cr, seen = 0;
+            /* ann has one checker on point 8 and one on point 20, each a step from point 7 or 19, which holds c of hers */
+            s_fmt(body, sizeof body, "P 1 -2 0 0 0 0 0 %d 1 0 0 0 0\nP 13 0 0 0 0 0 0 %d 1 0 0 0 0 0\nB 0 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
+                  "M 8-7\nM 8-2\nM 20-19\nM 20-14\n", half ? 0 : c, half ? c : 0);
+            bg_roll(body);
+            bg_click(half ? 20 : 8);
+            pn_frame();
+            pn_spots(spots, sizeof spots);
+            s_fmt(key, sizeof key, "p%d", half ? 19 : 7);
+            CHECK(spot_of(spots, half ? "point 19" : "point 7", &px, &py) && spot_of(spots, half ? "point 20" : "point 8", &qx, &qy));
+            cr = (int)(abs(px - qx) * 0.46f + 0.5f);          /* a checker's radius in points: it is 0.46 of a column wide */
+            CHECK(mark_seen(spots, key, &mx, &my, &rad));
+            for (p = spots; (p = strstr(p, "checker ")) != 0; p++) {
+                char k[8], who[2];
+                int i, x, y;
+                if (sscanf(p, "checker %7s %d %1s %d %d", k, &i, who, &x, &y) != 5 || strcmp(k, key)) continue;
+                seen++;
+                /* the mark's ring lies inside the checker's outline when its far edge is within it, with a margin of a tenth */
+                CHECK((int)sqrt((double)((x - mx) * (x - mx) + (y - my) * (y - my))) + rad > cr * 11 / 10);
+            }
+            CHECK(seen == (c < 10 ? c : 9));
+            bg_click(half ? 20 : 8);                    /* puts the checker back */
+        }
+    }
+}
 /* The automatic roll and end of turn: five seconds after the turn starts, and again once nothing is left to play, on a
  * clock the test sets. A click, a key or a screen reader's press stops a countdown. */
 static void bg_start_turn(const char *body) {
@@ -680,8 +725,10 @@ static void backgammon_pointer(void) {
     A.bg_left = 0;
     backgammon_pointer_run();
     backgammon_pieces();
+    backgammon_marks();
     A.bg_left = 1;
     backgammon_pieces();
+    backgammon_marks();
     backgammon_auto();
 }
 
