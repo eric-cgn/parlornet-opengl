@@ -19,6 +19,7 @@
 #include "app.h"
 #include "lists.h"
 #include "game.h"
+#include "confetti.h"
 
 static const char *BOTS[4] = {"bot", "bot1", "bot2", "bot3"};
 
@@ -35,6 +36,7 @@ static struct {
     char tid[12], key[24];
     int gen, open, seat, seats, over, started, busy, was_mine, closed, soon, tab_changed;
     int over_pending, end_view, view_seq;     /* the end of the game waits for the last move to be seen */
+    int won;                    /* the end that is waiting was a win for this player, who gets confetti when it is announced */
     long seq;
     char names[8][16], clients[8][80], pending[8][16];
     int npending;
@@ -289,7 +291,7 @@ static void event(const char *text, int quiet, long seq) {
     if (s_eq(k, "UNINVITE") && w.n >= 3) remove_pending(w.w[2]);
     if (s_eq(k, "END")) {
         /* the end of the game is announced once the last move has been played back and the board after it is in */
-        if (quiet) T.over = 1; else { T.over_pending = 1; T.end_view = T.view_seq; }
+        if (quiet) T.over = 1; else { T.over_pending = 1; T.end_view = T.view_seq; T.won = confetti_wins(text, T.seat); }
     }
     if (T.g && T.g->event) T.g->event(text, quiet);
     if (s_eq(k, "CHAT")) {
@@ -432,6 +434,8 @@ static void pump(void) {
     if (T.over_pending && T.view_seq > T.end_view && !eq_n && !vq_have && !game_busy()) {
         T.over_pending = 0; T.over = 1;
         app_sound(PF_SND_END);
+        if (T.won && tb_motion()) confetti_start(now);
+        T.won = 0;
         pf_redraw();
     }
     if (eq_n || vq_have || T.over_pending) pf_redraw();
@@ -701,6 +705,7 @@ void table_open(const char *tid) {
     if (A.screen == SC_TABLE && s_eq(T.tid, tid) && T.open) return;
     table_close();
     memset(&T, 0, sizeof T);
+    confetti_stop();
     {
         static int gens;
         T.gen = ++gens;
@@ -1573,6 +1578,7 @@ void table_draw(void) {
         if (py2 < (L.strips && !sc.top_room ? b.y : m)) py2 = L.strips && !sc.top_room ? b.y : m;
         pill(L.sides ? b.x + b.w / 2 : px, py2, L.sides ? b.w : L.strips ? W - 2 * m : W - 2 * (3 * ib + 12 * s + 14 * s));
         if (T.g->overlay) T.g->overlay(b.x, b.y, b.w, b.h);
+        confetti_draw(pf_now_ms());
         if (T.g->animating && T.g->animating(pf_now_ms())) pf_redraw();
     }
     if (T.have_tab && s_eq(T.tab.status, "open") && T.tab.filled < T.tab.seats && T.seat >= 0 && !T.started) waiting_card(b);

@@ -11,6 +11,7 @@
 #include "../core/app.h"
 #include "../core/pn_proto.h"
 #include "../core/ui.h"
+#include "../core/confetti.h"
 #include "../core/game.h"
 #include "../core/gfx.h"
 #include "../core/text.h"
@@ -1953,6 +1954,92 @@ static void kept_layouts(void) {
     CHECK(pf_store_get("rtlayout:t5", v, sizeof v) > 0);
 }
 
+/* Confetti falls for three seconds when the player wins a game, and for no one else. confetti_wins() reads the end of the game
+ * as the table does, and a table played to its end shows whether the confetti started. */
+static int ends_with(int tid, const char *players, const char *end_event) {
+    char l[400];
+    int fell;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    app_go("#/lobby");                                   /* leaves the table before */
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    s_fmt(l, sizeof l, "#/table/%d", tid);
+    app_go(l);
+    s_fmt(l, sizeof l, "TABLE %d backgammon/1 standard 2/2 playing %s turn=86400 bot=1\nOK\n", tid, players);
+    feed(l);
+    if (strncmp(players, "ann", 3)) feed("OK\n");                  /* the reply to WATCH */
+    feed("CHATMODE MODE open\nOK 0\n");
+    s_fmt(l, sizeof l, "EVENT %d 1 JOIN 0 ann\nEVENT %d 2 JOIN 1 bot\nEVENT %d 3 START\nEVENT %d 4 NEXT 0\n", tid, tid, tid, tid);
+    feed(l);
+    feed_board(tid, 5, "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\n", "OK 5\n");
+    s_fmt(l, sizeof l, "TABLE %d backgammon/1 standard 2/2 playing %s turn=86400 bot=1\nOK\n", tid, players);
+    feed(l);
+    np_now += 2000;
+    pn_frame();
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(l, sizeof l, "EVENT %d 6 %s\n", tid, end_event);
+    feed(l);
+    feed_board(tid, 7, "P 1 0 0 0 0 0 0 0 0 0 0 0 0\nP 13 0 0 0 0 0 0 0 0 0 0 0 0\nB 0 0\nO 15 0\nC 1 -\nW -\nQ over\nS Game over\n", "OK 7\n");
+    np_now += 500;
+    pn_frame();
+    np_now += 2000;
+    pn_frame();
+    pn_frame();
+    CHECK(tb_over());
+    fell = confetti_active(np_now);
+    while (pn_proto_waiting()) feed("OK\n");
+    return fell;
+}
+static void win_confetti(void) {
+    int i, base, with, drawn;
+    const gx_stats *st;
+    /* what an end of the game says */
+    CHECK(confetti_wins("END\twin\t0\t1\tsingle", 0) && confetti_wins("END\twin\t1\t3", 1));
+    CHECK(!confetti_wins("END\twin\t1\t1\tsingle", 0));            /* the other player won */
+    CHECK(!confetti_wins("END\tdraw\t1", 0) && !confetti_wins("END\ttimeout\t1", 0) && !confetti_wins("END\tabandoned", 0));
+    CHECK(!confetti_wins("END\twin\t0\t1", -1) && !confetti_wins("END\twin\t-\t1", 0));      /* a watcher wins nothing */
+    CHECK(!confetti_wins("CHAT\t0\twin", 0) && !confetti_wins("", 0) && !confetti_wins("END", 0));
+    /* the table, as ann (seat 0) */
+    A.less_motion = 0;
+    CHECK(ends_with(31, "ann,bot", "END win 0 1 single"));            /* a win */
+    CHECK(!ends_with(32, "ann,bot", "END win 1 1 single"));           /* a loss */
+    CHECK(!ends_with(33, "ann,bot", "END draw 1"));                   /* a draw */
+    CHECK(!ends_with(34, "cat,bot", "END win 0 1 single"));           /* a table ann only watches */
+    A.less_motion = 1;
+    CHECK(!ends_with(35, "ann,bot", "END win 0 1 single"));           /* a win, with less motion: the plain message only */
+    CHECK(strstr(np_mirror, "Game over") != 0 || tb_over());
+    A.less_motion = 0;
+    /* it lasts three seconds, once, and a table that is opened again does not start it again */
+    CHECK(ends_with(36, "ann,bot", "END win 0 1 single"));
+    CHECK(confetti_active(np_now) && !confetti_active(np_now + CONFETTI_MS + 1));
+    app_go("#/lobby");
+    pn_frame();
+    app_go("#/table/36");
+    pn_frame();
+    CHECK(!confetti_active(np_now));
+    /* it is drawn with a few calls and never more than its cap, however many frames pass */
+    CHECK(confetti_pieces() <= CONFETTI_MAX);
+    confetti_start(np_now);
+    np_now += 200;
+    pn_frame();
+    base = (int)gx_stats_last()->rect_calls;
+    for (i = 0; i < 4; i++) { np_now += 500; pn_frame(); }
+    st = gx_stats_last();
+    with = (int)st->rect_calls;
+    drawn = confetti_draw(np_now);
+    CHECK(drawn > 0 && drawn <= confetti_pieces());
+    CHECK(with - base < 4 * CONFETTI_MAX);
+    np_now += CONFETTI_MS;
+    CHECK(confetti_draw(np_now) == 0);
+    app_go("#/lobby");
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1971,6 +2058,7 @@ int main(void) {
     invitation_mail();
     server_started_over();
     stack_numbers();
+    win_confetti();
     coming_soon();
     agreement();
     slow_frames();

@@ -10,6 +10,8 @@ It signs in, with Stay signed in, and has the lobby, the activity, the leaderboa
 
 Five games have boards here: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The parlor's other games are marked Coming soon. Their tables are listed, but they are played on the classic web pages, by telnet or with their own programs.
 
+When the player wins a game, confetti falls over the table for three seconds. Less motion in Settings, and the browser's own reduced motion setting, turn it off.
+
 ## The layout
 
 - `core/` is the portable core, in C99 with no compiler extensions and little of the C library. `app.c` is the program around the games, `table.c` a table, and each `g_` file one game's board, behind the interface in `game.h`. It includes nothing from outside its own folder, so another project can take it as it is. `core/platform.h` is the whole platform interface, and `core/pn_gl.h` lists the OpenGL 1.1 calls the core uses.
