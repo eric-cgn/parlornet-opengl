@@ -497,7 +497,10 @@ class Input(unittest.TestCase):
 
     def test_backgammon_a_key_stops_the_automatic_roll(self):
         self.open_table(BACKGAMMON_ROLL)
-        self.where("point 20")
+        # the countdown starts when the table is drawn and says so, and a key pressed before that has nothing to stop. Right after the sign-in
+        # the keys still go to the sign-in form, which the page lets be, so they go to the canvas only once it has the focus.
+        self.assertTrue(self.b.wait("document.getElementById('pn-live').textContent.indexOf('Rolling in') >= 0"
+                                    " && document.activeElement === document.getElementById('pn')", 15), "no countdown, or no focus on the canvas")
         self.escape()
         time.sleep(7)
         self.assertEqual(len(self.b.js(SENT)), 0)
@@ -734,13 +737,15 @@ class Input(unittest.TestCase):
         self.fail("the scroll area did not get there: %s" % (got,))
 
     def swipe(self, x, y0, y1, steps=10, gap=0.012):
-        """A finger down at y0, drawn to y1 in steps, and lifted without a pause."""
+        """A finger down at y0, drawn to y1 in steps, and lifted without a pause. The events carry their own times, so the finger
+        moves at the same speed on a slow machine, where the calls take longer than the gaps between the steps."""
         call = self.b.call
-        call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y0}])
+        t = time.time()
+        call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y0}], timestamp=t)
         for i in range(1, steps + 1):
             time.sleep(gap)
-            call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y0 + (y1 - y0) * i / steps}])
-        call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+            call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y0 + (y1 - y0) * i / steps}], timestamp=t + gap * i)
+        call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[], timestamp=t + gap * (steps + 1))
 
     def record(self, ident, on):
         """A recorder in the page that reads the scroll area in every frame the browser draws: [time in ms, place, moving]."""
@@ -769,7 +774,11 @@ class Input(unittest.TestCase):
         mid = ui_id("motd", 1)
         self.area_when(mid, lambda a: a[1] > 500)
         self.record(mid, True)
+        # when the page handles the release
+        self.b.js("window.__up = 0; document.getElementById('pn').addEventListener('pointerup', function () { window.__up = performance.now(); }, true); true")
         self.swipe(195, 410, 260)
+        self.assertTrue(self.b.wait("window.__up > 0", 10), "the page did not get the release")
+        released = self.b.js("window.__up")
         self.area_when(mid, lambda a: not a[2])
         trace = self.record(mid, False)
         # the frames drawn from the first one that moved to the last: the content keeps moving after the release, slows down, and stops
@@ -780,15 +789,35 @@ class Input(unittest.TestCase):
         moved = [(round(t[0] - t0), t[1]) for t in trace[first:] if t[1] is not None]
         print("\nthe message of the day after a swipe (frame time in ms, place in points)")
         print("  " + "  ".join("%d:%.1f" % m for m in moved[::max(1, len(moved) // 36)]))
-        # the last frame may sit up to half a point back, where the content comes to rest on a whole point
-        back = [(a, b) for a, b in zip(ys[:-1], ys[1:-1]) if b < a]
-        self.assertFalse(back, "the content only goes forward: %s" % back[:5])
+        # when the content stops, the core puts it on the nearest whole point, which can be up to half a point back (halt in ui.c),
+        # and the frames after that all show the same place. So the check goes up to the last frame that was still in motion.
         end = ys[-1]
+        rest = len(ys) - 1
+        while rest > 0 and ys[rest - 1] == end:
+            rest -= 1
+        moving = ys[:rest]
+        back = [(a, b) for a, b in zip(moving, moving[1:]) if b < a]
+        self.assertFalse(back, "the content only goes forward: %s" % back[:5])
         self.assertTrue(end > 100, "it went somewhere: %s" % end)
-        self.assertTrue(abs(ys[-1] - ys[-2]) <= 0.5, "it came to rest by itself: %s" % ys[-3:])
-        # the way it went in each third of the time it moved gets shorter
-        n = len(ys)
-        thirds = [ys[n // 3] - ys[0], ys[2 * n // 3] - ys[n // 3], ys[-1] - ys[2 * n // 3]]
+        # the last step is the snap to a whole point and the last bit of the slide (a frame moves things for at most MAX_STEP in ui.c)
+        self.assertTrue(abs(moving[-1] - end) <= 1.2, "it came to rest by itself: %s" % ys[-3:])
+        # the way it went in each third of the time from the release to the last frame in motion gets shorter
+        # (the thirds are of the time, not of the frames, because a slow machine draws frames unevenly, and they start at the release,
+        # because on a slow machine the finger's drag can take longer than the slide)
+        ts = [t[0] for t in trace[first:] if t[1] is not None]
+        span = ts[rest - 1] - released
+        self.assertTrue(span > 0, "it went on after the release")
+
+        def at(ms):
+            """The place at a time after the release, between the two frames around it (a slow machine skips frames)."""
+            t = released + ms
+            if t <= ts[0]:
+                return ys[0]
+            i = max(k for k in range(len(ts)) if ts[k] <= t)
+            if i == len(ts) - 1 or ts[i + 1] == ts[i]:
+                return ys[i]
+            return ys[i] + (ys[i + 1] - ys[i]) * (t - ts[i]) / (ts[i + 1] - ts[i])
+        thirds = [at(span / 3) - at(0), at(2 * span / 3) - at(span / 3), at(span) - at(2 * span / 3)]
         self.assertTrue(thirds[0] > thirds[1] > thirds[2] or thirds[2] == 0, "it slows down: %s" % thirds)
         # the release was not the end of it: a good part of the way was after the finger lifted
         self.assertTrue(len(ys) > 15, "frames were drawn after the release: %d" % len(ys))

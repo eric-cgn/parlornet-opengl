@@ -146,6 +146,20 @@ static pos_t top_pos(const model_t *m, const char *key) {
     int n = count(m, key);
     return stack_pos(key, (room_shown(key, n) > 0 ? room_shown(key, n) : 1) - 1, n > 0 ? n : 1);
 }
+/* Where the mark of a point the picked checker may go to is drawn. It is the place the checker would take, flat on the
+ * board. The marks are painted before the checkers, so a checker covers whatever lies under it. A column of five or more
+ * closes up as it grows, so the place after its last checker is the place of that checker, and a mark there would be
+ * hidden. The mark then goes around the column's top checker, as a ring that is wider than the checker, and around is 1. */
+#define MARK_AROUND 1.5f        /* the width of that ring, in checkers */
+static pos_t dest_mark(const model_t *m, const char *key, int *around) {
+    int c = count(m, key);
+    pos_t top = top_pos(m, key), p = stack_pos(key, room_shown(key, c + 1) - 1, c + 1);
+    float gap = p.y > top.y ? p.y - top.y : top.y - p.y;
+    *around = c > 0 && gap < 2 * R - 0.01f;
+    return *around ? top : p;
+}
+/* the mark's outer radius in board units: the ring's band ends at 7/8 of its width */
+static float mark_radius(int around, float big) { return (around ? 2 * R * MARK_AROUND : 1.35f * R) * big * 0.5f * 0.875f; }
 static void key_of(int seat, const char *where, char *out) {
     if (s_eq(where, "bar")) s_fmt(out, 8, "bar%d", seat);
     else if (s_eq(where, "off")) s_fmt(out, 8, "off%d", seat);
@@ -954,15 +968,17 @@ static void bg_frame(double now, g_scene *sc) {
                          kb ? 0.5f : 0.3f);
                 } else {
                     char key[8];
-                    int c;
+                    int around;
                     pos_t p;
                     s_fmt(key, 8, "p%s", to);
-                    c = count(m, key);
-                    p = stack_pos(key, room_shown(key, c + 1) - 1, c + 1);
-                    /* on a full column the checker lands on its top one, so the mark goes on that */
-                    if (room_shown(key, c + 1) <= c) p = top_pos(m, key);
-                    quad(sc, p.x, p.y, room_shown(key, c + 1) <= c ? CH + 0.01f : 0.01f, 1.35f * R * big, 1.35f * R * big, GX_RING, MARK_RING, 0.95f);
-                    quad(sc, p.x, p.y, (room_shown(key, c + 1) <= c ? CH + 0.01f : 0.01f) + 0.002f, 1.1f * R * big, 1.1f * R * big, GX_DOT, MARK_DOT, 0.9f);
+                    p = dest_mark(m, key, &around);
+                    if (around) {
+                        quad(sc, p.x, p.y, 0.01f, 2 * R * (MARK_AROUND + 0.2f) * big, 2 * R * (MARK_AROUND + 0.2f) * big, GX_RING, MARK_DOT, 0.9f);
+                        quad(sc, p.x, p.y, 0.012f, 2 * R * MARK_AROUND * big, 2 * R * MARK_AROUND * big, GX_RING, MARK_RING, 0.95f);
+                    } else {
+                        quad(sc, p.x, p.y, 0.01f, 1.35f * R * big, 1.35f * R * big, GX_RING, MARK_RING, 0.95f);
+                        quad(sc, p.x, p.y, 0.012f, 1.1f * R * big, 1.1f * R * big, GX_DOT, MARK_DOT, 0.9f);
+                    }
                 }
             }
         }
@@ -1090,6 +1106,24 @@ int bg_spots(char *out, int size) {
                 gx_project(mirror() ? W - c.x : c.x, c.y, c.z + CH, &px, &py);
                 o += s_fmt(out + o, size - o, "checker %s %d %s %d %d\n", key, i, seat ? "r" : "w", (int)(px + 0.5f), (int)(py + 0.5f));
             }
+        }
+    }
+    /* "mark point x y radius" for each point that the picked checker may go to: where its mark is drawn and how far the mark
+     * reaches from there, in points */
+    if (B.sel[0]) {
+        plan_t pl[8];
+        int np = plans_from(B.sel, pl, 8), k;
+        for (k = 0; k < np; k++) {
+            char key[8];
+            int around;
+            float qx, qy;
+            pos_t c;
+            if (s_eq(pl[k].to, "off") || o >= size - 60) continue;
+            s_fmt(key, 8, "p%s", pl[k].to);
+            c = dest_mark(&B.shown, key, &around);
+            gx_project(mirror() ? W - c.x : c.x, c.y, 0, &px, &py);
+            gx_project(mirror() ? W - c.x - mark_radius(around, 1) : c.x + mark_radius(around, 1), c.y, 0, &qx, &qy);
+            o += s_fmt(out + o, size - o, "mark %s %d %d %d\n", pl[k].to, (int)(px + 0.5f), (int)(py + 0.5f), (int)(fabs(qx - px) + 0.5f));
         }
     }
     return o;
