@@ -1,5 +1,6 @@
 /* Tests of the program around the games, through the test platform: the string helpers, the readers of the
  * server's lists, the colors, and what Play asks of a parlor when it connects and signs in. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,7 @@
 #include "../core/app.h"
 #include "../core/pn_proto.h"
 #include "../core/ui.h"
+#include "../core/confetti.h"
 #include "../core/game.h"
 #include "../core/gfx.h"
 #include "../core/text.h"
@@ -551,6 +553,50 @@ static void backgammon_pieces(void) {
     gx_set_detail(saved);
     pn_frame();
 }
+/* The mark of a point that a picked checker may go to can be seen, however many checkers the column holds. The marks are
+ * painted before the checkers, so a mark inside a checker's outline is hidden. A column of five or more closes up as it
+ * grows, so the place after its last checker is the place of that checker. This puts 1 to 15 checkers on a point of the
+ * bottom half and of the top half, picks up a checker that can move there, and checks that the mark is not inside the
+ * outline of any checker of the column. */
+static int mark_seen(const char *spots, const char *key, int *mx, int *my, int *rad) {
+    char name[16];
+    const char *p;
+    s_fmt(name, sizeof name, "mark %s ", key + 1);
+    p = strstr(spots, name);
+    return p && sscanf(p + strlen(name), "%d %d %d", mx, my, rad) == 3;
+}
+static void backgammon_marks(void) {
+    static char spots[8000];
+    int half, c;
+    for (half = 0; half < 2; half++) {
+        for (c = 1; c <= 15; c++) {
+            char body[400], key[8];
+            const char *p;
+            int px = 0, py = 0, qx = 0, qy = 0, mx = 0, my = 0, rad = 0, cr, seen = 0;
+            /* ann has one checker on point 8 and one on point 20, each a step from point 7 or 19, which holds c of hers */
+            s_fmt(body, sizeof body, "P 1 -2 0 0 0 0 0 %d 1 0 0 0 0\nP 13 0 0 0 0 0 0 %d 1 0 0 0 0 0\nB 0 0\nO 0 0\nD 6 1\nC 1 -\nW 0\nQ move\nN 2\nDR 6 1\n"
+                  "M 8-7\nM 8-2\nM 20-19\nM 20-14\n", half ? 0 : c, half ? c : 0);
+            bg_roll(body);
+            bg_click(half ? 20 : 8);
+            pn_frame();
+            pn_spots(spots, sizeof spots);
+            s_fmt(key, sizeof key, "p%d", half ? 19 : 7);
+            CHECK(spot_of(spots, half ? "point 19" : "point 7", &px, &py) && spot_of(spots, half ? "point 20" : "point 8", &qx, &qy));
+            cr = (int)(abs(px - qx) * 0.46f + 0.5f);          /* a checker's radius in points: it is 0.46 of a column wide */
+            CHECK(mark_seen(spots, key, &mx, &my, &rad));
+            for (p = spots; (p = strstr(p, "checker ")) != 0; p++) {
+                char k[8], who[2];
+                int i, x, y;
+                if (sscanf(p, "checker %7s %d %1s %d %d", k, &i, who, &x, &y) != 5 || strcmp(k, key)) continue;
+                seen++;
+                /* the mark's ring lies inside the checker's outline when its far edge is within it, with a margin of a tenth */
+                CHECK((int)sqrt((double)((x - mx) * (x - mx) + (y - my) * (y - my))) + rad > cr * 11 / 10);
+            }
+            CHECK(seen == (c < 10 ? c : 9));
+            bg_click(half ? 20 : 8);                    /* puts the checker back */
+        }
+    }
+}
 /* The automatic roll and end of turn: five seconds after the turn starts, and again once nothing is left to play, on a
  * clock the test sets. A click, a key or a screen reader's press stops a countdown. */
 static void bg_start_turn(const char *body) {
@@ -680,8 +726,10 @@ static void backgammon_pointer(void) {
     A.bg_left = 0;
     backgammon_pointer_run();
     backgammon_pieces();
+    backgammon_marks();
     A.bg_left = 1;
     backgammon_pieces();
+    backgammon_marks();
     backgammon_auto();
 }
 
@@ -1906,6 +1954,92 @@ static void kept_layouts(void) {
     CHECK(pf_store_get("rtlayout:t5", v, sizeof v) > 0);
 }
 
+/* Confetti falls for three seconds when the player wins a game, and for no one else. confetti_wins() reads the end of the game
+ * as the table does, and a table played to its end shows whether the confetti started. */
+static int ends_with(int tid, const char *players, const char *end_event) {
+    char l[400];
+    int fell;
+    while (app_modal_open()) { pn_key(PN_K_ESC, 0, 0); pn_frame(); }
+    app_go("#/lobby");                                   /* leaves the table before */
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    s_fmt(l, sizeof l, "#/table/%d", tid);
+    app_go(l);
+    s_fmt(l, sizeof l, "TABLE %d backgammon/1 standard 2/2 playing %s turn=86400 bot=1\nOK\n", tid, players);
+    feed(l);
+    if (strncmp(players, "ann", 3)) feed("OK\n");                  /* the reply to WATCH */
+    feed("CHATMODE MODE open\nOK 0\n");
+    s_fmt(l, sizeof l, "EVENT %d 1 JOIN 0 ann\nEVENT %d 2 JOIN 1 bot\nEVENT %d 3 START\nEVENT %d 4 NEXT 0\n", tid, tid, tid, tid);
+    feed(l);
+    feed_board(tid, 5, "P 1 -2 0 0 0 0 5 0 3 0 0 0 0 -5 0 0 0 -3 0 -5 0 0 0 0 2\nB 0 0\nO 0 0\nC 1 -\nW 0\nQ roll\nS Your move\n", "OK 5\n");
+    s_fmt(l, sizeof l, "TABLE %d backgammon/1 standard 2/2 playing %s turn=86400 bot=1\nOK\n", tid, players);
+    feed(l);
+    np_now += 2000;
+    pn_frame();
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    np_now += 1000;
+    pn_timer(T_POLL);
+    s_fmt(l, sizeof l, "EVENT %d 6 %s\n", tid, end_event);
+    feed(l);
+    feed_board(tid, 7, "P 1 0 0 0 0 0 0 0 0 0 0 0 0\nP 13 0 0 0 0 0 0 0 0 0 0 0 0\nB 0 0\nO 15 0\nC 1 -\nW -\nQ over\nS Game over\n", "OK 7\n");
+    np_now += 500;
+    pn_frame();
+    np_now += 2000;
+    pn_frame();
+    pn_frame();
+    CHECK(tb_over());
+    fell = confetti_active(np_now);
+    while (pn_proto_waiting()) feed("OK\n");
+    return fell;
+}
+static void win_confetti(void) {
+    int i, base, with, drawn;
+    const gx_stats *st;
+    /* what an end of the game says */
+    CHECK(confetti_wins("END\twin\t0\t1\tsingle", 0) && confetti_wins("END\twin\t1\t3", 1));
+    CHECK(!confetti_wins("END\twin\t1\t1\tsingle", 0));            /* the other player won */
+    CHECK(!confetti_wins("END\tdraw\t1", 0) && !confetti_wins("END\ttimeout\t1", 0) && !confetti_wins("END\tabandoned", 0));
+    CHECK(!confetti_wins("END\twin\t0\t1", -1) && !confetti_wins("END\twin\t-\t1", 0));      /* a watcher wins nothing */
+    CHECK(!confetti_wins("CHAT\t0\twin", 0) && !confetti_wins("", 0) && !confetti_wins("END", 0));
+    /* the table, as ann (seat 0) */
+    A.less_motion = 0;
+    CHECK(ends_with(31, "ann,bot", "END win 0 1 single"));            /* a win */
+    CHECK(!ends_with(32, "ann,bot", "END win 1 1 single"));           /* a loss */
+    CHECK(!ends_with(33, "ann,bot", "END draw 1"));                   /* a draw */
+    CHECK(!ends_with(34, "cat,bot", "END win 0 1 single"));           /* a table ann only watches */
+    A.less_motion = 1;
+    CHECK(!ends_with(35, "ann,bot", "END win 0 1 single"));           /* a win, with less motion: the plain message only */
+    CHECK(strstr(np_mirror, "Game over") != 0 || tb_over());
+    A.less_motion = 0;
+    /* it lasts three seconds, once, and a table that is opened again does not start it again */
+    CHECK(ends_with(36, "ann,bot", "END win 0 1 single"));
+    CHECK(confetti_active(np_now) && !confetti_active(np_now + CONFETTI_MS + 1));
+    app_go("#/lobby");
+    pn_frame();
+    app_go("#/table/36");
+    pn_frame();
+    CHECK(!confetti_active(np_now));
+    /* it is drawn with a few calls and never more than its cap, however many frames pass */
+    CHECK(confetti_pieces() <= CONFETTI_MAX);
+    confetti_start(np_now);
+    np_now += 200;
+    pn_frame();
+    base = (int)gx_stats_last()->rect_calls;
+    for (i = 0; i < 4; i++) { np_now += 500; pn_frame(); }
+    st = gx_stats_last();
+    with = (int)st->rect_calls;
+    drawn = confetti_draw(np_now);
+    CHECK(drawn > 0 && drawn <= confetti_pieces());
+    CHECK(with - base < 4 * CONFETTI_MAX);
+    np_now += CONFETTI_MS;
+    CHECK(confetti_draw(np_now) == 0);
+    app_go("#/lobby");
+    pn_frame();
+    while (pn_proto_waiting()) feed("OK\n");
+    CHECK(gl_errors == 0);
+}
+
 int main(void) {
     strings();
     lists();
@@ -1924,6 +2058,7 @@ int main(void) {
     invitation_mail();
     server_started_over();
     stack_numbers();
+    win_confetti();
     coming_soon();
     agreement();
     slow_frames();
