@@ -611,7 +611,7 @@ static int rt_describe(const char *text, char *out, int size) {
     else if (s_eq(k, "UNDONE")) {
         const char *r = s_word(&w, 2);
         const char *why = s_eq(r, "none") ? "nothing came from the rack" : s_eq(r, "sets") ? "a set was not valid" :
-                          s_eq(r, "meld") ? "the first meld was under 30 points" : s_eq(r, "joker") ? "a joker was taken without its tile from the rack" : "it was not ready";
+                          s_eq(r, "meld") ? "the first meld was under 30 points" : s_eq(r, "joker") ? "a joker was taken without its tile from the rack" : "the turn was not ready";
         s_fmt(out, size, "%s's turn does not count because %s, so it is taken back", NM(1), why);
     } else if (s_eq(k, "DRAW")) s_fmt(out, size, "%s draws a tile, and %s are left in the pool", NM(1), s_word(&w, 2));
     else if (s_eq(k, "PASS")) s_fmt(out, size, "%s passes because the pool is empty", NM(1));
@@ -642,28 +642,28 @@ static void standing(char *out, int size) {
         return;
     }
     if (!R.has_tp || R.tp_code == TP_NONE) {
-        if (staged()) s_cpy(out, "No tile from your rack is on the table yet.", size);
+        if (staged()) s_cpy(out, "You have not played a tile from your rack this turn.", size);
         else s_cpy(out, R.pool ? "Play tiles from your rack, or draw a tile." : "Play tiles from your rack, or pass.", size);
         return;
     }
     switch (R.tp_code) {
     case TP_OK:
-        s_fmt(out, size, "Done plays your %s", plural(R.tp_n, "tile", "tiles", t, sizeof t));
-        if (R.tp_pts >= 0) { s_fmt(t, sizeof t, " and makes your first meld of %d points", R.tp_pts); s_cat(out, t, size); }
+        s_fmt(out, size, "Press Done to play your %s", plural(R.tp_n, "tile", "tiles", t, sizeof t));
+        if (R.tp_pts >= 0) { s_fmt(t, sizeof t, " and make your first meld of %d points", R.tp_pts); s_cat(out, t, size); }
         s_cat(out, ".", size);
         break;
     case TP_SETS:
         for (i = 0; i < R.nsets && R.sets[i].kind != 'x'; i++) {}
-        if (i < R.nsets) s_fmt(out, size, "Set %d is not a valid set yet.", R.sets[i].k); else s_cpy(out, "A set is not valid yet.", size);
-        if (R.tp_pts >= 0) { s_fmt(t, sizeof t, " First meld %d of 30.", R.tp_pts); s_cat(out, t, size); }
+        if (i < R.nsets) s_fmt(out, size, "Set %d is not a valid set.", R.sets[i].k); else s_cpy(out, "A set is not valid.", size);
+        if (R.tp_pts >= 0) { s_fmt(t, sizeof t, " Your first meld is %d of 30 points.", R.tp_pts); s_cat(out, t, size); }
         break;
-    case TP_MELD: s_fmt(out, size, "First meld %d of 30.", R.tp_pts < 0 ? 0 : R.tp_pts); break;
+    case TP_MELD: s_fmt(out, size, "Your first meld is %d of 30 points.", R.tp_pts < 0 ? 0 : R.tp_pts); break;
     default: s_cpy(out, "A joker you took from the table needs its tile from your rack.", size); break;
     }
 }
 static void set_words(const set_t *s, char *out, int size) {
     char t[240];
-    s_fmt(out, size, "Set %d is %s: ", s->k, s->kind == 'r' ? "a run" : s->kind == 'g' ? "a group" : "not a valid set yet");
+    s_fmt(out, size, "Set %d is %s: ", s->k, s->kind == 'r' ? "a run" : s->kind == 'g' ? "a group" : "not a valid set");
     words_of(&s->s, t, sizeof t);
     s_cat(out, t, size);
     s_cat(out, ".", size);
@@ -702,11 +702,11 @@ static void rt_hint(char *out, int size) {
     out[0] = 0;
     if (!R.started) return;
     if (ready()) s_cpy(out, "Press Done to play your turn", size);
-    else if (R.has_tp && R.tp_code == TP_MELD) s_fmt(out, size, "First meld %d of 30", R.tp_pts < 0 ? 0 : R.tp_pts);
+    else if (R.has_tp && R.tp_code == TP_MELD) s_fmt(out, size, "Your first meld is %d of 30 points", R.tp_pts < 0 ? 0 : R.tp_pts);
     else if (R.has_tp && R.tp_code == TP_SETS) s_cpy(out, "Make every set valid", size);
     else if (R.has_tp && R.tp_code == TP_JOKER) s_cpy(out, "Play the joker's tile from your rack", size);
     else if (staged()) s_cpy(out, "Play a tile from your rack", size);
-    else s_cpy(out, R.pool ? "Your turn: play tiles, or draw" : "Your turn: play tiles, or pass", size);
+    else s_cpy(out, R.pool ? "Your turn. Play tiles or draw." : "Your turn. Play tiles or pass.", size);
 }
 
 /* ---- the layout ------------------------------------------------------------------------------------------------ */
@@ -993,7 +993,7 @@ static void sent(const char *final) {
         clear_sel();
         tb_sound(PF_SND_TILE);
         if (R.what[0]) {
-            s_fmt(m, sizeof m, s_eq(final, "OK done") ? "%s. The turn is ready to count: press D or Done to play it." : "%s.", R.what);
+            s_fmt(m, sizeof m, s_eq(final, "OK done") ? "%s. The turn is ready to count. Press D or Done to play it." : "%s.", R.what);
             tb_say(m);
         }
     } else R.pending.on = 0;
@@ -1072,14 +1072,14 @@ static void done(int by_key) {
     if (!mine()) { tb_toast("Wait for your turn.", 0); return; }
     standing(line, sizeof line);
     if (by_key == 1 && !ready()) {
-        if (staged()) s_fmt(m, sizeof m, "This turn does not count yet. %s To take it all back and %s, press Shift and D.", line, R.pool ? "draw a tile" : "pass");
+        if (staged()) s_fmt(m, sizeof m, "This turn does not count as it stands. %s To take it all back and %s, press Shift and D.", line, R.pool ? "draw a tile" : "pass");
         else s_fmt(m, sizeof m, "You have played nothing this turn. To %s, press Shift and D.", R.pool ? "draw a tile" : "pass");
         tb_toast(m, 0);
         return;
     }
     if (!ready() && staged() && pf_now_ms() - R.armed > 5000) {
         R.armed = pf_now_ms();
-        s_fmt(m, sizeof m, "This turn does not count yet. %s Press %s again to take it all back and %s.", line, by_key == 2 ? "Shift and D" : "Done",
+        s_fmt(m, sizeof m, "This turn does not count as it stands. %s Press %s again to take it all back and %s.", line, by_key == 2 ? "Shift and D" : "Done",
               R.pool ? "draw a tile" : "pass");
         tb_toast(m, 0);
         return;
