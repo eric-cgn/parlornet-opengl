@@ -589,7 +589,7 @@ static void draw_soon(void) {
     int closed = 0;
     char title[64];
     ui_rect in;
-    s_fmt(title, sizeof title, "%s is coming soon", soon_game);
+    s_fmt(title, sizeof title, "%s is not in Play", soon_game);
     in = ui_modal_begin(ui_id("soon", 0), 520 * s, h, title, &closed);
     ui_para(APP_NOT_HERE, in.x, in.y, in.w, 15 * s, 400, UI_INK, 1);
     if (ui_button(ui_id("soon", 1), in.x + in.w - 100 * s, in.y + in.h - 44 * s, 100 * s, 44 * s, "OK", UI_PRIMARY, 1)) closed = 1;

@@ -173,7 +173,7 @@ static void log_add(const char *text, int say, int chat_seat, long seq, int move
 
 /* the status in plain words: the server's line for a staged turn names its requests */
 static void plain_status(const char *in, char *out, int size) {
-    if (s_starts(in, "Turn complete")) { s_cpy(out, "The turn is ready: Done to finish it, or Undo to take a step back", size); return; }
+    if (s_starts(in, "Turn complete")) { s_cpy(out, "The turn is ready. Press Done to finish it, or Undo to take a step back", size); return; }
     s_cpy(out, in, size);
     app_plain(out, size);
 }
@@ -776,7 +776,7 @@ static void stand_up(void) {
 static void on_invited(void *ctx, const pn_reply *r) {
     char m[160];
     (void)ctx;
-    if (pn_ok(r)) s_fmt(m, sizeof m, strstr(r->final, "offline") ? "The invitation is sent. That player isn't online now, so it waits." : "The invitation is sent.");
+    if (pn_ok(r)) s_fmt(m, sizeof m, strstr(r->final, "offline") ? "The invitation is sent. That player is offline now and gets it after signing in." : "The invitation is sent.");
     else pn_err_text(r->final, m, sizeof m);
     ui_toast(m, pn_ok(r));
     poll();
@@ -1129,7 +1129,7 @@ static void waiting_card(ui_rect b) {
     const char *bot = next_bot();
     top = card_begin(id, x, y, w, "Waiting for players", 0);
     t[0] = 0;
-    if (!T.tab.pub) s_cat(t, "A private table: only invited players can sit down. ", sizeof t);
+    if (!T.tab.pub) s_cat(t, "This table is private. Only invited players can sit down. ", sizeof t);
     if (T.npending) {
         s_cat(t, "Invited: ", sizeof t);
         for (k = 0; k < T.npending; k++) { if (k) s_cat(t, ", ", sizeof t); s_cat(t, T.pending[k], sizeof t); }
@@ -1210,7 +1210,7 @@ static void chat_window(void) {
         off = ui_scroll_begin_ex(ui_id("chat", 3), in.x, y, in.w, listh, content, UI_SCROLL_FOLLOW);
         {
             float yy = y + off;
-            if (!T.nlog) gx_text("Nothing said yet.", in.x, yy + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT);
+            if (!T.nlog) gx_text("Nothing has been said.", in.x, yy + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT);
             for (i = 0; i < T.nlog; i++) {
                 float ih = log_item(&T.log[i], i, 0, 0, in.w - 14 * s, 0);
                 if (yy + ih >= y && yy <= y + listh) log_item(&T.log[i], i, in.x, yy, in.w - 14 * s, 1);
@@ -1270,7 +1270,7 @@ static void menu_window(void) {
         /* resigning is out of the way, and asks first */
         if (ui_button(ui_id("tmenu", 6), in.x, y, in.w, bh, "Resign", UI_SMALL, 1)) {
             T.menu_up = 0;
-            app_confirm("Resign this game?", "Your opponent wins. Leaving the table does not resign: your seat waits for you.", "Resign", 1, resign_answer);
+            app_confirm("Resign this game?", "Your opponent wins. Leaving the table does not resign, and your seat stays yours.", "Resign", 1, resign_answer);
             return;
         }
         y += bh + 8 * s;
@@ -1476,7 +1476,7 @@ static void soon_draw(void) {
     int id = ui_id("card", 41);
     char t[64];
     title(10 * s, 10 * s, W - 20 * s);
-    s_fmt(t, sizeof t, "%s is coming soon", app_game_name(T.key));
+    s_fmt(t, sizeof t, "%s is not in Play", app_game_name(T.key));
     top = card_begin(id, x, y, w, t, 0);
     top += ui_para(APP_NOT_HERE, x + 18 * s, top, w - 36 * s, 15 * s, 400, UI_INK, 1) + 12 * s;
     if (ui_button(ui_id("soon", 10), x + 18 * s, top, 180 * s, 44 * s, "Back to the lobby", UI_PRIMARY, 1)) app_go("#/lobby");

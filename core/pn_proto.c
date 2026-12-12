@@ -104,7 +104,7 @@ void pn_proto_feed(const char *bytes, int n) {
 }
 
 void pn_proto_closed(void) {
-    while (qn) { drop_lines(); deliver("ERROR\tCLOSED\tthe connection closed"); }
+    while (qn) { drop_lines(); deliver("ERROR\tCLOSED\tThe connection closed."); }
     have_greeting = 0;
 }
 
@@ -141,7 +141,7 @@ int pn_req(const char *line, pn_reply_fn fn, void *ctx) {
     char clean[PN_LINE_MAX + 2];
     clean_to(line, clean, sizeof clean, 1);
     if (strlen(clean) > PN_LINE_MAX) { refuse(fn, ctx, "ERROR\tTOOLONG\tThat is too long to send."); return -1; }
-    if (!pf_conn_open_now() || qn == QMAX) { refuse(fn, ctx, "ERROR\tCLOSED\tnot connected"); return -1; }
+    if (!pf_conn_open_now() || qn == QMAX) { refuse(fn, ctx, "ERROR\tCLOSED\tYou are not connected."); return -1; }
     q[(qhead + qn) % QMAX].fn = fn;
     q[(qhead + qn) % QMAX].ctx = ctx;
     qn++;

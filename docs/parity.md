@@ -2,7 +2,7 @@
 
 ParlorNet Play in OpenGL replaces the JavaScript Play that the parlornet repository served at `/play/` up to its version 0.3.18 (`adapters/play/` there). This page compares the two, part by part. Each line says what the JavaScript Play did and how this program does it. "The same" means it behaves and looks alike. "Changed" means it was changed on purpose, and the line says how. "Left out" means this program doesn't have it, and the line says why.
 
-Five games have boards here, as in the JavaScript Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The JavaScript Play showed the parlor's other games with a plain view of the game's lines and its moves as buttons. Here they are marked Coming soon. Their tables are listed, and their buttons look disabled and explain that the game is played on the classic pages, by telnet or with its own programs.
+Five games have boards here, as in the JavaScript Play: Backgammon, Reversi, Grid Words, Cannon Fire and Rummy Tile Classic. The JavaScript Play showed the parlor's other games with a plain view of the game's lines and its moves as buttons. Here they are marked Not in Play. Their tables are listed, and their buttons look disabled and explain that the game is played on the classic pages, by telnet or with its own programs.
 
 ## Screen readers
 
@@ -12,7 +12,7 @@ ParlorNet Play in OpenGL is a canvas program and is not offered as accessible. T
 
 These are the lines marked "Left out", gathered in one place.
 
-- Games without a board here: Checkers, Dots and Boxes, Five in a Row, Mancala and Naval Combat. They are listed as Coming soon.
+- Games without a board here: Checkers, Dots and Boxes, Five in a Row, Mancala and Naval Combat. They are listed as Not in Play.
 - Flat drawing on a 2D canvas. The program draws only with OpenGL.
 - Number boxes for Cannon Fire's angle and power. The sliders and the keys set the exact values.
 - Grid Words' box for typing a whole play, and its legend of the premium squares.
@@ -42,7 +42,7 @@ These are the lines marked "Left out", gathered in one place.
 | Tables: yours first, then those where a person waits, then the bot's open tables, then the games being played, with what each player plays with under them. | The same. |
 | Go to your game, Join and Watch. | The same for the five games with boards. For the other games they look disabled and explain why. |
 | Start a table: the game, the rules and the players where there is a choice, the time per turn, private, and Play the bot. | The same. The rules, the players and the time are rows of choices instead of drop-down lists. |
-| Games without a board carry an unfinished mark. | Changed: they carry Coming soon, look disabled and explain why. |
+| Games without a board carry an unfinished mark. | Changed: they carry Not in Play, look disabled and explain why. |
 | Invitations with Join and Decline. | The same, and an invitation to a game without a board here explains why it can't be joined here. |
 | Online now, Recent turns, the first five on the leaderboard and Elsewhere. | The same. |
 | The activity: the latest 30 turns as sentences, asked every 45 seconds. | The same. |
