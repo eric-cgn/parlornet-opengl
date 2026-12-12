@@ -254,7 +254,7 @@ static float feed_list(float x, float y, float w, int n, float size, int compact
     float s = ui_scale(), y0 = y;
     int i;
     if (L.feed_none) return ui_para("This server does not keep a record of turns.", x, y, w, size, 400, UI_MUTED, 1);
-    if (!L.nfeed) return ui_para("No turns at public tables yet.", x, y, w, size, 400, UI_MUTED, 1);
+    if (!L.nfeed) return ui_para("Nobody has played a turn at a public table.", x, y, w, size, 400, UI_MUTED, 1);
     for (i = 0; i < L.nfeed && i < n; i++) {
         if (i) { gx_fill(x, y, w, 1 * s, 0x2a3139, 1, 0); }
         y += (compact ? 7 : 10) * s;
@@ -285,7 +285,7 @@ static float tables_card(float x, float y, float w) {
     note[0] = 0;
     if (L.ntabs) s_fmt(note, sizeof note, L.more ? "%d open or playing, %d more not listed" : "%d open or playing", L.ntabs, L.more);
     top = card_begin(id, x, y, w, "Tables", note);
-    if (L.have_tabs && !L.ntabs) top += ui_para("No tables yet. Start one: the bot will play you.", ix, top, iw, 15 * s, 400, UI_MUTED, 1);
+    if (L.have_tabs && !L.ntabs) top += ui_para("There are no tables. Start one and the bot will play against you.", ix, top, iw, 15 * s, 400, UI_MUTED, 1);
     for (i = 0; i < L.ntabs; i++) {
         lst_table *t = &L.tabs[i];
         int me = mine(t), k, ns = 0;
@@ -375,12 +375,12 @@ static float new_card(float x, float y, float w) {
             /* a game Play has no board for yet */
             char lab[80];
             float bx;
-            s_fmt(lab, sizeof lab, "%s, coming soon", g->name);
+            s_fmt(lab, sizeof lab, "%s, not in Play", g->name);
             if (ui_button_off(ui_id("game", i), cx, cy, gw, gh, lab, 0, APP_NOT_HERE)) app_not_here(g->name);
             ui_clip(cx, cy, gw - 4 * s, gh);
             gx_text(g->name, cx + 12 * s, cy + 20 * s, 15 * s, 600, UI_INK, 0.55f, GX_LEFT);
             bx = cx + 12 * s + gx_text(sub, cx + 12 * s, cy + 40 * s, 12.5f * s, 400, UI_MUTED, 0.55f, GX_LEFT) + 6 * s;
-            badge("Coming soon", bx, cy + 40 * s, 0x30373f, 0xd9dee4);
+            badge("Not in Play", bx, cy + 40 * s, 0x30373f, 0xd9dee4);
             ui_unclip();
         }
     }
@@ -448,7 +448,7 @@ static float side_cards(float x, float y, float w) {
     }
     id = ui_id("card", 4);
     top = card_begin(id, x, y, w, "Online now", 0);
-    if (!L.nwho) top += ui_para("Nobody else right now.", ix, top, iw, 14.5f * s, 400, UI_MUTED, 1);
+    if (!L.nwho) top += ui_para("Nobody else is online.", ix, top, iw, 14.5f * s, 400, UI_MUTED, 1);
     for (i = 0; i < L.nwho; i++) {
         ui_seg seg[2];
         float ly = top + 6 * s;
@@ -470,7 +470,7 @@ static float side_cards(float x, float y, float w) {
         id = ui_id("card", 6);
         top = card_begin(id, x, y, w, "Leaderboard", 0);
         if (ui_link(ui_id("lob", 2), x + w - 18 * s - gx_measure("Full leaderboard", 13 * s, 600), y + 29 * s, "Full leaderboard", 13 * s)) app_go("#/scores");
-        if (!L.ntop) top += ui_para("No scores yet.", ix, top, iw, 14.5f * s, 400, UI_MUTED, 1);
+        if (!L.ntop) top += ui_para("Nobody has a score.", ix, top, iw, 14.5f * s, 400, UI_MUTED, 1);
         for (i = 0; i < L.ntop && i < 5; i++) {
             char r[16], p[24];
             ui_seg seg[2];
@@ -483,7 +483,7 @@ static float side_cards(float x, float y, float w) {
             gx_text(p, ix + iw, top + 5 * s + 14 * s * 0.7f, 13 * s, 400, UI_MUTED, 1, GX_RIGHT);
             top += 30 * s;
         }
-        top += 6 * s + ui_para("Any score is easy to get on a public server. The leaderboard is meant for conferences, festivals and LAN parties.", ix, top + 6 * s, iw, 13 * s, 400, UI_MUTED, 1);
+        top += 6 * s + ui_para("Anyone can get a score on a public server. The leaderboard is meant for conferences, festivals and LAN parties.", ix, top + 6 * s, iw, 13 * s, 400, UI_MUTED, 1);
         y = card_end(id, top) + 14 * s;
     }
     if (A.classic[0]) {
@@ -542,7 +542,7 @@ static void activity_page(app_area a) {
     top = card_begin(id, x, y, w, 0, 0);
     page_head(x, y, "Activity", 0);
     top = y + 62 * s;
-    top += ui_para("The latest turns at public tables, newest first. The program and the machine are what each player's program said it was.", ix, top, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
+    top += ui_para("These are the latest turns at public tables, newest first. Each player's program reports its own name and machine.", ix, top, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
     top += feed_list(ix, top, iw, 30, 15 * s, 0) + 12 * s;
     if (ui_button(ui_id("act", 1), ix, top, 110 * s, 40 * s, "Refresh", UI_PLAIN, 1)) ask_feed();
     if (ui_link(ui_id("act", 2), ix + iw - gx_measure("Back to the lobby", 15 * s, 600), top + 20 * s, "Back to the lobby", 15 * s)) app_go("#/lobby");
@@ -565,7 +565,7 @@ static void scores_page(app_area a) {
     page_head(x, y, "Leaderboard", 0);
     if (!L.top_none && L.top_at) { s_fmt(note, sizeof note, "%d players with a score", L.top_count); gx_text(note, x + w - 18 * s, y + 32 * s, 13 * s, 400, UI_MUTED, 1, GX_RIGHT); }
     top = y + 62 * s;
-    top += ui_para("Every finished game scores points, games against the bot too. By default a win is 4, a draw 2, a loss 1, and resigning or running out of time 0.", ix, top, iw, 13.5f * s, 400, UI_MUTED, 1) + 10 * s;
+    top += ui_para("Every finished game scores points, including games against the bot. By default a win scores 4, a draw 2 and a loss 1. Resigning or running out of time scores 0.", ix, top, iw, 13.5f * s, 400, UI_MUTED, 1) + 10 * s;
     names[0] = "All games";
     for (i = 0; i < n; i++) names[i + 1] = A.gam[idx[i]].name;
     pick = 0;
@@ -587,7 +587,7 @@ static void scores_page(app_area a) {
         top += 26 * s;
         gx_fill(ix, top, iw, 1 * s, 0x2a3139, 1, 0);
         if (L.top_none) top += 8 * s + ui_para("This server shows no leaderboard.", ix, top + 8 * s, iw, 15 * s, 400, UI_MUTED, 1);
-        else if (L.top_at && !L.ntop) top += 8 * s + ui_para("No scores yet: finish a game to get one.", ix, top + 8 * s, iw, 15 * s, 400, UI_MUTED, 1);
+        else if (L.top_at && !L.ntop) top += 8 * s + ui_para("Nobody has a score. Finish a game to get one.", ix, top + 8 * s, iw, 15 * s, 400, UI_MUTED, 1);
         for (i = 0; i < L.ntop; i++) {
             lst_score *t = &L.top[i];
             int v[7], k;
@@ -613,7 +613,7 @@ static void scores_page(app_area a) {
     }
     top += 14 * s;
     gx_fill(ix, top, 3 * s, 38 * s, UI_ACCENT, 1, 0);
-    top += ui_para("Any score is easy to get on a public server. The leaderboard is meant for conferences, festivals and LAN parties.", ix + 12 * s, top, iw - 12 * s, 14 * s, 400, UI_MUTED, 1) + 14 * s;
+    top += ui_para("Anyone can get a score on a public server. The leaderboard is meant for conferences, festivals and LAN parties.", ix + 12 * s, top, iw - 12 * s, 14 * s, 400, UI_MUTED, 1) + 14 * s;
     if (ui_button(ui_id("sco", 1), ix, top, 110 * s, 40 * s, "Refresh", UI_PLAIN, 1)) ask_top();
     if (ui_link(ui_id("sco", 2), ix + iw - gx_measure("Back to the lobby", 15 * s, 600), top + 20 * s, "Back to the lobby", 15 * s)) app_go("#/lobby");
     top += 40 * s;

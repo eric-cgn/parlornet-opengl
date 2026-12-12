@@ -300,7 +300,7 @@ static void driven(const char *final) { (void)final; C.busy = 0; C.prev_for[0] =
 static void drive(char dir) {
     char tok[24];
     if (!mine() || C.busy) return;
-    if (C.srv.moved) { tb_toast("You have driven this turn: fire now.", 0); return; }
+    if (C.srv.moved) { tb_toast("You have already driven this turn. Fire now.", 0); return; }
     if (!C.srv.moves[me()]) { tb_toast("No drives are left this game.", 0); return; }
     C.busy = 1;
     s_fmt(tok, sizeof tok, "MOVE %c %d", dir, drive_cols());
@@ -381,8 +381,8 @@ static int cf_actions(g_action *a, char *line, int size) {
         g_act(a, &n, A_RIGHT, "Drive right", GA_PLAIN, can && !C.busy && C.prev[1].ok);
         C.dist = clampi(C.dist ? C.dist : max_cols(), 1, max_cols());
         x = g_act(a, &n, A_DIST, "Distance", GA_SLIDER, can); x->value = &C.dist; x->min = 1; x->max = max_cols();
-        s_fmt(t, sizeof t, " %d of 4 drives left this game, one a turn before the shot.", C.srv.moves[s]);
-        if (my && C.srv.moved) s_cpy(t, " You have driven this turn: fire now.", sizeof t);
+        s_fmt(t, sizeof t, " You have %d of 4 drives left this game. You can use one a turn, before the shot.", C.srv.moves[s]);
+        if (my && C.srv.moved) s_cpy(t, " You have already driven this turn. Fire now.", sizeof t);
         else if (can && (C.prev[0].ok || C.prev[1].ok)) {
             char u[60];
             if (C.prev[0].ok) { s_fmt(u, sizeof u, " Left goes to column %d.", C.prev[0].to); s_cat(t, u, sizeof t); }

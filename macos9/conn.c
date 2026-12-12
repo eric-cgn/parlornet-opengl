@@ -94,7 +94,7 @@ int pm_conn_has_server(void) { return pm_parse_server(server, host, sizeof host,
 static void queue(const char *bytes, long n) {
     long used = out_tail - out_head;
     if (used + n > OUTMAX) {
-        say("Too much waiting to be sent.");
+        say("The connection is too slow for what Play has to send.");
         state = CLOSING;
         return;
     }

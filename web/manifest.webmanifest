@@ -1,7 +1,7 @@
 {
   "name": "ParlorNet Play",
   "short_name": "Play",
-  "description": "ParlorNet's games for today's browsers and phones",
+  "description": "Play ParlorNet's games in a browser or on a phone.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

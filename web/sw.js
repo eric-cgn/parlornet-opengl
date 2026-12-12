@@ -8,16 +8,16 @@ self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim(
 
 // the notification's words: d.k is the kind, d.g the game, d.w the other player, d.t the table, d.v what they play with
 function words(d) {
-  var game = d.g || "a game", who = d.w || "", table = d.t ? "Table " + d.t + "." : "";
-  var against = who ? "Against " + who + ". " : "";
-  if (d.k === "turn") return {title: "Your turn in " + game, body: against + table};
-  if (d.k === "end") return {title: "Your " + game + " game has ended", body: against + table};
+  var game = d.g || "a game", who = d.w || "", n = d.t ? String(d.t) : "";
+  var at = n ? " at table " + n : "";
+  var here = n ? "This is table " + n + "." : "";
+  if (d.k === "turn") return {title: "Your turn in " + game, body: who ? "You are playing against " + who + at + "." : here};
+  if (d.k === "end") return {title: "Your " + game + " game has ended", body: who ? "You played against " + who + at + "." : here};
   if (d.k === "join") {
     var via = d.v ? String(d.v) : "";
-    return {title: (who || "Someone") + " sat down at your " + game + " table",
-            body: (via ? via.charAt(0).toUpperCase() + via.slice(1) + ". " : "") + table};
+    return {title: (who || "Someone") + " sat down at your " + game + " table", body: via ? "They are playing " + via + at + "." : here};
   }
-  return {title: "ParlorNet Play", body: table};
+  return {title: "ParlorNet Play", body: here};
 }
 
 self.addEventListener("push", function (e) {

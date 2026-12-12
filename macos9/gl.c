@@ -200,7 +200,7 @@ int pm_gl_open(void *window) {
         snprintf(color, sizeof color, "%ld-bit color (red %ld, green %ld, blue %ld, alpha %ld)", px, red, green, blue, alpha);
         pm_trace("screen", color);
         if ((px > 0 && px < 15) || ((red || green || blue) && !pm_format_ok(red, green, blue))) {
-            fail("OpenGL gave a pixel format with fewer than thousands of colors.");
+            fail("OpenGL did not give a pixel format with thousands of colors.");
             return 0;
         }
     }

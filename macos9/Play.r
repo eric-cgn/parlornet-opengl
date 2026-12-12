@@ -49,7 +49,7 @@ resource 'DITL' (130) {
         {128, 170, 148, 240}, Button { enabled, "Cancel" };
         {12, 20, 30, 320}, StaticText { disabled, "Address of the parlor:" };
         {36, 20, 54, 320}, EditText { enabled, "" };
-        {62, 20, 118, 320}, StaticText { disabled, "A name or a number, such as example.org or 192.168.1.20. If the parlor's port is not 6501, add it after a colon." };
+        {62, 20, 118, 320}, StaticText { disabled, "Type a name or number, such as example.org or 192.168.1.20. Add a colon and the port if it is not 6501." };
     }
 };
 resource 'DLOG' (130) {
