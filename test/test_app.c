@@ -639,7 +639,7 @@ static void backgammon_auto(void) {
     A.auto_turn = 1;
     /* the dice are rolled after five seconds, and the number counts down once a second */
     bg_start_turn(roll);
-    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to double or wait.") != 0);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to double or stop.") != 0);
     np_nsent = 0;
     tick(1000);
     CHECK(strstr(np_mirror, "Rolling in 4 seconds") != 0);
@@ -649,9 +649,9 @@ static void backgammon_auto(void) {
     CHECK(sent_move("roll") && count_moves() == 1);
     CHECK(strstr(np_mirror, "Rolling in") == 0);
     while (pn_proto_waiting()) feed("OK\n");
-    /* without a cube to offer the words say only to wait */
+    /* without a cube to offer the words say only to stop */
     bg_start_turn(rollnocube);
-    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to wait.") != 0);
+    CHECK(strstr(np_mirror, "Rolling in 5 seconds. Tap or press a key to stop.") != 0);
     /* a click stops it, anywhere, and the roll waits for the player */
     bg_start_turn(roll);
     np_nsent = 0;

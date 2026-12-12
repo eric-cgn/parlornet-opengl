@@ -94,7 +94,7 @@ static float counts(const char *title, const lst_count *c, int n, const char *un
     int i;
     if (draw) gx_text(title, x, y + 8 * s, 14 * s, 600, UI_MUTED, 1, GX_LEFT);
     y += 22 * s;
-    if (!n) { if (draw) gx_text("None yet.", x, y + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT); return y + 26 * s - y0; }
+    if (!n) { if (draw) gx_text("None.", x, y + 12 * s, 14 * s, 400, UI_MUTED, 1, GX_LEFT); return y + 26 * s - y0; }
     for (i = 0; i < n; i++) {
         char num[32];
         const char *t = games ? app_game_name(c[i].text) : c[i].text;
@@ -143,16 +143,16 @@ void profile_draw(void) {
             seg[0].text = "Preferred machine: "; seg[0].link = 0; seg[0].color = 0; seg[0].weight = 400;
             seg[1].text = F.p.pref; seg[1].link = 0; seg[1].color = UI_ACCENT2; seg[1].weight = 700;
             y += ui_rich(seg, 2, x, y, iw, 16 * s, 1, 0) + 6 * s;
-        } else y += ui_para(mine ? "You have not named a preferred machine." : "No preferred machine given.", x, y, iw, 16 * s, 400, UI_INK, 1) + 6 * s;
+        } else y += ui_para(mine ? "You have not named a preferred machine." : "This player has not named a preferred machine.", x, y, iw, 16 * s, 400, UI_INK, 1) + 6 * s;
         if (F.p.has_score) {
             lst_score *c = &F.p.score;
             int pressed = -1;
-            s_fmt(words, sizeof words, "%d %s: %d %s, %d %s, %d %s, %d resigned", c->points, c->points == 1 ? "point" : "points",
+            s_fmt(words, sizeof words, "%d %s (%d %s, %d %s, %d %s, %d resigned)", c->points, c->points == 1 ? "point" : "points",
                   c->wins, c->wins == 1 ? "win" : "wins", c->draws, c->draws == 1 ? "draw" : "draws",
                   c->losses, c->losses == 1 ? "loss" : "losses", c->resigns);
             seg[n].text = "Score: "; seg[n].link = 0; seg[n].color = 0; seg[n].weight = 400; n++;
             seg[n].text = words; seg[n].link = 0; seg[n].color = UI_ACCENT2; seg[n].weight = 700; n++;
-            if (c->rank) s_fmt(rank, sizeof rank, ", number %d on the ", c->rank); else s_cpy(rank, ". The ", sizeof rank);
+            if (c->rank) s_fmt(rank, sizeof rank, ", number %d on the ", c->rank); else s_cpy(rank, ". See the ", sizeof rank);
             seg[n].text = rank; seg[n].link = 0; seg[n].color = 0; seg[n].weight = 400; n++;
             seg[n].text = "leaderboard"; seg[n].link = ui_id("pfl", 2); seg[n].color = UI_ACCENT2; seg[n].weight = 400; n++;
             seg[n].text = "."; seg[n].link = 0; seg[n].color = 0; seg[n].weight = 400; n++;
@@ -165,7 +165,7 @@ void profile_draw(void) {
             if (ui_field(ui_id("pfl", 3), x, y, iw - 100 * s, 42 * s, &F.pref, "Macintosh SE/30", "Your preferred machine")) save_pref();
             if (ui_button(ui_id("pfl", 4), x + iw - 90 * s, y, 90 * s, 42 * s, "Save", UI_PRIMARY, !F.busy)) save_pref();
             y += 46 * s;
-            y += ui_para("Up to 40 letters, digits and signs. Every player can see it. Save it empty to clear it.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 4 * s;
+            y += ui_para("Use up to 40 letters, digits and signs. Every player can see it. Save the field empty to clear it.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 4 * s;
         }
         if (F.msg[0]) y += ui_para(F.msg, x, y, iw, 15 * s, 400, F.good ? UI_OK : UI_DANGER, 1) + 4 * s;
         y += 8 * s;
@@ -187,7 +187,7 @@ void profile_draw(void) {
             }
             y += row + 8 * s;
         }
-        y += ui_para("Games played to the end and turns played at public tables. Programs and machines are what the player's program said it was.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 8 * s;
+        y += ui_para("These count games played to the end and turns played at public tables. Each player's program reports its own name and machine.", x, y, iw, 13 * s, 400, UI_MUTED, 1) + 8 * s;
         if (F.nrecent) {
             int i;
             gx_text("Recent turns", x, y + 10 * s, 14 * s, 600, UI_MUTED, 1, GX_LEFT);

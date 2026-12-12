@@ -114,7 +114,7 @@ typedef void (*app_letter_fn)(char letter);     /* 0: none chosen */
 void app_ask_letter(app_letter_fn fn);
 void app_motd(void);
 /* a game Play has no board for yet: its buttons say so, and pressing one opens this window */
-#define APP_NOT_HERE "This game isn't in ParlorNet Play yet. You can play it on the classic web pages, by telnet, or with one of its own programs."
+#define APP_NOT_HERE "ParlorNet Play has no board for this game. You can play it on the classic web pages, by telnet or with one of its own programs."
 void app_not_here(const char *game);
 /* the window of text that scrolls: open it with a title, then add its lines (an empty line is a gap) */
 void app_text_open(const char *title);

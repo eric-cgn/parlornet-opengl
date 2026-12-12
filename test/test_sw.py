@@ -24,16 +24,16 @@ class ServiceWorker(unittest.TestCase):
         self.assertEqual(self.words({"k": "turn", "t": "12", "g": "Reversi", "w": "bob"},
                                     {"k": "end", "t": "12", "g": "Reversi", "w": "bob"},
                                     {"k": "turn", "t": "3"}), [
-            {"title": "Your turn in Reversi", "body": "Against bob. Table 12."},
-            {"title": "Your Reversi game has ended", "body": "Against bob. Table 12."},
-            {"title": "Your turn in a game", "body": "Table 3."}])
+            {"title": "Your turn in Reversi", "body": "You are playing against bob at table 12."},
+            {"title": "Your Reversi game has ended", "body": "You played against bob at table 12."},
+            {"title": "Your turn in a game", "body": "This is table 3."}])
 
     def test_a_join_says_with_what(self):
-        """A join's body starts with what the player plays with, when the message carries it."""
+        """A join's body says what the player plays with, when the message carries it."""
         self.assertEqual(self.words({"k": "join", "t": "12", "g": "Reversi", "w": "bob", "v": "with Lynx 2.8.9"},
                                     {"k": "join", "t": "12", "g": "Reversi", "w": "bob"}), [
-            {"title": "bob sat down at your Reversi table", "body": "With Lynx 2.8.9. Table 12."},
-            {"title": "bob sat down at your Reversi table", "body": "Table 12."}])
+            {"title": "bob sat down at your Reversi table", "body": "They are playing with Lynx 2.8.9 at table 12."},
+            {"title": "bob sat down at your Reversi table", "body": "This is table 12."}])
 
 
 if __name__ == "__main__":

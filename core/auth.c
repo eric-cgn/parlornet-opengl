@@ -246,7 +246,7 @@ static void submit(const char *name, const char *secret) {
     s_cpy(n, name, sizeof n);
     i = (int)strlen(n);
     while (i && n[i - 1] == ' ') n[--i] = 0;
-    if (!name_ok(n)) { s_cpy(S.msg, "Names are letters, digits, - and _, up to 12.", sizeof S.msg); S.good = 0; pf_redraw(); return; }
+    if (!name_ok(n)) { s_cpy(S.msg, "A name has up to 12 letters, digits, - or _.", sizeof S.msg); S.good = 0; pf_redraw(); return; }
     if (S.busy) return;
     s_cpy(S.flow_name, n, sizeof S.flow_name);
     S.flow_stay = S.stay && !A.auth_none;
@@ -322,7 +322,7 @@ void signin_draw(app_area a) {
     if (!compact) {
         gx_text(S.mode == 0 ? "Sign in" : "New account", ix, top + 16 * s, 30 * s, 600 | TX_SERIF, UI_INK, 1, GX_LEFT);
         top += 44 * s;
-        s_fmt(line, sizeof line, "Server %s%s", A.server, A.signup_email ? ": new accounts get a password by email." : "");
+        s_fmt(line, sizeof line, "Server %s.%s", A.server, A.signup_email ? " New accounts get a password by email." : "");
         top += ui_para(line, ix, top, iw, 14.5f * s, 400, UI_MUTED, 1) + 8 * s;
     }
     if (S.stage == 0) {
@@ -341,7 +341,7 @@ void signin_draw(app_area a) {
             pf_cred_place(0, (int)ix, (int)top, (int)iw, (int)fh);
         } else if (ui_field(ui_id("signin", 3), ix, top, iw, fh, &S.name, "", "Your name") && !pw) submit(S.name.text, "");
         top += fh + 4 * s;
-        if (!compact) top += ui_para("Letters, digits, - and _, up to 12.", ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 6 * s;
+        if (!compact) top += ui_para("Use up to 12 letters, digits, - or _.", ix, top, iw, 13 * s, 400, UI_MUTED, 1) + 6 * s;
         if (pw) {
             top += label_h(A.cred_label, ix, top, lh);
             if (web) {
@@ -406,7 +406,7 @@ void signin_draw(app_area a) {
     if (A.classic[0]) {
         ui_seg seg[3];
         int pressed = -1;
-        seg[0].text = "Every way in reaches the same players and tables. The "; seg[0].link = 0; seg[0].color = UI_MUTED; seg[0].weight = 400;
+        seg[0].text = "You reach the same players and tables whichever way you play. The "; seg[0].link = 0; seg[0].color = UI_MUTED; seg[0].weight = 400;
         seg[1].text = "classic pages"; seg[1].link = ui_id("signin", 12); seg[1].color = UI_ACCENT2; seg[1].weight = 400;
         seg[2].text = " work in any browser."; seg[2].link = 0; seg[2].color = UI_MUTED; seg[2].weight = 400;
         top += ui_rich(seg, 3, ix, top, iw, 13 * s, 1, &pressed);

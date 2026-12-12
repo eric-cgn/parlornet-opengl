@@ -13,7 +13,7 @@
 #include "pal.h"
 
 static const char *KIND[3] = {"turn", "end", "join"};
-static const char *KIND_TEXT[3] = {"It's my turn", "A game I'm in ends", "Someone sits down at my waiting table"};
+static const char *KIND_TEXT[3] = {"It's my turn", "A game I'm in ends", "Someone sits down at my table"};
 
 static struct {
     int up, help, gen;
@@ -299,11 +299,11 @@ static void draw_help(void) {
     int closed = 0;
     static float content;
     static const char *PARA[] = {
-        "Play can tell you when it's your turn, when a game you are playing ends and when someone sits down at a table of yours that is waiting for players, even when Play isn't open. You turn them on on each phone, tablet or computer, and you choose in Settings which of the three you want for all your devices.",
-        "A notification names the game, the table's number and the other player, such as \"Your turn in Reversi. Against ann. Table 12.\" It never includes a move, a position, a rack, a score or anything said at the table. It travels through your browser's push service, encrypted so that the service can't read it.",
-        "On a computer, in Chrome, Edge, Firefox or Safari: choose Turn on for this device, and then Allow when the browser asks. If it doesn't ask, notifications were blocked for this site earlier. Allow them in the site's settings next to the address bar, reload the page and try again. The system's own notification settings must allow the browser too.",
-        "On an Android phone or tablet: choose Turn on for this device, and allow the browser and then Play. Android's settings for the browser's notifications must be on as well.",
-        "On an iPhone or iPad, with iOS 16.4 or later: notifications come only to Play on the Home Screen. Open Play in Safari, tap Share, then Add to Home Screen. Open Play from its new icon, sign in there, and turn them on in Settings.",
+        "Play can tell you when it's your turn, when a game you are playing ends and when someone sits down at a table of yours that is waiting for players, even when Play isn't open. You turn notifications on separately for each phone, tablet or computer, and in Settings you choose which of the three you want on all your devices.",
+        "A notification names the game, the table's number and the other player, such as \"Your turn in Reversi. You are playing against ann at table 12.\" It never includes a move, a position, a rack, a score or anything said at the table. It travels through your browser's push service, encrypted so that the service can't read it.",
+        "On a computer with Chrome, Edge, Firefox or Safari, choose Turn on for this device, and then Allow when the browser asks. If it doesn't ask, notifications were blocked for this site earlier. Allow them in the site's settings next to the address bar, reload the page and try again. The system's own notification settings must allow the browser too.",
+        "On an Android phone or tablet, choose Turn on for this device, and allow the browser and then Play. Android's settings for the browser's notifications must be on as well.",
+        "On an iPhone or iPad with iOS 16.4 or later, notifications come only to Play on the Home Screen. Open Play in Safari, tap Share, then Add to Home Screen. Open Play from its new icon, sign in there, and turn them on in Settings.",
         "To stop them, choose Turn off for this device. Signing out turns them off for that device too.",
         0
     };
@@ -355,7 +355,7 @@ void settings_draw(void) {
         const char *st = T.push_state == 2 ? "Notifications are on for this device." :
                          T.push_state == 1 ? "Notifications are off for this device." :
                          T.push_state == 3 ? "Notifications are blocked for this site in the browser's settings. How notifications work, below, says how to allow them." :
-                         T.push_state == 4 ? "On iPhone and iPad, notifications come only to Play on the Home Screen (iOS 16.4 or later): tap Share, then Add to Home Screen, and open Play from there." :
+                         T.push_state == 4 ? "On iPhone and iPad (iOS 16.4 or later), notifications come only to Play on the Home Screen. Tap Share, then Add to Home Screen, and open Play from there." :
                          T.push_state == 0 ? "This browser can't receive notifications from Play." : "Asking the browser" TX_ELLIPSIS;
         int pressed = -1;
         ui_seg seg[1];
@@ -391,15 +391,15 @@ void settings_draw(void) {
     }
     if (A.me[0]) {
         y += section("Backgammon", x, y, iw);
-        y += ui_para("Which side your home board is on. Kept with your account, here and on the classic pages.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 6 * s;
+        y += ui_para("Choose which side your home board is on. Your account keeps the choice, here and on the classic pages.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 6 * s;
         if (ui_button(ui_id("set", 7), x, y, 150 * s, 40 * s, "On the right", !T.left ? UI_ON : UI_PLAIN, 1)) T.left = 0;
         if (ui_button(ui_id("set", 8), x + 158 * s, y, 150 * s, 40 * s, "On the left", T.left ? UI_ON : UI_PLAIN, 1)) T.left = 1;
         y += 54 * s;
         y += section("Grid Words colors", x, y, iw);
-        y += ui_para("Kept with your account, here and on the classic pages. The squares keep their names (3W, 2W, 3L, 2L), whatever the colors.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
+        y += ui_para("Your account keeps these colors, here and on the classic pages. The squares keep their names (3W, 2W, 3L, 2L) whatever the colors.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
         y += colors(PAL_GW, x, y, iw) + 8 * s;
         y += section("Rummy Tile colors", x, y, iw);
-        y += ui_para("Kept with your account. Each number is drawn in its tile's color. If the colors are hard to tell apart, try Color-blind safe or High contrast.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
+        y += ui_para("Your account keeps these colors. Each number is drawn in its tile's color. If the colors are hard to tell apart, try Color-blind safe or High contrast.", x, y, iw, 13.5f * s, 400, UI_MUTED, 1) + 8 * s;
         y += colors(PAL_RT, x, y, iw) + 8 * s;
         y += safety_settings(x, y, iw, 1) + 8 * s;
         if (!A.auth_none) {

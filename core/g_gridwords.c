@@ -460,7 +460,7 @@ static void gw_pointer(int kind, float px, float py, int id, int touch, int mods
                 G.picked = G.picked == G.drag_tile ? 0 : G.drag_tile;
                 G.hov = 0;
                 if (!touch && G.picked) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; }
-                if (G.picked && idx >= 0) s_fmt(m, sizeof m, G.order[idx].c == '_' ? "Picked the blank: press a square" : "Picked %c: press a square", G.order[idx].c);
+                if (G.picked && idx >= 0) s_fmt(m, sizeof m, G.order[idx].c == '_' ? "Picked the blank. Press a square." : "Picked %c. Press a square.", G.order[idx].c);
                 else s_cpy(m, "Put back", sizeof m);
                 tb_say(m);
                 tb_redraw();
@@ -488,7 +488,7 @@ static void gw_pointer(int kind, float px, float py, int id, int touch, int mods
                 G.picked = 0;
                 G.held = G.held == tid ? 0 : tid;
                 G.hov = 0;
-                if (G.held) { if (!touch) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; } tb_say("Picked up: press a square, or the rack to take it back"); }
+                if (G.held) { if (!touch) { tb_at(px, py, 0.6f, &G.hx, &G.hy); G.hov = 1; } tb_say("Picked up. Press a square to place it, or the rack to take it back."); }
                 else tb_say("Put down");
                 tb_redraw();
                 pointer_shape(bx, by);
@@ -601,7 +601,7 @@ static void gw_act(int id) {
 static void gw_hint(char *out, int size) {
     if (G.exchanging) s_cpy(out, "Pick the tiles to exchange", size);
     else if (G.npending && G.has_preview && G.preview_good) s_fmt(out, size, "Play for %d, or lay more tiles", G.preview_pts);
-    else s_cpy(out, "Your turn: lay tiles on the board", size);
+    else s_cpy(out, "Your turn. Lay tiles on the board.", size);
 }
 static void gw_status(char *out, int size) {
     int i;

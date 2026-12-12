@@ -479,7 +479,7 @@ static void auto_text(char *out, int size) {
     char t[16];
     s_fmt(t, sizeof t, "%d second%s", n, n == 1 ? "" : "s");
     if (AU.kind == AU_END) s_fmt(out, size, "Ending your turn in %s. Tap or press a key to undo.", t);
-    else s_fmt(out, size, "Rolling in %s. Tap or press a key to %s.", t, B.cube_ok[tb_seat() == 1 ? 1 : 0] ? "double or wait" : "wait");
+    else s_fmt(out, size, "Rolling in %s. Tap or press a key to %s.", t, B.cube_ok[tb_seat() == 1 ? 1 : 0] ? "double or stop" : "stop");
 }
 /* the next change of the number: the whole second after the start */
 static void auto_wake(double now) {
@@ -614,7 +614,7 @@ static int bg_key(int key, int mods) {
         if ((key == PN_K_ENTER || key == ' ') && B.done && !B.nmoves) { finish(); return 1; }
     }
     if (!can_move()) {
-        if (key == PN_K_ENTER || key == ' ') { tb_say(tb_my_turn() ? "Nothing to do with Enter now." : "It isn't your turn."); return 1; }
+        if (key == PN_K_ENTER || key == ' ') { tb_say(tb_my_turn() ? "Enter does nothing now." : "It isn't your turn."); return 1; }
         return 0;
     }
     for (i = 0; i < B.nmoves; i++) {
@@ -748,11 +748,11 @@ static void list_steps(char *out, int size) {
 static void bg_hint(char *out, int size) {
     out[0] = 0;
     if (AU.kind) { auto_text(out, size); return; }
-    if (s_eq(B.phase, "roll")) s_cpy(out, "Your turn: roll the dice", size);
+    if (s_eq(B.phase, "roll")) s_cpy(out, "Your turn. Roll the dice.", size);
     else if (s_eq(B.phase, "take")) s_cpy(out, "Take or drop the double", size);
     else if (s_eq(B.phase, "resign")) s_cpy(out, "Accept or reject the offer", size);
     else if (s_eq(B.phase, "move")) {
-        if (B.done || !B.nmoves) s_cpy(out, "Done, or undo a step", size);
+        if (B.done || !B.nmoves) s_cpy(out, "Press Done or undo a step", size);
         else if (B.held) s_cpy(out, "Click a marked place to drop it", size);
         else if (B.ndice) {
             int i;

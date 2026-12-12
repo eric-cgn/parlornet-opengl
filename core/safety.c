@@ -135,7 +135,7 @@ float safety_settings(float x, float y, float w, int draw) {
         gx_text("Privacy", x, y + 22 * s, 17 * s, 600 | TX_SERIF, UI_HEAD, 1, GX_LEFT);
     }
     y += 40 * s;
-    y += ui_para("Kept with your account. Nobody is told what you turn on.", x, y, w, 13.5f * s, 400, UI_MUTED, draw) + 6 * s;
+    y += ui_para("Your account keeps these choices. Nobody is told what you turn on.", x, y, w, 13.5f * s, 400, UI_MUTED, draw) + 6 * s;
     if (prv_have) {
         if (draw && ui_check(ui_id("prv", 1), x, y, w, "Accept invitations only from players I have played with", prv_known)) prv_set("invites.known", !prv_known);
         y += 40 * s;
@@ -155,7 +155,7 @@ float safety_settings(float x, float y, float w, int draw) {
     }
     y += 40 * s;
     y += ui_para("An ignored player's chat is left out of what you see, and their invitations are turned down. They are not told.", x, y, w, 13.5f * s, 400, UI_MUTED, draw) + 6 * s;
-    if (!nign) y += ui_para(ign_have ? "You ignore nobody." : "Asking the server" TX_ELLIPSIS, x, y, w, 14.5f * s, 400, UI_INK, draw) + 6 * s;
+    if (!nign) y += ui_para(ign_have ? "You are not ignoring anyone." : "Asking the server" TX_ELLIPSIS, x, y, w, 14.5f * s, 400, UI_INK, draw) + 6 * s;
     for (i = 0; i < nign; i++) {
         if (draw) {
             gx_text(ign[i], x + 4 * s, y + 18 * s, 15 * s, 600, UI_INK, 1, GX_LEFT);
@@ -222,7 +222,7 @@ static void report_draw(void) {
     h = 360 * s;
     in = ui_modal_begin(ui_id("report", 0), w, h, "Report", &closed);
     y = in.y;
-    y += ui_para("Tell the operator about a player or a problem. Nobody at the table is told, and the player is not.", in.x, y, in.w, 14.5f * s, 400, UI_INK, 1) + 10 * s;
+    y += ui_para("Tell the operator about a player or a problem. Neither the table nor the player is told.", in.x, y, in.w, 14.5f * s, 400, UI_INK, 1) + 10 * s;
     gx_text("The player, if it is about one", in.x, y + 8 * s, 13.5f * s, 400, UI_MUTED, 1, GX_LEFT);
     y += 20 * s;
     if (ui_field(ui_id("report", 1), in.x, y, in.w, 42 * s, &R.who, "Name", "The player this is about")) send_report();

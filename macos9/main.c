@@ -172,10 +172,10 @@ static void alert(int id, const char *a, const char *b) {
 
 static void about(void) {
     char line[250];
-    snprintf(line, sizeof line, "Draws with OpenGL using %s, %s, %s. The screen is at %s (%d-bit). Connects to %s.",
+    snprintf(line, sizeof line, "Play draws with OpenGL using %s, %s, %s. The screen is at %s (%d-bit). Play %s.",
              pm_gl_renderer()[0] ? pm_gl_renderer() : "no renderer", pm_gl_format()[0] ? pm_gl_format() : "no pixel format",
              pm_gl_color()[0] ? pm_gl_color() : "no color format", pm_screen_name(screen_bits()), screen_bits(),
-             pm_conn_has_server() ? "the parlor you chose" : "no parlor");
+             pm_conn_has_server() ? "connects to the parlor you chose" : "has no parlor to connect to");
     alert(ALERT_ABOUT, "ParlorNet Play " PN_VERSION " for Mac OS 9", line);
 }
 
@@ -318,7 +318,7 @@ static void perf_tick(double now) {
     if (events_written && TickCount() - events_note < 600)
         snprintf(note, sizeof note, "\n%s", events_written > 0 ? "Play Events.txt was written" : "Play Events.txt could not be written");
     if (gap_min > gap_max) snprintf(swaps, sizeof swaps, "swaps: none counted");
-    else snprintf(swaps, sizeof swaps, "swaps: %ld back to back, %ld that waited, longest %ld ms, gaps %ld to %ld ms, last %ld ms",
+    else snprintf(swaps, sizeof swaps, "swaps: %ld back to back, %ld delayed, longest %ld ms, gaps %ld to %ld ms, last %ld ms",
                   swaps_quick, swaps_waited, (long)(swap_long + 0.5), (long)(gap_min + 0.5), (long)(gap_max + 0.5), (long)(gap_last + 0.5));
     snprintf(text, sizeof text, "%ld.%ld frames a second, %ld.%ld ms a frame\n%s detail, %ld draw calls, %ld triangles a frame\n%ld.%ld redraw requests a second\n"
              "%s\n%s, %s\npresent: %s, pointer flag %d\n%s, %s\n%s\n%s\nCommand-Shift-E writes Play Events.txt%s",
@@ -1145,7 +1145,7 @@ int main(void) {
     if (!pm_gl_load()) { alert(ALERT_ERROR, pm_gl_error(), ""); return 1; }
     atexit(screen_restore);
     if (!screen_ready()) return 1;
-    if (!pm_ot_start()) { alert(ALERT_ERROR, "Open Transport is not available on this Mac, so the program cannot reach a parlor.", ""); return 1; }
+    if (!pm_ot_start()) { alert(ALERT_ERROR, "Open Transport is not available on this Mac, so Play cannot reach a parlor.", ""); return 1; }
     pm_conn_init(&pm_ot, &events);
     /* a first launch connects to the public parlor; the address is stored only when the player chooses another */
     pm_conn_set_server(pf_store_get("server", saved, sizeof saved) > 0 ? saved : PM_DEFAULT_SERVER);

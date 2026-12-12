@@ -263,7 +263,7 @@ static void rv_status(char *out, int size) {
         s_cat(out, ".", size);
     }
 }
-static void rv_hint(char *out, int size) { s_cpy(out, V.nmoves ? "Your move: place a disc on a marked square" : "No move: the server passes for you", size); }
+static void rv_hint(char *out, int size) { s_cpy(out, V.nmoves ? "Your move. Place a disc on a marked square." : "You have no move, so you pass.", size); }
 static int rv_actions(g_action *a, char *line, int size) {
     s_fmt(line, size, "%s (dark) %d, %s (light) %d", tb_name(0), V.counts[0], tb_name(1), V.counts[1]);
     (void)a;
