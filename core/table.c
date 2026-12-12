@@ -776,7 +776,7 @@ static void stand_up(void) {
 static void on_invited(void *ctx, const pn_reply *r) {
     char m[160];
     (void)ctx;
-    if (pn_ok(r)) s_fmt(m, sizeof m, strstr(r->final, "offline") ? "The invitation is sent. That player is offline now and gets it after signing in." : "The invitation is sent.");
+    if (pn_ok(r)) s_fmt(m, sizeof m, strstr(r->final, "offline") ? "The invitation is sent. That player is offline and gets it after signing in." : "The invitation is sent.");
     else pn_err_text(r->final, m, sizeof m);
     ui_toast(m, pn_ok(r));
     poll();

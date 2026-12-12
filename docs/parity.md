@@ -39,7 +39,7 @@ These are the lines marked "Left out", gathered in one place.
 
 | The JavaScript Play | Here |
 |---|---|
-| Tables: yours first, then those where a person waits, then the bot's open tables, then the games being played, with what each player plays with under them. | The same. |
+| Tables: yours first, then those where a person is waiting, then the bot's open tables, then the games being played, with what each player plays with under them. | The same. |
 | Go to your game, Join and Watch. | The same for the five games with boards. For the other games they look disabled and explain why. |
 | Start a table: the game, the rules and the players where there is a choice, the time per turn, private, and Play the bot. | The same. The rules, the players and the time are rows of choices instead of drop-down lists. |
 | Games without a board carry an unfinished mark. | Changed: they carry Not in Play, look disabled and explain why. |

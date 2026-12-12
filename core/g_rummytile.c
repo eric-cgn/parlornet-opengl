@@ -610,7 +610,7 @@ static int rt_describe(const char *text, char *out, int size) {
     else if (s_eq(k, "DONE")) s_fmt(out, size, "%s plays %s and ends the turn", NM(1), plural((int)s_num(s_word(&w, 2)), "tile", "tiles", c, sizeof c));
     else if (s_eq(k, "UNDONE")) {
         const char *r = s_word(&w, 2);
-        const char *why = s_eq(r, "none") ? "nothing came from the rack" : s_eq(r, "sets") ? "a set was not valid" :
+        const char *why = s_eq(r, "none") ? "no tile was played from the rack" : s_eq(r, "sets") ? "a set was not valid" :
                           s_eq(r, "meld") ? "the first meld was under 30 points" : s_eq(r, "joker") ? "a joker was taken without its tile from the rack" : "the turn was not ready";
         s_fmt(out, size, "%s's turn does not count because %s, so it is taken back", NM(1), why);
     } else if (s_eq(k, "DRAW")) s_fmt(out, size, "%s draws a tile, and %s are left in the pool", NM(1), s_word(&w, 2));
