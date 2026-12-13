@@ -46,3 +46,5 @@ A push to `main` whose version has no release yet runs the release (`.github/wor
 ## License
 
 MIT. See LICENSE.
+
+The MIT License covers ParlorNet Play's code. It doesn't cover the name ParlorNet Play, its icons or its branding, and OneInAMillion Software keeps all rights to those. If you fork ParlorNet Play, give it a new name and icon. You can (and are encouraged to) say it's based on ParlorNet Play.
